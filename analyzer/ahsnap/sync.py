@@ -8,6 +8,10 @@ folder as its own small file:
 One file per snapshot means PCs never overwrite or conflict with each other, and
 re-pushing is harmless (existing files are left alone). The analysis PC runs `import`,
 which reads new files from the folder into its local SQLite database.
+
+A PC without Python can instead drop its whole game file into the folder's `raw`
+subfolder as `<PC>_<account>.lua` (tools/windows/ahs-upload.ps1 does this on a schedule).
+`import` splits each new or changed raw file into per-snapshot files, then imports them.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from . import store
 
 FORMAT = 1
 SUFFIX = ".json.gz"
+RAW_DIR = "raw"
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "ahs_config.json"
 
 
@@ -78,10 +83,15 @@ class PushResult:
     newest: int | None = None   # epoch of the newest snapshot in the game file
 
 
-def push_file(saved_vars: Path, dest: Path, machine: str | None = None) -> PushResult:
+def push_file(saved_vars: Path, dest: Path, machine: str | None = None,
+              account: str | None = None) -> PushResult:
     snapshots, names = store.read_saved_variables(saved_vars)
-    result = PushResult(saved_vars)
-    machine = machine or socket.gethostname()
+    return _push(snapshots, names, dest, PushResult(saved_vars), machine or socket.gethostname(),
+                 account or saved_vars.parent.parent.name)
+
+
+def _push(snapshots: list[dict], names: dict, dest: Path, result: PushResult, machine: str,
+          account: str) -> PushResult:
     for snap in snapshots:
         result.newest = max(result.newest or 0, int(snap["t"]))
         if (snap.get("kv") or 1) < store.MIN_KEY_VERSION:
@@ -95,7 +105,7 @@ def push_file(saved_vars: Path, dest: Path, machine: str | None = None) -> PushR
         payload = {
             "format": FORMAT,
             "machine": machine,
-            "account": saved_vars.parent.parent.name,
+            "account": account,
             "snapshot": snap,
             "names": {k: names[k] for k in keys if k in names},
         }
@@ -105,6 +115,67 @@ def push_file(saved_vars: Path, dest: Path, machine: str | None = None) -> PushR
             json.dump(payload, f, separators=(",", ":"))
         os.replace(tmp, target)
         result.written += 1
+    return result
+
+
+def push_database(conn: sqlite3.Connection, dest: Path, machine: str | None = None) -> PushResult:
+    """Write every snapshot in a local database to the shared folder.
+
+    For moving history to the shared folder from a PC whose game file no longer holds it
+    (the addon keeps only its newest snapshots). Snapshot ids match the original push,
+    so snapshots already in the folder are left alone.
+    """
+    names = {r["key"]: {"n": r["name"], "q": r["quality"]}
+             for r in conn.execute("SELECT key, name, quality FROM items WHERE name IS NOT NULL")}
+    snapshots = []
+    for s in conn.execute("SELECT * FROM snapshots ORDER BY ts"):
+        realm_raw, faction = s["id"].rsplit("|", 2)[:2]
+        snap = {"kv": 3, "t": s["ts"], "tz": s["tz_offset"], "realm": realm_raw, "faction": faction,
+                "auctions": s["auctions"], "noBuyout": s["no_buyout"]}
+        if s["house_src"] == "addon":
+            snap["house"] = s["house"]
+        snap["items"] = {r["key"]: ",".join(str(r[f]) for f in store.PRICE_FIELDS) for r in conn.execute(
+            "SELECT * FROM prices WHERE snapshot_id = ?", (s["id"],))}
+        snapshots.append(snap)
+    return _push(snapshots, names, dest, PushResult(Path(str(conn.execute("PRAGMA database_list").fetchone()[2]))),
+                 machine or socket.gethostname(), "database")
+
+
+# --------------------------------------------------------------------------- raw drops
+
+@dataclass
+class RawResult:
+    files: int = 0
+    changed: int = 0
+    written: int = 0
+    errors: list[str] = field(default_factory=list)
+
+
+def split_raw_files(conn: sqlite3.Connection, folder: Path) -> RawResult:
+    """Turn new or changed game files in <folder>/raw into per-snapshot files in <folder>."""
+    conn.executescript(SYNC_SCHEMA)
+    result = RawResult()
+    raw = folder / RAW_DIR
+    if not raw.is_dir():
+        return result
+    for path in sorted(raw.glob("*.lua")):
+        result.files += 1
+        st = path.stat()
+        stamp = f"{st.st_size}:{int(st.st_mtime)}"
+        name = f"{RAW_DIR}/{path.name}"
+        row = conn.execute("SELECT status FROM synced_files WHERE name = ?", (name,)).fetchone()
+        if row and row[0] == stamp:
+            continue
+        result.changed += 1
+        machine, _, account = path.stem.partition("_")
+        try:
+            r = push_file(path, folder, machine=machine or path.stem, account=account or "?")
+        except (OSError, ValueError) as exc:  # half-copied or unreadable: retried next time
+            result.errors.append(f"{name}: {exc}")
+            continue
+        result.written += r.written
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO synced_files(name, status) VALUES (?, ?)", (name, stamp))
     return result
 
 
@@ -153,4 +224,6 @@ def import_folder(conn: sqlite3.Connection, folder: Path) -> SyncImportResult:
             conn.execute("INSERT INTO synced_files(name, status) VALUES (?, ?)", (path.name, status))
         setattr(result, status, getattr(result, status) + 1)
         result.prices += n
+    if result.imported:
+        store.infer_houses(conn)
     return result

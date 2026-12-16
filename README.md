@@ -35,9 +35,10 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 | `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1 MB there, so move them out with `import`/`push`) |
 | `/ahs clear yes` | delete stored snapshots (import them first!) |
 
-**What's stored per snapshot:** time, realm, faction, and for each item: number of auctions, total quantity, and unit buyout prices (min, 10th/25th/50th percentile weighted by quantity, max).
+**What's stored per snapshot:** time, realm, your faction, which auction house it was (Alliance, Horde, or Neutral for the goblin houses in Booty Bay, Gadgetzan and Everlook), the zone and auctioneer, and for each item: number of auctions, total quantity, and unit buyout prices (min, 10th/25th/50th percentile weighted by quantity, max).
 - Random-suffix gear ("of the Bear" / "of the Monkey") is tracked separately, keyed as `itemID:<suffix>` (e.g. `15216:of the Bear`). The suffix comes from the item's name, because Forever item links don't carry a suffix ID.
 - Snapshots recorded by addon version 0.1 merged all suffixes of an item together; the analyzer skips them on import.
+- **Goblin auction houses are a separate market.** Versions before 0.4 recorded only your faction, so a Booty Bay scan was stored as an Alliance or Horde one. The analyzer spots those by size: a snapshot with under 40% of the auctions of the faction snapshots around it (within a week) is treated as Neutral. `snapshots` marks them `(guessed)`. Every analysis keeps each realm and auction house apart; `--house Neutral` (or `--faction`) picks one.
 - A snapshot is roughly 30 bytes per item, so a few hundred KB.
 - The analyzer's database keeps the long-term history. Import regularly and you can keep the in-game file small.
 
@@ -150,6 +151,18 @@ Once pushed, `/ahs clear yes` in game is safe if you want to shrink the game fil
 python analyzer/ahs.py import
 ```
 
+**Gaming PCs without Python:** `tools/windows/ahs-upload.ps1` copies the game file itself to `<shared folder>\raw\<PC>_<account>.lua` whenever it changes. Run it once per Windows user that plays, from PowerShell (no administrator rights needed):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\windows\ahs-upload.ps1 -ShareDir "\\YOUR-NAS\share\AHSnapshot" -Install
+```
+
+`-Install` adds a scheduled task for that Windows user that copies every 30 minutes without opening a window; `-Uninstall` removes it. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on that PC, not the whole repo.
+
+**Moving an old database's history:** the addon keeps only its newest snapshots, so history that has rolled off a PC's game file lives only in that PC's database. `python analyzer/ahs.py push --from-db` copies every snapshot in the database to the shared folder (snapshots already there are skipped).
+
+**Realm names:** the game sometimes reports no realm name; those snapshots are stored under realm `?`. If they belong to a named realm, `python analyzer/ahs.py config --realm-alias "?=Realm Name"` analyzes them together (stored in the database; empty name removes it).
+
 Use `--sync-only` or `--local-only` to limit it to one source, and `--from <folder>` / `--to <folder>` to use a folder other than the configured one. `python analyzer/ahs.py config` shows the current setting and whether the folder is reachable. The setting is stored in `analyzer/ahs_config.json` (not committed); the `AHS_SYNC_DIR` environment variable overrides it.
 
 ## Tests
@@ -161,7 +174,9 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Items load late, bid-only auctions, nonexistent items, and suffix gear are handled.
 - Percentiles match an independent calculation.
 
-`tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly.
+`tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.
+
+`tests/markets_test.py` checks that old goblin auction house snapshots are recognised by size, that houses the addon recorded are kept, realm aliases, and the upgrade of a database from an older analyzer.
 
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
 

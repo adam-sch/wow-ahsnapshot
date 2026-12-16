@@ -9,6 +9,7 @@ from __future__ import annotations
 import glob
 import os
 import sqlite3
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,8 +26,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     id        TEXT PRIMARY KEY,      -- realm|faction|server epoch
     ts        INTEGER NOT NULL,      -- server epoch seconds (UTC)
     tz_offset INTEGER,               -- player's local UTC offset when recorded
-    realm     TEXT NOT NULL,
-    faction   TEXT,
+    realm     TEXT NOT NULL,         -- realm name used for analysis (after realm aliases)
+    faction   TEXT,                  -- the player's faction
     auctions  INTEGER,
     no_buyout INTEGER,
     items     INTEGER,
@@ -52,6 +53,10 @@ CREATE TABLE IF NOT EXISTS prices (
     PRIMARY KEY (snapshot_id, key)
 );
 CREATE INDEX IF NOT EXISTS prices_by_key ON prices(key);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE INDEX IF NOT EXISTS snapshots_by_ts ON snapshots(ts);
 """
 
@@ -63,6 +68,7 @@ _WOW_ROOTS = [
     r"D:\World of Warcraft",
     r"D:\Games\World of Warcraft",
     "/Applications/World of Warcraft",
+    "/mnt/c/Program Files (x86)/World of Warcraft",  # Windows game folder seen from WSL
 ]
 
 
@@ -78,11 +84,94 @@ def find_saved_variables() -> list[Path]:
     return sorted(set(found), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
+# Columns added after the first release; connect() adds them to older databases.
+#   realm_raw: realm name exactly as the addon recorded it ("?" if empty)
+#   house:     which auction house the snapshot is of: "Alliance", "Horde" or "Neutral"
+#   house_src: "addon" (recorded in game), "faction" (assumed from the player's faction) or
+#              "guess" (judged Neutral from its size, see infer_houses)
+_ADDED_COLUMNS = (("realm_raw", "TEXT"), ("house", "TEXT"), ("house_src", "TEXT"))
+
+
 def connect(db_path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(snapshots)")}
+    added = [c for c in _ADDED_COLUMNS if c[0] not in have]
+    if added:
+        with conn:
+            for name, kind in added:
+                conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {kind}")
+            conn.execute("UPDATE snapshots SET realm_raw = realm WHERE realm_raw IS NULL")
+            conn.execute("UPDATE snapshots SET house = faction, house_src = 'faction' WHERE house IS NULL")
+        refresh_markets(conn)
     return conn
+
+
+# --------------------------------------------------------------------------- markets
+
+# A snapshot this much smaller than the faction auction house's usual size is a goblin
+# (neutral) auction house. Neutral houses run at roughly a fifth of the faction size.
+NEUTRAL_SIZE_RATIO = 0.4
+NEIGHBOR_WINDOW = 7 * 86400
+MIN_NEIGHBORS = 3
+
+
+def infer_houses(conn: sqlite3.Connection) -> int:
+    """Decide which auction house snapshots from addon versions before 0.4 were taken at.
+
+    Those versions recorded only the player's faction, so a visit to Booty Bay, Gadgetzan or
+    Everlook was stored as a faction snapshot. The neutral house is far smaller, so a snapshot
+    with under 40% of the auctions of the same realm and faction's other snapshots within a week
+    is marked Neutral. Returns how many snapshots are marked Neutral this way.
+    """
+    snaps = conn.execute("SELECT id, ts, realm, faction, auctions, house, house_src FROM snapshots "
+                         "ORDER BY ts").fetchall()
+    faction_size = [s for s in snaps if s["auctions"] and not (s["house_src"] == "addon" and s["house"] == "Neutral")]
+    guessed = 0
+    with conn:
+        for s in snaps:
+            if s["house_src"] not in ("faction", "guess") or not s["auctions"]:
+                continue
+            near = [o["auctions"] for o in faction_size
+                    if o["id"] != s["id"] and o["realm"] == s["realm"] and o["faction"] == s["faction"]
+                    and abs(o["ts"] - s["ts"]) <= NEIGHBOR_WINDOW]
+            neutral = len(near) >= MIN_NEIGHBORS and s["auctions"] < NEUTRAL_SIZE_RATIO * statistics.median(near)
+            house, src = ("Neutral", "guess") if neutral else (s["faction"] or "", "faction")
+            guessed += neutral
+            if (house, src) != (s["house"], s["house_src"]):
+                conn.execute("UPDATE snapshots SET house = ?, house_src = ? WHERE id = ?", (house, src, s["id"]))
+    return guessed
+
+
+def realm_aliases(conn: sqlite3.Connection) -> dict[str, str]:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'realm_aliases'").fetchone()
+    if not row:
+        return {}
+    return dict(line.split("\t", 1) for line in row["value"].splitlines() if "\t" in line)
+
+
+def set_realm_alias(conn: sqlite3.Connection, raw: str, name: str | None) -> None:
+    """Treat snapshots recorded under realm name `raw` as realm `name` (None removes the alias)."""
+    aliases = realm_aliases(conn)
+    if name:
+        aliases[raw] = name
+    else:
+        aliases.pop(raw, None)
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('realm_aliases', ?)",
+                     ("\n".join(f"{k}\t{v}" for k, v in sorted(aliases.items())),))
+    refresh_markets(conn)
+
+
+def refresh_markets(conn: sqlite3.Connection) -> None:
+    """Apply realm aliases and re-judge old snapshots' auction house. Run after importing."""
+    aliases = realm_aliases(conn)
+    with conn:
+        conn.execute("UPDATE snapshots SET realm = realm_raw")
+        for raw, name in aliases.items():
+            conn.execute("UPDATE snapshots SET realm = ? WHERE realm_raw = ?", (name, raw))
+    infer_houses(conn)
 
 
 @dataclass
@@ -167,11 +256,14 @@ def import_snapshot(conn: sqlite3.Connection, snap: dict, source: str) -> tuple[
         suffixed = {k.split(":", 1)[0] for k in map(str, entries) if ":" in k}
         rows = [r for r in rows if ":" in r[1] or r[1] not in suffixed]
 
+    realm = snap.get("realm") or "?"
+    faction = snap.get("faction") or ""
+    house, house_src = (snap["house"], "addon") if snap.get("house") else (faction, "faction")
     conn.execute(
-        "INSERT INTO snapshots(id, ts, tz_offset, realm, faction, auctions, no_buyout, items, source)"
-        " VALUES (?,?,?,?,?,?,?,?,?)",
-        (snap_id, int(snap["t"]), snap.get("tz"), snap.get("realm") or "?", snap.get("faction") or "",
-         snap.get("auctions"), snap.get("noBuyout"), len(rows), source),
+        "INSERT INTO snapshots(id, ts, tz_offset, realm, faction, auctions, no_buyout, items, source,"
+        " realm_raw, house, house_src) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (snap_id, int(snap["t"]), snap.get("tz"), realm_aliases(conn).get(realm, realm), faction,
+         snap.get("auctions"), snap.get("noBuyout"), len(rows), source, realm, house, house_src),
     )
     conn.executemany(
         "INSERT INTO prices(snapshot_id, key, auctions, quantity, min, p10, p25, p50, max)"
@@ -191,5 +283,7 @@ def import_file(conn: sqlite3.Connection, path: Path | str) -> ImportResult:
             status, n = import_snapshot(conn, snap, str(path))
             counts[status] += 1
             price_rows += n
+    if counts["imported"]:
+        infer_houses(conn)
     return ImportResult(path, len(snapshots), counts["imported"], counts["skipped"], counts["outdated"],
                         price_rows)

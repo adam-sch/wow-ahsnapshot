@@ -120,10 +120,10 @@ def analyze(conn: sqlite3.Connection, cfg: Settings, *, realm=None, faction=None
     sandwiched = [d for d in nights if d in days and d + timedelta(days=1) in days]
     labels = [d.strftime("%a %m-%d") for d in sandwiched]
 
-    # (realm, faction, key) -> (date, window) -> [(price, qty)]
+    # (realm, auction house, key) -> (date, window) -> [(price, qty)]
     obs: dict[tuple, dict[tuple, list]] = defaultdict(lambda: defaultdict(list))
     names: dict[str, str] = {}
-    sql = f"""SELECT s.realm, s.faction, p.snapshot_id, p.key, p.{cfg.metric} AS price, p.quantity, i.name
+    sql = f"""SELECT s.realm, s.house AS faction, p.snapshot_id, p.key, p.{cfg.metric} AS price, p.quantity, i.name
               FROM prices p JOIN snapshots s ON s.id = p.snapshot_id LEFT JOIN items i ON i.key = p.key
               WHERE 1=1 {where}"""
     for r in conn.execute(sql, params):

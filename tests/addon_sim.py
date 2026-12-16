@@ -31,8 +31,15 @@ function GetServerTime() return SIM.epoch + math.floor(SIM.clock) end
 date = os.date
 difftime = os.difftime
 function print(msg) table.insert(SIM.log, msg) end
-function GetRealmName() return "Testrealm" end
+function GetRealmName() return SIM.realmName or "Testrealm" end
+function GetNormalizedRealmName() return "Testrealm" end
+function GetRealmID() return 4 end
 function UnitFactionGroup() return "Horde" end
+SIM.zone, SIM.subzone, SIM.map, SIM.npc = "Orgrimmar", "The Valley of Strength", 1454, 8673
+function GetRealZoneText() return SIM.zone end
+function GetSubZoneText() return SIM.subzone end
+C_Map = { GetBestMapForUnit = function() return SIM.map end }
+function UnitGUID(unit) if unit == "npc" then return "Creature-0-4372-0-13-" .. SIM.npc .. "-00004F2B1A" end end
 
 C_Timer = {}
 function C_Timer.After(delay, fn) table.insert(SIM.timers, { at = SIM.clock + delay, fn = fn }) end
@@ -341,6 +348,19 @@ def main() -> None:
                            len(lua.globals().AHSnapshotDB.snapshots) == before + 1
                            and sim.replicateCalls == calls + 1))
             lua.execute("Auctionator = nil")
+        elif i == 1:
+            # A goblin auction house (Booty Bay) is its own market; GetRealmName() is empty there.
+            sim.zone, sim.subzone, sim.map, sim.npc, sim.realmName = "Stranglethorn Vale", "Booty Bay", 1434, 2622, ""
+            sim.fire("AUCTION_HOUSE_SHOW")
+            sim.zone, sim.subzone, sim.map, sim.npc = "Orgrimmar", "The Valley of Strength", 1454, 8673
+            sim.run(60)
+            snap = lua.globals().AHSnapshotDB.snapshots[before + 1]
+            checks.append(("goblin AH snapshot tagged Neutral", snap is not None and snap["house"] == "Neutral"
+                           and snap["faction"] == "Horde" and snap["map"] == 1434 and snap["npc"] == 2622
+                           and snap["subzone"] == "Booty Bay"))
+            checks.append(("empty realm name falls back to the normalized name",
+                           snap is not None and snap["realm"] == "Testrealm" and snap["realmID"] == 4))
+            sim.realmName = None
         else:
             sim.fire("AUCTION_HOUSE_SHOW")
             sim.run(60)
@@ -371,6 +391,8 @@ def main() -> None:
     checks.append(("suffix item keyed separately", "15216:of the Monkey" in list(last["items"].keys())
                    and "15216" not in list(last["items"].keys())))
     checks.append(("snapshot tagged with key scheme 3", last["kv"] == 3 and db["version"] == 3))
+    checks.append(("faction auction house tagged with its faction and location",
+                   last["house"] == "Horde" and last["zone"] == "Orgrimmar" and last["npc"] == 8673))
     first = db.snapshots[1]["items"]
     checks.append(("no merged plain key for suffix item, even on first scan", "15216" not in list(first.keys())))
     checks.append(("single-auction items named", all(k in list(db["items"].keys()) for k in first.keys())))

@@ -57,8 +57,8 @@ def _filters(realm: str | None, faction: str | None, since: int | None):
     if realm:
         clauses.append("s.realm = ? COLLATE NOCASE")
         params.append(realm)
-    if faction:
-        clauses.append("s.faction = ? COLLATE NOCASE")
+    if faction:  # the auction house: Alliance, Horde or Neutral
+        clauses.append("s.house = ? COLLATE NOCASE")
         params.append(faction)
     if since:
         clauses.append("s.ts >= ?")
@@ -124,5 +124,5 @@ def hourly_profile(conn, key: str, *, metric: str = "p10", tz=None, realm=None, 
 def history(conn, key: str, *, realm=None, faction=None, since=None) -> list[sqlite3.Row]:
     where, params = _filters(realm, faction, since)
     return conn.execute(
-        f"""SELECT s.ts, s.realm, s.faction, p.* FROM prices p JOIN snapshots s ON s.id = p.snapshot_id
+        f"""SELECT s.ts, s.realm, s.house AS faction, p.* FROM prices p JOIN snapshots s ON s.id = p.snapshot_id
             WHERE p.key = ? {where} ORDER BY s.ts""", [key, *params]).fetchall()

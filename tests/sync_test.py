@@ -86,6 +86,45 @@ def main() -> None:
         checks.append(("source records which PC sent it",
                        conn.execute("SELECT COUNT(*) FROM snapshots WHERE source LIKE 'PC-B:%'").fetchone()[0]
                        == n_b - overlap))
+        # A PC without Python drops its whole game file into raw/; import splits it out.
+        share2 = tmp / "share2"
+        (share2 / sync.RAW_DIR).mkdir(parents=True)
+        shutil.copy(pc_a, share2 / sync.RAW_DIR / "PC-A_ACCT.lua")
+        (share2 / sync.RAW_DIR / "PC-C_ACCT.lua").write_text("AHSnapshotDB = { snapshots = { {", encoding="utf-8")
+        raw_db = store.connect(tmp / "raw.sqlite")
+        r = sync.split_raw_files(raw_db, share2)
+        checks.append(("raw game file split into one file per snapshot",
+                       r.files == 2 and r.written == n_a and len(list(share2.glob("*" + sync.SUFFIX))) == n_a))
+        checks.append(("truncated raw file reported, not recorded", len(r.errors) == 1))
+        r = sync.split_raw_files(raw_db, share2)
+        checks.append(("unchanged raw file not read again", r.changed == 1 and r.written == 0))
+        sync.import_folder(raw_db, share2)
+        machines = {row[0].split(":")[0] for row in raw_db.execute("SELECT source FROM snapshots")}
+        only_a = store.connect(tmp / "only_a.sqlite")
+        store.import_file(only_a, pc_a)
+        checks.append(("raw drop imports like a push, named after the PC", machines == {"PC-A"}
+                       and table(raw_db, "SELECT * FROM prices") == table(only_a, "SELECT * FROM prices")))
+        only_a.close()
+
+        # A database's whole history can be pushed back out and re-imported unchanged.
+        share3 = tmp / "share3"
+        share3.mkdir()
+        r = sync.push_database(conn, share3, machine="OLD-PC")
+        checks.append(("database push writes every snapshot", r.written == total))
+        rebuilt = store.connect(tmp / "rebuilt.sqlite")
+        sync.import_folder(rebuilt, share3)
+        checks.append(("database push round-trips prices", table(rebuilt, "SELECT * FROM prices")
+                       == table(conn, "SELECT * FROM prices")))
+        checks.append(("database push round-trips snapshot ids and names",
+                       table(rebuilt, "SELECT id FROM snapshots") == table(conn, "SELECT id FROM snapshots")
+                       and table(rebuilt, "SELECT key, name FROM items WHERE name IS NOT NULL")
+                       == table(conn, "SELECT key, name FROM items WHERE name IS NOT NULL")))
+        r = sync.push_database(conn, share)
+        checks.append(("database push skips snapshots already in the folder", r.written == 0
+                       and r.already_there == total))
+        raw_db.close()
+        rebuilt.close()
+
         size = max(f.stat().st_size for f in files)
         print(f"PC-A {n_a} snapshots, PC-B {n_b}, {overlap} identical; largest shared file {size / 1024:.1f} KB")
         conn.close()

@@ -15,7 +15,9 @@
 --   lastReplicate = <epoch of our last ReplicateItems() call>,
 --   items     = { [itemKey] = { n = "Name", q = quality } },
 --   snapshots = {
---     { t = <server epoch>, tz = <local UTC offset secs>, realm = "...", faction = "...",
+--     { t = <server epoch>, tz = <local UTC offset secs>, realm = "...", realmID = N,
+--       faction = <player faction>, house = "Alliance" | "Horde" | "Neutral" (which auction house),
+--       zone = "...", subzone = "...", map = <uiMapID>, npc = <auctioneer NPC ID>,
 --       auctions = N, noBuyout = N, seconds = <processing time>,
 --       items = { [itemKey] = "auctions,quantity,min,p10,p25,p50,max" } },  -- prices = copper per unit
 --   },
@@ -41,6 +43,7 @@ local DEFAULTS = { autoScan = true, maxSnapshots = 30 }
 
 local db
 local ahOpen = false
+local ahLocation          -- where the AH was opened (zone, map, auctioneer, which house)
 local scan                -- state of the snapshot being processed, or nil
 local requestedAt         -- GetTime() of our pending ReplicateItems() call
 local lastProcessedAt     -- GetTime() when we last started processing replicate data
@@ -143,6 +146,40 @@ end
 -- suffix is taken from the name: if the auction's full name extends the item's
 -- base name, the extra words are the suffix and become part of the key.
 local baseNames = {}
+
+-- Goblin auction houses (Booty Bay, Gadgetzan, Everlook) share one neutral market that is
+-- separate from the faction auction houses. uiMapIDs are the classic zone maps.
+local NEUTRAL_MAPS  = { [1434] = true, [1446] = true, [1452] = true }
+local NEUTRAL_ZONES = {
+  ["Stranglethorn Vale"] = true, ["Tanaris"] = true, ["Winterspring"] = true,
+  ["Booty Bay"] = true, ["Gadgetzan"] = true, ["Everlook"] = true,
+}
+
+local function NonEmpty(text)
+  if type(text) == "string" and text ~= "" then return text end
+end
+
+-- Where the player is standing and who they are talking to, taken when the AH opens.
+local function AuctionHouseLocation()
+  local loc = {
+    zone    = NonEmpty(GetRealZoneText and GetRealZoneText()),
+    subzone = NonEmpty(GetSubZoneText and GetSubZoneText()),
+    map     = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or nil,
+  }
+  local guid = UnitGUID and UnitGUID("npc")
+  if guid then
+    loc.npc = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
+  end
+  local neutral = (loc.map and NEUTRAL_MAPS[loc.map])
+    or (loc.zone and NEUTRAL_ZONES[loc.zone]) or (loc.subzone and NEUTRAL_ZONES[loc.subzone])
+  loc.house = neutral and "Neutral" or UnitFactionGroup("player")
+  return loc
+end
+
+local function RealmName()
+  return NonEmpty(GetRealmName and GetRealmName())
+    or NonEmpty(GetNormalizedRealmName and GetNormalizedRealmName())
+end
 
 local function BaseName(itemID)
   local base = baseNames[itemID]
@@ -308,14 +345,21 @@ local function Finalize(state)
       return
     end
 
+    local loc = state.location
     local snapshot = {
       -- item-key scheme: 2 = suffix taken from the item name; 3 = also waits for the
       -- base name to load, so no suffix auctions fall back to the plain itemID key
       kv       = 3,
       t        = state.serverTime,
       tz       = LocalUTCOffset(state.serverTime),
-      realm    = GetRealmName(),
+      realm    = RealmName(),
+      realmID  = GetRealmID and GetRealmID() or nil,
       faction  = UnitFactionGroup("player"),
+      house    = loc.house,
+      zone     = loc.zone,
+      subzone  = loc.subzone,
+      map      = loc.map,
+      npc      = loc.npc,
       auctions = state.auctions,
       noBuyout = state.noBuyout,
       seconds  = Round(GetTime() - state.startedAt),
@@ -436,6 +480,7 @@ local function OnReplicateData()
     missing    = 0,
     startedAt  = GetTime(),
     serverTime = GetServerTime(),
+    location   = ahLocation or AuctionHouseLocation(),
     phase      = "reading",
   }
   local state = scan
@@ -543,6 +588,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     return
   elseif event == "AUCTION_HOUSE_SHOW" then
     ahOpen = true
+    ahLocation = AuctionHouseLocation()
     EnsureButton()
     if db.settings.autoScan then
       C_Timer.After(AUTO_SCAN_DELAY, function()

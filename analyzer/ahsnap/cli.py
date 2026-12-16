@@ -77,6 +77,12 @@ def cmd_import(args, conn):
         problem = sync.folder_problem(folder)
         if problem:
             sys.exit(f"Shared folder not reachable: {folder}\n  {problem}")
+        raw = sync.split_raw_files(conn, folder)
+        if raw.files:
+            print(f"{folder / sync.RAW_DIR}\n  {raw.files} game files, {raw.changed} new or changed: "
+                  f"{raw.written} new snapshots split out")
+            for err in raw.errors:
+                print(f"  could not read {err} (will retry next import)")
         r = sync.import_folder(conn, folder)
         print(f"{folder}\n  {r.files} snapshot files, {r.new_files} new: {r.imported} imported, "
               f"{r.skipped} already in the database ({r.prices:,} price rows added)")
@@ -91,7 +97,11 @@ def cmd_import(args, conn):
         if r.outdated:
             print(f"  {r.outdated} skipped: {OUTDATED_NOTE}")
     total = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+    neutral = conn.execute("SELECT COUNT(*) FROM snapshots WHERE house_src = 'guess'").fetchone()[0]
     print(f"Database now holds {total} snapshots: {args.db}")
+    if neutral:
+        print(f"  {neutral} snapshots from addon versions before 0.4 are much smaller than the faction auction "
+              "house around them, so they're treated as the goblin (Neutral) auction house.")
 
 
 def cmd_push(args, conn):
@@ -102,6 +112,10 @@ def cmd_push(args, conn):
     problem = sync.folder_problem(folder)
     if problem:
         sys.exit(f"Shared folder not reachable: {folder}\n  {problem}")
+    if args.from_db:
+        r = sync.push_database(conn, folder)
+        print(f"{args.db}\n  {r.written} snapshots copied to {folder}, {r.already_there} were already there")
+        return
     paths = _game_files(args)
     if not paths:
         sys.exit("Could not find AHSnapshot.lua on this PC. Log out or /reload once in game, or pass --file.")
@@ -122,6 +136,11 @@ def cmd_config(args, conn):
         else:
             cfg.pop("sync_dir", None)
         sync.save_config(cfg)
+    if args.realm_alias:
+        raw, sep, name = args.realm_alias.partition("=")
+        if not sep:
+            sys.exit('--realm-alias takes RECORDED=NAME, e.g. "?=My Realm" (empty NAME removes it)')
+        store.set_realm_alias(conn, raw.strip(), name.strip() or None)
     folder = sync.sync_dir()
     print(f"Config file  : {sync.CONFIG_PATH}")
     print(f"Shared folder: {folder or '(not set)'}"
@@ -129,14 +148,18 @@ def cmd_config(args, conn):
     if folder:
         problem = sync.folder_problem(folder)
         print(f"  reachable  : {'yes' if not problem else 'NO - ' + problem}")
+    aliases = store.realm_aliases(conn)
+    for raw, name in sorted(aliases.items()):
+        print(f"Realm alias  : {raw!r} -> {name!r}  (in {args.db})")
 
 
 def cmd_snapshots(args, conn):
     where, params = analysis._filters(args.realm, args.faction, _since(args.days))
     rows = conn.execute(f"SELECT * FROM snapshots s WHERE 1=1 {where} ORDER BY ts", params).fetchall()
     tz = _tz(args.tz)
-    _table(["when (local)", "realm", "faction", "auctions", "items"],
-           [[analysis.local_dt(r["ts"], tz).strftime("%a %Y-%m-%d %H:%M"), r["realm"], r["faction"],
+    _table(["when (local)", "realm", "auction house", "auctions", "items"],
+           [[analysis.local_dt(r["ts"], tz).strftime("%a %Y-%m-%d %H:%M"), r["realm"],
+             r["house"] + (" (guessed)" if r["house_src"] == "guess" else ""),
              f"{r['auctions'] or 0:,}", f"{r['items']:,}"] for r in rows], "lllrr")
     if rows:
         hours = [0] * 24
@@ -168,7 +191,7 @@ def cmd_daynight(args, conn):
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["realm", "faction", "key", "name", "nights", "night_vs_day_pct", "qty_night_vs_day_pct",
+            w.writerow(["realm", "auction_house", "key", "name", "nights", "night_vs_day_pct", "qty_night_vs_day_pct",
                         "nights_cheaper", "nights_pricier", "sign_test_p", f"day_{args.metric}_copper",
                         f"night_{args.metric}_copper", "day_qty", "night_qty", "nightly_pct", "listed"])
             for r in sorted(rep.items, key=lambda r: r.effect):
@@ -269,7 +292,7 @@ def cmd_deals(args, conn):
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["realm", "faction", "key", "name", "price_copper", "usual_copper", "discount_pct",
+            w.writerow(["realm", "auction_house", "key", "name", "price_copper", "usual_copper", "discount_pct",
                         "units", "buy_at_copper", "est_profit_copper", "quantity", "usual_quantity",
                         "seen", "history", "spread", "dip_rate", "cheap_for_snapshots"])
             for d in found:
@@ -351,20 +374,20 @@ def cmd_export(args, conn):
     tz = _tz(args.tz)
     where, params = analysis._filters(args.realm, args.faction, _since(args.days))
     rows = conn.execute(f"""
-        SELECT s.ts, s.realm, s.faction, p.key, i.item_id, i.suffix, i.name, i.quality,
+        SELECT s.ts, s.realm, s.faction, s.house, p.key, i.item_id, i.suffix, i.name, i.quality,
                p.auctions, p.quantity, p.min, p.p10, p.p25, p.p50, p.max
         FROM prices p JOIN snapshots s ON s.id = p.snapshot_id LEFT JOIN items i ON i.key = p.key
         WHERE 1=1 {where} ORDER BY s.ts, p.key""", params)
     n = 0
     with open(args.out, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["timestamp_utc", "local_time", "local_hour", "weekday", "realm", "faction", "key", "item_id",
+        w.writerow(["timestamp_utc", "local_time", "local_hour", "weekday", "realm", "faction", "house", "key", "item_id",
                     "suffix", "name", "quality", "auctions", "quantity",
                     "min_copper", "p10_copper", "p25_copper", "p50_copper", "max_copper"])
         for r in rows:
             dt = analysis.local_dt(r["ts"], tz)
             w.writerow([r["ts"], dt.strftime("%Y-%m-%d %H:%M"), dt.hour, dt.strftime("%a"), r["realm"],
-                        r["faction"], r["key"], r["item_id"], r["suffix"], r["name"], r["quality"],
+                        r["faction"], r["house"], r["key"], r["item_id"], r["suffix"], r["name"], r["quality"],
                         r["auctions"], r["quantity"], r["min"], r["p10"], r["p25"], r["p50"], r["max"]])
             n += 1
     print(f"Wrote {n:,} rows to {args.out}")
@@ -376,7 +399,8 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--db", default=str(store.DEFAULT_DB), help="SQLite database (default: %(default)s)")
     common.add_argument("--realm", help="only this realm")
-    common.add_argument("--faction", help="only this faction (Alliance/Horde)")
+    common.add_argument("--faction", "--house", dest="faction",
+                        help="only this auction house: Alliance, Horde or Neutral (goblin)")
     common.add_argument("--days", type=float, help="only snapshots from the last N days")
     common.add_argument("--tz", help="IANA time zone for hours of day, e.g. America/New_York "
                                      "(default: this computer's local time)")
@@ -396,11 +420,17 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("push", parents=[common], help="copy this PC's new snapshots to the shared folder")
     s.add_argument("--file", action="append", help="path to AHSnapshot.lua (default: auto-detect)")
     s.add_argument("--to", help="shared folder (default: configured one)")
+    s.add_argument("--from-db", action="store_true",
+                   help="copy every snapshot in the database (--db) instead of the game files")
     s.set_defaults(func=cmd_push)
 
     s = sub.add_parser("config", parents=[common], help="show or set this PC's settings")
     s.add_argument("--sync-dir", help=r"shared folder for push/import, e.g. \\nas\share\AHSnapshot "
                                       "('' to unset)")
+    s.add_argument("--realm-alias", metavar="RECORDED=NAME",
+                   help='analyze snapshots recorded under realm RECORDED as realm NAME, e.g. "?=My Realm" '
+                        "(the addon records '?' when the game gives no realm name; empty NAME removes it). "
+                        "Stored in the database.")
     s.set_defaults(func=cmd_config)
 
     s = sub.add_parser("snapshots", parents=[common], help="list imported snapshots and hour-of-day coverage")

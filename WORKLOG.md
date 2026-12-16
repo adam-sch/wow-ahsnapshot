@@ -1,0 +1,70 @@
+# Work log
+
+Newest entry first. Each entry says where the data is, what changed, and what is next, so
+work can resume from any machine.
+
+## 2026-12-15: review, data inventory, goblin AH fix, easier syncing (v0.4.0)
+
+Branch `sync-and-neutral-ah` (not merged yet).
+
+### Where the data is
+
+| Place | What | Notes |
+|---|---|---|
+| Shared folder `G:\#storage\#data\wow-ah-tracker` on PLEXBOX (`/mnt/g/#storage/#data/wow-ah-tracker` from WSL) | 34 per-snapshot files, 2026-11-16 to 2026-12-15 | 24 pushed by `hambox` up to 2026-11-19, 10 by `plexbox`. The share's UNC path as seen from other PCs is in hambox's `analyzer/ahs_config.json` (not committed). |
+| hambox, Windows user `Work` | Most snapshots: game file (newest 30) and the analysis database (`analyzer/ahsnapshot.sqlite`) | Nothing pushed from hambox since 2026-11-19. Not reachable from PLEXBOX. |
+| PLEXBOX game file | `_forever_\WTF\Account\PDXBAGEL\SavedVariables\AHSnapshot.lua`, 10 snapshots | All pushed to the share on 2026-12-15. |
+| PLEXBOX analysis database | `~/code/personal/wow-ahsnapshot/analyzer/ahsnapshot.sqlite` (WSL) | Built 2026-12-15 from the share; realm alias `?` -> `CAMWOW US1 Realm 4 PvP`. Gitignored, rebuildable from the share. |
+
+Both PCs play the same WoW account (`PDXBAGEL`), so they share the 15-minute scan cooldown.
+The databases are gitignored, so earlier analysis results were never in git.
+
+### Findings
+
+- **Goblin AH scans were mixed into the Alliance market.** Two snapshots (2026-11-30 01:29,
+  2026-12-08 23:47) have ~43k auctions against ~270k, prices ~40% higher and a fifth of the
+  quantity: Booty Bay/Gadgetzan/Everlook visits recorded as `Alliance`. Both fell in the night
+  window, so they biased day/night towards "pricier at night".
+- **Realm name went blank.** Snapshots up to 2026-11-19 say `CAMWOW US1 Realm 4 PvP`; from
+  2026-11-23 the game returns an empty `GetRealmName()`, stored as `?`. That split one market in two.
+  Same account and prices continue, so it is treated as the same realm via an alias.
+- **Day/night (Alliance, 34 snapshots):** only 3 nights with a day on both sides (11-16 to 11-18).
+  597 items pass the filters against ~390 expected by chance, so most are noise. Market: -1.0% at
+  night, +26% units listed at night, trend -2.0%/day. Needs 2-3 more weeks of day + night + next-day visits.
+- **Deals backtest:** 1466 flagged deals over 18 snapshot pairs; 33% gone by the next snapshot
+  against 15% for normal cheapest listings, so flagged deals do get bought faster.
+  `deals` on the newest snapshot finds nothing because there are too few recent snapshots (`--min-seen 6`).
+
+### Changes on the branch
+
+- Addon 0.4.0: each snapshot records `house` (Alliance/Horde/Neutral from the zone and map),
+  `zone`, `subzone`, `map`, `npc` (auctioneer ID) and `realmID`; realm falls back to
+  `GetNormalizedRealmName()` when `GetRealmName()` is empty. Not yet tested in the live client.
+- Analyzer: snapshots get `house`, `house_src` and `realm_raw` (older databases upgrade on open).
+  Old snapshots are judged Neutral by size. All analyses group by realm and auction house;
+  `--house` selects one. `config --realm-alias`, `push --from-db`.
+- Syncing without Python: `tools/windows/ahs-upload.ps1` copies the game file to
+  `<share>\raw\<PC>_<account>.lua` on a per-user scheduled task (every 30 min, no window, no admin).
+  `import` splits raw files into per-snapshot files. Copy mode tested on PLEXBOX; `-Install` not yet
+  run on any PC (the task definition was built and checked without registering it).
+- Tests: `tests/markets_test.py` (new); sync and addon simulation tests extended. All pass.
+
+### Next steps
+
+1. Merge the branch (Adam's call), then install addon 0.4.0 on each gaming PC
+   (`addon/AHSnapshot` into `_forever_\Interface\AddOns`).
+2. On hambox as `Work`: `git pull`, then `python analyzer/ahs.py push` and
+   `python analyzer/ahs.py push --from-db` to get all of hambox's history into the share.
+3. On each PC and Windows user that plays: `tools\windows\ahs-upload.ps1 -ShareDir <UNC path> -Install`.
+   The UNC path is the one hambox's `python analyzer/ahs.py config` shows.
+4. On PLEXBOX: `python3 analyzer/ahs.py import` picks everything up (an hourly timer for this was
+   proposed to the hub; check `systemctl --user list-timers`).
+5. First live check of 0.4.0: open a goblin AH, then `/reload`; `snapshots` should show `Neutral`
+   without `(guessed)`, and the realm should not be `?`.
+6. Collect day + night + next-day visits for 2-3 weeks, then rerun `daynight`.
+
+### Running the tests on PLEXBOX
+
+lupa is not installed system-wide; use the copy from the wow-shamanhud repo:
+`PYTHONPATH=~/code/personal/wow-shamanhud/tests/.deps python3 tests/addon_sim.py` (same for `sync_test.py`).
+`daynight_test.py`, `deals_test.py` and `markets_test.py` need nothing extra.

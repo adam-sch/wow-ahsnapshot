@@ -62,19 +62,19 @@ class Settings:
 
 
 def _load(conn: sqlite3.Connection, realm: str | None, faction: str | None, since: int | None):
-    """All snapshots (oldest first) and price rows, grouped by (realm, faction)."""
+    """All snapshots (oldest first), grouped by market: (realm, auction house)."""
     clauses, params = [], []
     if realm:
         clauses.append("realm = ? COLLATE NOCASE")
         params.append(realm)
     if faction:
-        clauses.append("faction = ? COLLATE NOCASE")
+        clauses.append("house = ? COLLATE NOCASE")
         params.append(faction)
     if since:
         clauses.append("ts >= ?")
         params.append(since)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    snaps = conn.execute(f"SELECT id, ts, realm, faction FROM snapshots{where} ORDER BY ts", params).fetchall()
+    snaps = conn.execute(f"SELECT id, ts, realm, house AS faction FROM snapshots{where} ORDER BY ts", params).fetchall()
     markets: dict[tuple[str, str], list] = defaultdict(list)
     for s in snaps:
         markets[(s["realm"], s["faction"] or "")].append(s)
@@ -165,7 +165,7 @@ def _names(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def find_deals(conn: sqlite3.Connection, cfg: Settings, *, realm=None, faction=None) -> list[Deal]:
-    """Deals in the newest snapshot of each realm/faction."""
+    """Deals in the newest snapshot of each market (realm and auction house)."""
     names = _names(conn)
     out: list[Deal] = []
     for snaps in _load(conn, realm, faction, None).values():
