@@ -5,7 +5,7 @@ work can resume from any machine.
 
 ## 2026-12-15: review, data inventory, goblin AH fix, easier syncing (v0.4.0)
 
-Branch `sync-and-neutral-ah` (not merged yet).
+Merged to `main` on 2026-12-15 (commit 69fdea9).
 
 ### Where the data is
 
@@ -51,7 +51,7 @@ The databases are gitignored, so earlier analysis results were never in git.
 
 ### Next steps
 
-1. Merge the branch (Adam's call), then install addon 0.4.0 on each gaming PC
+1. Install addon 0.4.0 on each gaming PC
    (`addon/AHSnapshot` into `_forever_\Interface\AddOns`).
 2. On hambox as `Work`: `git pull`, then `python analyzer/ahs.py push` and
    `python analyzer/ahs.py push --from-db` to get all of hambox's history into the share.
