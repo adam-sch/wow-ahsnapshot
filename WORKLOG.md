@@ -57,8 +57,10 @@ The databases are gitignored, so earlier analysis results were never in git.
    `python analyzer/ahs.py push --from-db` to get all of hambox's history into the share.
 3. On each PC and Windows user that plays: `tools\windows\ahs-upload.ps1 -ShareDir <UNC path> -Install`.
    The UNC path is the one hambox's `python analyzer/ahs.py config` shows.
-4. On PLEXBOX: `python3 analyzer/ahs.py import` picks everything up (an hourly timer for this was
-   proposed to the hub; check `systemctl --user list-timers`).
+4. On PLEXBOX nothing is manual: the user units `ahs-import.service` and `ahs-import.timer`
+   (in `~/.config/systemd/user/`, added 2026-12-15) run `push` and then `import` hourly in this
+   working copy, so keep whatever branch is checked out runnable. Logs:
+   `journalctl --user -u ahs-import -n 30`; run now: `systemctl --user start ahs-import.service`.
 5. First live check of 0.4.0: open a goblin AH, then `/reload`; `snapshots` should show `Neutral`
    without `(guessed)`, and the realm should not be `?`.
 6. Collect day + night + next-day visits for 2-3 weeks, then rerun `daynight`.
