@@ -11,7 +11,7 @@ Merged to `main` on 2026-12-15 (commit 69fdea9).
 
 | Place | What | Notes |
 |---|---|---|
-| Shared folder `G:\#storage\#data\wow-ah-tracker` on PLEXBOX (`/mnt/g/#storage/#data/wow-ah-tracker` from WSL) | 34 per-snapshot files, 2026-11-16 to 2026-12-15 | 24 pushed by `hambox` up to 2026-11-19, 10 by `plexbox`. The share's UNC path as seen from other PCs is in hambox's `analyzer/ahs_config.json` (not committed). |
+| Shared folder `G:\#storage\#data\wow-ah-tracker` on PLEXBOX (`/mnt/g/#storage/#data/wow-ah-tracker` from WSL) | 34 per-snapshot files, 2026-11-16 to 2026-12-15 | 24 pushed by `hambox` up to 2026-11-19, 10 by `plexbox`. From other PCs: `\\PLEXBOX\#storage\#data\wow-ah-tracker` (Windows share `#storage` = `G:\#storage`). |
 | hambox, Windows user `Work` | Most snapshots: game file (newest 30) and the analysis database (`analyzer/ahsnapshot.sqlite`) | Nothing pushed from hambox since 2026-11-19. Not reachable from PLEXBOX. |
 | PLEXBOX game file | `_forever_\WTF\Account\PDXBAGEL\SavedVariables\AHSnapshot.lua`, 10 snapshots | All pushed to the share on 2026-12-15. |
 | PLEXBOX analysis database | `~/code/personal/wow-ahsnapshot/analyzer/ahsnapshot.sqlite` (WSL) | Built 2026-12-15 from the share; realm alias `?` -> `CAMWOW US1 Realm 4 PvP`. Gitignored, rebuildable from the share. |
@@ -55,8 +55,7 @@ The databases are gitignored, so earlier analysis results were never in git.
    (`addon/AHSnapshot` into `_forever_\Interface\AddOns`).
 2. On hambox as `Work`: `git pull`, then `python analyzer/ahs.py push` and
    `python analyzer/ahs.py push --from-db` to get all of hambox's history into the share.
-3. On each PC and Windows user that plays: `tools\windows\ahs-upload.ps1 -ShareDir <UNC path> -Install`.
-   The UNC path is the one hambox's `python analyzer/ahs.py config` shows.
+3. On each PC and Windows user that plays: `tools\windows\ahs-upload.ps1 -ShareDir "\\PLEXBOX\#storage\#data\wow-ah-tracker" -Install`.
 4. On PLEXBOX nothing is manual: the user units `ahs-import.service` and `ahs-import.timer`
    (in `~/.config/systemd/user/`, added 2026-12-15) run `push` and then `import` hourly in this
    working copy, so keep whatever branch is checked out runnable. Logs:

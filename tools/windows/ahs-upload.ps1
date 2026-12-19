@@ -43,10 +43,16 @@ if ($Uninstall) {
 
 if (-not $ShareDir) { throw "Pass -ShareDir, the shared folder, e.g. \\PLEXBOX\storage\wow-ah-tracker" }
 
-function Copy-GameFiles {
-  if (-not (Test-Path -LiteralPath $ShareDir)) {
-    throw "Shared folder not reachable: $ShareDir. Open it once in File Explorer and sign in with 'Remember my credentials'."
+function Assert-ShareDir {
+  $ok = $false
+  try { $ok = Test-Path -LiteralPath $ShareDir -PathType Container } catch { }
+  if (-not $ok) {
+    throw "Shared folder not reachable: $ShareDir. Check the path, then open it once in File Explorer and sign in with 'Remember my credentials'."
   }
+}
+
+function Copy-GameFiles {
+  Assert-ShareDir
   $raw = Join-Path $ShareDir "raw"
   New-Item -ItemType Directory -Force -Path $raw | Out-Null
   $found = 0
@@ -80,6 +86,7 @@ function Copy-GameFiles {
 }
 
 if ($Install) {
+  Assert-ShareDir   # never save a task that points at a folder this user can't reach
   $script = $MyInvocation.MyCommand.Path
   $wow = ($WowDir | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ","
   $command = "& '$($script -replace "'", "''")' -ShareDir '$($ShareDir -replace "'", "''")' -WowDir $wow"
