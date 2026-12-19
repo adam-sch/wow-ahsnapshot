@@ -3,6 +3,26 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-19 (later): Auctionator daily prices imported
+
+- New: `analyzer/ahsnap/auctionator.py`. It decodes Auctionator's saved price database (CBOR parts in
+  Lua strings, read with a stdlib CBOR decoder) into a `daily_prices` table: lowest and highest
+  cheapest-listing price and most units per item per day. `import` reads `<share>/auctionator/*.lua`
+  and the local `Auctionator.lua`. `push` and `ahs-upload.ps1` keep one dated copy per PC per day
+  there, because Auctionator forgets days older than 21. New command `daily [item]`.
+- Suffix names come from the user's own Auctionator install (`Data_Forever/Suffixes.lua`). Auctionator
+  is "All Rights Reserved", so none of its code or tables are in this repo.
+- Archived in the share: `auctionator/HAMBOX_PDXBAGEL_2026-12-19.lua` (+ `-bak`) and
+  `PLEXBOX_PDXBAGEL_2026-12-19.lua`. Do not delete these: they are the only record of 11-20 to 12-14.
+- Hub DB: 106k item-days over 37 days (11-13 to 12-19). Full-coverage days: 12-03, 12-06, 12-07
+  (25k-30k items); 11-17, 11-19 and 11-21 have about 4.5k items each; the rest are partial. Realm alias
+  `PvP` -> `CAMWOW US1 Realm 4 PvP`. Market index (chained): about -5% from 11-17 to 12-18.
+- Checked against our snapshots: Auctionator's daily low / our daily min has median 1.00, for plain
+  items and suffix gear alike.
+- hambox needs the new `ahs-upload.ps1` (download it again, run with `-Install`) to send Auctionator copies daily.
+- `daily` is not used by `deals` or `daynight` yet. Possible next step: let `deals` fall back to
+  Auctionator's daily lows for its usual price when there are too few snapshots.
+
 ## 2026-12-19: hambox uploading automatically
 
 - Upload task `AHSnapshot upload (Adam)` installed on hambox for Windows user `Adam`, pointed at

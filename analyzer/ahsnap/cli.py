@@ -9,7 +9,9 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import analysis, daynight, deals, store, sync
+import socket
+
+from . import analysis, auctionator, daynight, deals, store, sync
 from .analysis import format_money
 
 
@@ -96,12 +98,38 @@ def cmd_import(args, conn):
               f"{r.skipped} already imported ({r.prices:,} price rows added)")
         if r.outdated:
             print(f"  {r.outdated} skipped: {OUTDATED_NOTE}")
+    _import_auctionator(conn, folder, None if args.sync_only else
+                        ([Path(f).with_name(auctionator.SAVED_VAR) for f in args.file] if args.file
+                         else auctionator.find_local_files()))
     total = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
     neutral = conn.execute("SELECT COUNT(*) FROM snapshots WHERE house_src = 'guess'").fetchone()[0]
     print(f"Database now holds {total} snapshots: {args.db}")
     if neutral:
         print(f"  {neutral} snapshots from addon versions before 0.4 are much smaller than the faction auction "
               "house around them, so they're treated as the goblin (Neutral) auction house.")
+
+
+def _import_auctionator(conn, folder, local_files) -> None:
+    """Daily price history from Auctionator: the shared folder's copies and this PC's own files."""
+    suffixes = auctionator.suffix_names()
+    results, errors = auctionator.import_folder(conn, folder, suffixes) if folder else ([], [])
+    for path in local_files or []:
+        if not path.exists():
+            continue
+        try:
+            r = auctionator.import_if_changed(conn, path, f"local:{path}", suffixes)
+        except (OSError, ValueError) as exc:
+            errors.append(f"{path}: {exc}")
+            continue
+        if r:
+            results.append(r)
+    for r in results:
+        print(f"{r.source}\n  Auctionator daily prices: {r.days} days, {r.rows:,} item-days added or widened")
+    for err in errors:
+        print(f"  could not read Auctionator file {err} (will retry next import)")
+    if any(r.unresolved_suffixes for r in results):
+        print("  Some random-suffix gear is stored as 'itemID:#<n>': Auctionator's suffix list "
+              "(AddOns/Auctionator/Data_Forever/Suffixes.lua) wasn't found on this PC.")
 
 
 def cmd_push(args, conn):
@@ -122,6 +150,8 @@ def cmd_push(args, conn):
     for path in paths:
         r = sync.push_file(path, folder)
         print(f"{path}\n  {r.written} new snapshots copied to {folder}, {r.already_there} were already there")
+    for copied in auctionator.archive_local(folder, socket.gethostname().upper()):
+        print(f"  Auctionator price history copied to {copied}")
         if r.outdated:
             print(f"  {r.outdated} not copied: {OUTDATED_NOTE}")
     print("All usable snapshots from this PC are in the shared folder; in game, '/ahs clear yes' "
@@ -336,6 +366,40 @@ def cmd_deals(args, conn):
           "'deals --backtest' shows how often flagged deals disappear soon after.")
 
 
+def cmd_daily(args, conn):
+    if args.item:
+        key = _resolve_item(conn, args.item)
+        rows = auctionator.item_days(conn, key, realm=args.realm, faction=args.faction)
+        print(f"{analysis.item_label(conn, key)} [{key}] - cheapest listing per day, from Auctionator\n")
+        if not rows:
+            print("No Auctionator data for this item. Run 'import' with Auctionator files available.")
+            return
+        multi = len({(r["realm"], r["faction"]) for r in rows}) > 1
+        _table((["realm"] if multi else []) + ["day", "low", "high", "most listed"],
+               [([f"{r['realm']}-{r['faction']}"] if multi else []) + [
+                   datetime.fromisoformat(r["day"]).strftime("%a %Y-%m-%d"), format_money(r["low"]),
+                   format_money(r["high"]), r["available"] if r["available"] is not None else "-"]
+                for r in rows], ("l" if multi else "") + "lrrr")
+        print("\n  low / high: lowest and highest cheapest-listing price seen that day. Days come from "
+              "Auctionator's scans and searches; a high can include a goblin auction house visit.")
+        return
+    days = auctionator.market_index(conn, realm=args.realm, faction=args.faction)
+    if not days:
+        print("No Auctionator data yet. Put Auctionator.lua files in <shared folder>/auctionator "
+              "or run 'import' on a PC that has Auctionator.")
+        return
+    print("Whole market by day, from Auctionator's daily prices. Each day is compared with an earlier day "
+          "on the items listed on both (median change of their cheapest listing); index chains those "
+          "changes, first measured day = 1.00.\n")
+    _table(["day", "items seen", "vs", "shared", "change", "index"],
+           [[datetime.fromisoformat(d.day).strftime("%a %Y-%m-%d"), f"{d.items:,}",
+             datetime.fromisoformat(d.compared_with).strftime("%m-%d") if d.compared_with else "-",
+             f"{d.shared:,}" if d.shared else "-", _pct(d.change), f"{d.index:.3f}" if d.index else "-"]
+            for d in days], "lrrrrr")
+    print("\n  Days with few items are partial: Auctionator keeps three weeks of history and drops an "
+          "item's older days whenever it sees that item again.")
+
+
 def cmd_hourly(args, conn):
     key = _resolve_item(conn, args.item)
     tz = _tz(args.tz)
@@ -477,6 +541,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--backtest", action="store_true",
                    help="replay past snapshots: how many flagged deals were gone by the next snapshot?")
     s.set_defaults(func=cmd_deals)
+
+    s = sub.add_parser("daily", parents=[common],
+                       help="daily prices from Auctionator: one item, or the whole market's price level")
+    s.add_argument("item", nargs="?", help="item name, ID or key (omit for the whole market)")
+    s.set_defaults(func=cmd_daily)
 
     s = sub.add_parser("hourly", parents=[common], help="one item's price profile by hour of day")
     s.add_argument("item", help="item name (or part of it), item ID, or key like 12345:678")

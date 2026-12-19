@@ -94,6 +94,17 @@ python ahs.py deals --backtest
 Replays every past snapshot that has another one within 3 hours after it. It shows how many flagged deals were gone by then, next to how often an ordinary, normally priced cheapest listing disappears. "Gone" can mean bought, cancelled or expired. The further the deal rate is above the normal rate, the more other players are treating them as real deals. Use it to check whether settings like `--discount` or `--all` pick better deals.
 
 ```bash
+python ahs.py daily
+python ahs.py daily "Runecloth"
+```
+
+Daily prices from **Auctionator**, if it's installed. Auctionator keeps, per item, the lowest and highest cheapest-listing price it saw on each day and the most units listed, but only for three weeks. `import` copies those days into the database for good. It reads them from this PC's `Auctionator.lua` and from `<shared folder>/auctionator/*.lua`, and `push` (and `ahs-upload.ps1`) put one dated copy per day there.
+- With an item, `daily` lists that item's days. Without one, it shows the whole market's price level by day. Each day is compared with an earlier day on the items listed on both, and the changes are chained.
+- It's one price per day with no time of day, so it fills in trends and history, not the day/night comparison. Auctionator files every visit under your realm and faction, so a day's high can include a goblin auction house visit.
+- Random-suffix gear is matched by suffix name using the suffix list in your Auctionator install (`Data_Forever/Suffixes.lua`); without it those items keep keys like `15216:#7`.
+- Auctionator names the realm after its ruleset (`PvP`). `config --realm-alias "PvP=Realm Name"` analyzes it with the snapshots.
+
+```bash
 python ahs.py hourly "Black Lotus"
 ```
 
@@ -157,7 +168,7 @@ python analyzer/ahs.py import
 powershell -ExecutionPolicy Bypass -File tools\windows\ahs-upload.ps1 -ShareDir "\\YOUR-NAS\share\AHSnapshot" -Install
 ```
 
-`-Install` adds a scheduled task for that Windows user that copies every 30 minutes without opening a window; `-Uninstall` removes it. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on that PC, not the whole repo.
+It also copies Auctionator's `Auctionator.lua`, if there is one, to `<shared folder>\auctionator\<PC>_<account>_<date>.lua`. `-Install` adds a scheduled task for that Windows user that copies every 30 minutes without opening a window; `-Uninstall` removes it. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on that PC, not the whole repo.
 
 **Moving an old database's history:** the addon keeps only its newest snapshots, so history that has rolled off a PC's game file lives only in that PC's database. `python analyzer/ahs.py push --from-db` copies every snapshot in the database to the shared folder (snapshots already there are skipped).
 
@@ -175,6 +186,8 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Percentiles match an independent calculation.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.
+
+`tests/auctionator_test.py` builds Auctionator files in the game's format (CBOR parts inside Lua strings) and checks decoding, item keys, merging files from several PCs, realm aliases and the market index.
 
 `tests/markets_test.py` checks that old goblin auction house snapshots are recognised by size, that houses the addon recorded are kept, realm aliases, and the upgrade of a database from an older analyzer.
 
