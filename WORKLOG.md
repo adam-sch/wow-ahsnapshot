@@ -11,6 +11,13 @@ work can resume from any machine.
 - hambox's game file starts at 2026-12-15, so its history from 2026-11-19 to 2026-12-15 exists only in the
   database in user `Work`'s clone. Still to do as `Work`: `git pull`, then `python analyzer/ahs.py push --from-db`.
   Install the upload task for `Work` too (the task runs only while its user is logged in).
+- No database exists on hambox (searched every drive). The game file was emptied around 2026-12-15
+  (cause unknown: `/ahs clear` or the game dropping a ~50 MB file), and `AHSnapshot.lua.bak` holds
+  nothing older. So hambox's snapshots from 2026-11-19 to 2026-12-15 are lost unless Windows
+  Previous Versions has a copy.
+- Partial salvage: hambox's `Auctionator.lua` is in `<share>/auctionator/`. It keeps a daily high and low
+  per item, with large scans on 11-21, 12-03 and 12-07 among others. That gives daily prices only,
+  no hour of day. It is LibSerialize-encoded and needs an importer, which is not written yet (Adam to decide).
 - hambox still runs addon 0.3 (snapshots carry no `house`). Install 0.4.0 on both PCs.
 - Day/night (Alliance): 4 nights with a day on both sides; 416 items pass against ~253 by chance. Still mostly noise.
 
