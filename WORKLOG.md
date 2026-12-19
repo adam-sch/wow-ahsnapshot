@@ -3,6 +3,17 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-19: hambox uploading automatically
+
+- Upload task `AHSnapshot upload (Adam)` installed on hambox for Windows user `Adam`, pointed at
+  `\\PLEXBOX\#storage\#data\wow-ah-tracker`. Its first copy (`raw/HAMBOX_PDXBAGEL.lua`) brought 8 new
+  snapshots (2026-12-15 to 2026-12-19); the hub database now holds 43.
+- hambox's game file starts at 2026-12-15, so its history from 2026-11-19 to 2026-12-15 exists only in the
+  database in user `Work`'s clone. Still to do as `Work`: `git pull`, then `python analyzer/ahs.py push --from-db`.
+  Install the upload task for `Work` too (the task runs only while its user is logged in).
+- hambox still runs addon 0.3 (snapshots carry no `house`). Install 0.4.0 on both PCs.
+- Day/night (Alliance): 4 nights with a day on both sides; 416 items pass against ~253 by chance. Still mostly noise.
+
 ## 2026-12-15: review, data inventory, goblin AH fix, easier syncing (v0.4.0)
 
 Merged to `main` on 2026-12-15 (commit 69fdea9).
