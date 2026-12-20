@@ -3,6 +3,28 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-20: share renamed to HAMHUB, third PC (HAMPOST) uploading
+
+- PLEXBOX was renamed to HAMHUB. The share is now `\\HAMHUB\#storage\#data\wow-ah-tracker`
+  (still `/mnt/g/#storage/#data/wow-ah-tracker` from WSL). The uploader's examples are updated.
+  The hub's own pushes now write `HAMHUB_*` files; the older `PLEXBOX_*` files are the same PC.
+- New PC `HAMPOST`, Windows user `ham`: addon updated, upload task `AHSnapshot upload (ham)` installed
+  against `\\HAMHUB`. First copy brought 1 snapshot (2026-12-20 14:19) and 8 Auctionator days.
+  The hub DB now holds 46 snapshots.
+- hambox's task `AHSnapshot upload (Adam)` still points at `\\PLEXBOX` and will fail until it is
+  reinstalled with `-ShareDir "\\HAMHUB\#storage\#data\wow-ah-tracker" -Install`.
+- The hub PC's addon is now 0.4.0 (checked on disk).
+- Known issue: 0.4.0 on HAMPOST still recorded no realm name (`realm` missing, `realmID` 0); older
+  hub snapshots sometimes have `realm = ""` too. The realm alias `?` covers it in analysis. Possible
+  fix: remember the last non-empty realm name in the saved variables and fall back to it, or to
+  the realm part of `UnitFullName("player")`. Not changed yet, because the cause has not been reproduced.
+- Handoff to other chats: the hub can read `<share>/exports/` (tested with `handoff-test.txt`).
+  If exports are ever committed, put them in the repo's `exports/` with no account, character or user names.
+- Farming analysis for a level 60 Mining and Skinning character used snapshots from 12-18 to 12-20. The best
+  options are Mount Hyjal (Heavy Thorium Ore 29-33s, Fel Crystal 17-20g, Fel Leather 35-38s and
+  rising with supply, Fel Hide ~1.5g and falling), then Burning Steppes (Dark Iron Ore 35-37s) and
+  Un'Goro Devilsaurs (84-91s). Essences of Air, Earth and Fire collapsed after November, but Essence of Water held (~4.3g).
+
 ## 2026-12-19 (later): Auctionator daily prices imported
 
 - New: `analyzer/ahsnap/auctionator.py`. It decodes Auctionator's saved price database (CBOR parts in

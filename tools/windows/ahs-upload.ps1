@@ -16,10 +16,10 @@
   removes it. Run either once per Windows user that plays WoW on this PC.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File tools\windows\ahs-upload.ps1 -ShareDir "\\PLEXBOX\storage\wow-ah-tracker" -Install
+  powershell -ExecutionPolicy Bypass -File tools\windows\ahs-upload.ps1 -ShareDir "\\HAMHUB\#storage\#data\wow-ah-tracker" -Install
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File tools\windows\ahs-upload.ps1 -ShareDir "\\PLEXBOX\storage\wow-ah-tracker"
+  powershell -ExecutionPolicy Bypass -File tools\windows\ahs-upload.ps1 -ShareDir "\\HAMHUB\#storage\#data\wow-ah-tracker"
   (copy once, now)
 #>
 [CmdletBinding()]
@@ -45,7 +45,7 @@ if ($Uninstall) {
   return
 }
 
-if (-not $ShareDir) { throw "Pass -ShareDir, the shared folder, e.g. \\PLEXBOX\storage\wow-ah-tracker" }
+if (-not $ShareDir) { throw "Pass -ShareDir, the shared folder, e.g. \\HAMHUB\#storage\#data\wow-ah-tracker" }
 
 function Assert-ShareDir {
   $ok = $false
