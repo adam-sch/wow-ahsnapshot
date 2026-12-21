@@ -11,6 +11,7 @@
 --   autoScan     (default on)  scan when the auction house is opened        /ahs auto on|off
 --   repeatScan   (default on)  scan again every 15 minutes while it stays   /ahs repeat on|off
 --                              open; needs autoScan on. Prints one line per scan.
+--   trackTrades  (default on)  record your own auction house trades        /ahs trades on|off
 --   maxSnapshots (default 30)  snapshots kept in the game file             /ahs max <n>
 --
 -- Data lives in the SavedVariable AHSnapshotDB, which WoW writes to
@@ -19,7 +20,7 @@
 --
 -- AHSnapshotDB = {
 --   version   = 3,
---   settings  = { autoScan = true, repeatScan = true, maxSnapshots = 30 },     -- repeatScan since 0.6.0
+--   settings  = { autoScan = true, repeatScan = true, trackTrades = true, maxSnapshots = 30 },
 --   lastReplicate = <epoch of our last ReplicateItems() call, or of a full scan another addon started>,
 --   items     = { [itemKey] = { n = "Name", q = quality, v = <vendor sell price> } },
 --   snapshots = {
@@ -28,10 +29,17 @@
 --       zone = "...", subzone = "...", map = <uiMapID>, npc = <auctioneer NPC ID>,
 --       auctions = N, noBuyout = N, seconds = <processing time>,
 --       pendingNoInfo = N, closedAfter = <seconds>,                       -- since 0.5.0
---       items = { [itemKey] = "auctions,quantity,min,p10,p25,p50,max" },  -- prices = copper per unit
---       listings = { [itemKey] = "price:band,price:band,..." } },        -- since 0.5.0
+--       items = PACKED { [itemKey] = "auctions,quantity,min,p10,p25,p50,max" },  -- copper per unit
+--       listings = PACKED { [itemKey] = "price:band,price:band,..." } },        -- since 0.5.0
 --   },
+--   tradeSeq  = N,                                                         -- since 0.7.0
+--   trades    = { "seq|epoch|kind|item|quantity|amount|extra", ... },      -- since 0.7.0, oldest first
 -- }
+-- PACKED (since 0.7.0): the table is stored as a few long strings, { "key=value;key=value;...", ... },
+-- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
+-- with an empty table and overwrites the file on the next save, so every scan in it is lost. Stored
+-- as plain tables, 13 to 15 scans were enough. InitDB packs the scans older versions saved.
+--
 -- itemKey is "itemID", or "itemID:<suffix>" for random-suffix gear, e.g. "15216:of the Bear".
 --
 -- auctions counts the auctions read, with or without a buyout; noBuyout counts the bid-only
@@ -53,6 +61,16 @@
 -- 0 under 30 min, 1 30 min-2 h, 2 2-12 h, 3 over 12 h; empty when the client did not report
 -- it. Bid-only auctions are left out, so a key's listing count equals the auctions field of
 -- its items entry. Example: listings = { ["13965"] = "1180000:2,1250000:3,1400000:" }
+
+--
+-- trades (since 0.7.0) lists your own auction house trades, amounts in copper:
+--   B  bought:  amount = total paid; empty when the client did not report it
+--   P  posted:  amount = buyout per unit, extra = duration (the client's 1, 2 or 3)
+--   S  sold:    amount = sale price before the cut, extra = the cut. Recorded when you take the
+--               money from the auction house's mail. When the client has not loaded the mail's
+--               invoice, amount is the money in the mail (after the cut) and extra is empty.
+-- item is an itemKey, or "n:Name" where the game gives only a name (sale mails). seq counts up, so
+-- two equal trades in the same second stay apart. The newest MAX_TRADES are kept.
 
 local ADDON_NAME = ...
 
@@ -76,10 +94,13 @@ local MAX_NO_BUYOUT_RATIO = 0.05   -- or bid-only (normal scans have a few dozen
 local LISTING_MAX_AUCTIONS = 6
 local LISTING_MIN_BUYOUT   = 5000  -- 50 silver
 
+local PACK_CHUNK = 50000           -- characters per string of a packed table, see PACKED above
+local MAX_TRADES = 2000            -- own trades kept in the game file
+
 -- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
 local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
 
-local DEFAULTS = { autoScan = true, repeatScan = true, maxSnapshots = 30 }
+local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, maxSnapshots = 30 }
 
 local db
 local ahOpen = false
@@ -135,6 +156,22 @@ end
 -- Saved data
 ---------------------------------------------------------------------------
 
+-- { [key] = "value" } as a list of long "key=value;key=value" strings (keys and values hold no = or ;).
+local function Pack(map)
+  local parts, buffer, size = {}, {}, 0
+  for key, value in pairs(map) do
+    local entry = key .. "=" .. value
+    buffer[#buffer + 1] = entry
+    size = size + #entry + 1
+    if size >= PACK_CHUNK then
+      parts[#parts + 1] = table.concat(buffer, ";")
+      buffer, size = {}, 0
+    end
+  end
+  if #buffer > 0 then parts[#parts + 1] = table.concat(buffer, ";") end
+  return parts
+end
+
 local function InitDB()
   AHSnapshotDB = AHSnapshotDB or {}
   db = AHSnapshotDB
@@ -159,6 +196,14 @@ local function InitDB()
   end
   db.items = db.items or {}
   db.snapshots = db.snapshots or {}
+  for _, snapshot in ipairs(db.snapshots) do
+    for _, field in ipairs({ "items", "listings" }) do
+      local map = snapshot[field]
+      if type(map) == "table" and next(map) ~= nil and map[1] == nil then snapshot[field] = Pack(map) end
+    end
+  end
+  db.trades = db.trades or {}
+  db.tradeSeq = db.tradeSeq or 0
 end
 
 -- The cooldown is per account and shared by every addon, so also honour
@@ -508,8 +553,8 @@ local function Finalize(state)
       pendingNoInfo = state.noInfo,
       closedAfter = state.closedAt and Round(state.closedAt - state.startedAt) or nil,
       seconds  = Round(GetTime() - state.startedAt),
-      items    = out,
-      listings = listings,
+      items    = Pack(out),
+      listings = Pack(listings),
     }
     Finish(snapshot, format("Saved snapshot #%d: %d auctions, %d items. Stored on logout or /reload.",
       #db.snapshots + 1, state.auctions, count))
@@ -737,6 +782,148 @@ function RepeatTick()
 end
 
 ---------------------------------------------------------------------------
+-- Own trades
+---------------------------------------------------------------------------
+-- Only watches: post-hooks on the functions that buy, post and take mail (whichever addon calls
+-- them), and the events that confirm them. It never buys, posts or takes anything itself.
+
+local commodityQuote        -- { unit, total } the server last quoted for the purchase in progress
+local pendingCommodity      -- { item, quantity, total } confirmed, waiting for the result
+local pendingBids = {}      -- auctionID -> { item, quantity, total } of buyouts waiting for the result
+local pendingPost           -- { item, quantity, price, duration } waiting for the auction to appear
+local inbox = {}            -- mail index -> sale { item, quantity, gross, cut, sig } still holding its money
+local lastTake              -- the last sale recorded from the mail, to skip a repeated take
+
+local function AddTrade(kind, item, quantity, amount, extra)
+  db.tradeSeq = db.tradeSeq + 1
+  db.trades[#db.trades + 1] = format("%d|%d|%s|%s|%d|%s|%s", db.tradeSeq, GetServerTime(), kind, item,
+    quantity, amount and format("%.0f", amount) or "", extra and format("%.0f", extra) or "")
+  while #db.trades > MAX_TRADES do table.remove(db.trades, 1) end
+end
+
+-- A problem here must never reach the game's own buying, posting or mail code, or stop a scan.
+local tradeErrorShown
+local function Guard(fn)
+  return function(...)
+    if not db or not db.settings.trackTrades then return end
+    local ok, err = pcall(fn, ...)
+    if not ok and not tradeErrorShown then
+      tradeErrorShown = true
+      Print("Could not record a trade (shown once per session): " .. tostring(err))
+    end
+  end
+end
+
+local function LinkKey(itemID, link)
+  return ItemKey(itemID, link and link:match("|h%[(.-)%]|h"))
+end
+
+local function OnPost(location, duration, quantity, price)
+  local itemID = location and C_Item.GetItemID(location)
+  if not itemID or not price or price <= 0 then return end
+  local link = C_Item.GetItemLink and C_Item.GetItemLink(location)
+  pendingPost = { item = LinkKey(itemID, link), quantity = quantity or 1, price = price, duration = duration }
+end
+
+local function EqualSales(sig)
+  local n = 0
+  for _, sale in pairs(inbox) do
+    if sale.sig == sig then n = n + 1 end
+  end
+  return n
+end
+
+local function SameTake(index)
+  local sale = inbox[index]
+  return sale and lastTake and lastTake.index == index and lastTake.sig == sale.sig
+    and lastTake.equal == EqualSales(sale.sig)
+end
+
+-- The sales whose money is still in the mail. Rebuilt on every inbox update, so a hook that runs
+-- after the take still sees the mail as it was.
+local function ReadInbox()
+  inbox = {}
+  if not (GetInboxNumItems and GetInboxInvoiceInfo and GetInboxHeaderInfo) then return end
+  -- the subject of a sale mail in the client's language, e.g. "Auction successful: %s"
+  local prefix = type(AUCTION_SOLD_MAIL_SUBJECT) == "string" and AUCTION_SOLD_MAIL_SUBJECT:match("^(.-)%%s$")
+  for index = 1, GetInboxNumItems() or 0 do
+    local _, _, _, subject, money = GetInboxHeaderInfo(index)
+    if subject and money and money > 0 then
+      local kind, name, _, gross, _, _, cut, _, _, _, count = GetInboxInvoiceInfo(index)
+      if not kind and prefix and prefix ~= "" and subject:sub(1, #prefix) == prefix then
+        -- the invoice of an unopened mail may not be loaded; opening it for you would mark it read
+        kind, name, gross, cut = "seller", subject:sub(#prefix + 1), money, nil
+      end
+      if kind == "seller" and name and name ~= "" and gross and gross > 0 then
+        local plain, stack = name:match("^(.-)%s*%((%d+)%)$")
+        count = (type(count) == "number" and count > 0) and count or tonumber(stack) or 1
+        inbox[index] = { item = "n:" .. (plain or name):gsub("|", ""), quantity = count, gross = gross, cut = cut,
+                         sig = format("%s/%.0f", subject, money) }
+      end
+    end
+  end
+  -- the last sale taken is gone from its place, so an equal mail there later is a new sale
+  if lastTake and not SameTake(lastTake.index) then lastTake = nil end
+end
+
+-- Taking a mail's money: record the sale once. A take can be asked for twice while the server is
+-- busy; it is the same sale if neither the mail's place nor the number of equal mails changed.
+local function OnTakeMoney(index)
+  local sale = inbox[index]
+  if not sale or SameTake(index) then return end
+  lastTake = { index = index, sig = sale.sig, equal = EqualSales(sale.sig) }
+  AddTrade("S", sale.item, sale.quantity, sale.gross, sale.cut)
+end
+
+local function HookTrades()
+  if not hooksecurefunc then return end
+  local function Hook(name, fn)
+    if C_AuctionHouse[name] then hooksecurefunc(C_AuctionHouse, name, Guard(fn)) end
+  end
+  Hook("StartCommoditiesPurchase", function() commodityQuote = nil end)
+  Hook("ConfirmCommoditiesPurchase", function(itemID, quantity)
+    pendingCommodity = { item = tostring(itemID), quantity = quantity, total = commodityQuote and commodityQuote.total }
+  end)
+  Hook("PlaceBid", function(auctionID, amount)
+    local info = C_AuctionHouse.GetAuctionInfoByID and C_AuctionHouse.GetAuctionInfoByID(auctionID)
+    local itemID = info and info.itemKey and info.itemKey.itemID
+    if itemID then
+      pendingBids[auctionID] = { item = LinkKey(itemID, info.itemLink), quantity = info.quantity or 1, total = amount }
+    end
+  end)
+  Hook("PostCommodity", OnPost)
+  Hook("ConfirmPostCommodity", OnPost)
+  local function OnPostItem(location, duration, quantity, _, buyout) OnPost(location, duration, quantity, buyout) end
+  Hook("PostItem", OnPostItem)
+  Hook("ConfirmPostItem", OnPostItem)
+  for _, name in ipairs({ "TakeInboxMoney", "AutoLootMailItem" }) do
+    if _G[name] then hooksecurefunc(name, Guard(OnTakeMoney)) end
+  end
+end
+
+local TradeEvents = {
+  COMMODITY_PRICE_UPDATED = function(unit, total) commodityQuote = { unit = unit, total = total } end,
+  COMMODITY_PURCHASE_SUCCEEDED = function()
+    local p = pendingCommodity
+    pendingCommodity, commodityQuote = nil, nil
+    if p and p.quantity then AddTrade("B", p.item, p.quantity, p.total) end
+  end,
+  COMMODITY_PURCHASE_FAILED = function() pendingCommodity, commodityQuote = nil, nil end,
+  AUCTION_HOUSE_PURCHASE_COMPLETED = function(auctionID)
+    local p = pendingBids[auctionID]
+    pendingBids[auctionID] = nil
+    if p then AddTrade("B", p.item, p.quantity, p.total) end
+  end,
+  AUCTION_HOUSE_AUCTION_CREATED = function()
+    local p = pendingPost
+    pendingPost = nil
+    if p then AddTrade("P", p.item, p.quantity, p.price, p.duration) end
+  end,
+  MAIL_INBOX_UPDATE = ReadInbox,
+}
+for event, fn in pairs(TradeEvents) do TradeEvents[event] = Guard(fn) end
+
+---------------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------------
 
@@ -777,11 +964,14 @@ frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("AUCTION_HOUSE_SHOW")
 frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 frame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+-- registering an event this client does not have raises an error: that one is then not tracked
+for event in pairs(TradeEvents) do pcall(frame.RegisterEvent, frame, event) end
 
-frame:SetScript("OnEvent", function(_, event, arg1)
+frame:SetScript("OnEvent", function(_, event, arg1, ...)
   if event == "ADDON_LOADED" then
     if arg1 == ADDON_NAME then
       InitDB()
+      HookTrades()
       frame:UnregisterEvent("ADDON_LOADED")
     end
   elseif not db then
@@ -806,6 +996,8 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     end
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
     Run(OnReplicateData)
+  elseif TradeEvents[event] then
+    TradeEvents[event](arg1, ...)
   end
 end)
 
@@ -835,6 +1027,24 @@ local function ShowStatus()
   Print(wait > 0 and format("Next full scan allowed in %s.", FormatDuration(wait)) or "A full scan is allowed now.")
 end
 
+local TRADE_WORDS = { B = "bought", P = "posted", S = "sold" }
+
+local function Gold(copper)
+  return copper and format("%.2fg", copper / 10000) or "?"
+end
+
+local function ShowTrades()
+  Print(format("%d of your trades recorded; tracking is %s.", #db.trades, db.settings.trackTrades and "on" or "off"))
+  for i = max(1, #db.trades - 4), #db.trades do
+    local kind, item, quantity, amount = db.trades[i]:match("^%d+|%d+|(%a)|([^|]*)|(%d+)|(%d*)")
+    if kind then
+      local entry = db.items[item]
+      Print(format("  %s %s x%s, %s%s", TRADE_WORDS[kind] or kind, (entry and entry.n) or item:gsub("^n:", ""),
+        quantity, Gold(tonumber(amount)), kind == "P" and " each" or ""))
+    end
+  end
+end
+
 SLASH_AHSNAPSHOT1 = "/ahs"
 SLASH_AHSNAPSHOT2 = "/ahsnapshot"
 SlashCmdList.AHSNAPSHOT = function(input)
@@ -857,6 +1067,10 @@ SlashCmdList.AHSNAPSHOT = function(input)
     Print("Repeat scans every 15 minutes while the AH is open are " .. (db.settings.repeatScan and "on" or "off")
       .. ((db.settings.repeatScan and not db.settings.autoScan) and " (they need auto-scan on: /ahs auto on)." or "."))
     ScheduleRepeat()
+  elseif cmd == "trades" then
+    if rest == "on" then db.settings.trackTrades = true
+    elseif rest == "off" then db.settings.trackTrades = false end
+    ShowTrades()
   elseif cmd == "max" then
     local n = tonumber(rest)
     if n and n >= 1 then
@@ -880,6 +1094,6 @@ SlashCmdList.AHSNAPSHOT = function(input)
       Print(format("This deletes all %d stored snapshots. Type /ahs clear yes to confirm.", #db.snapshots))
     end
   else
-    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | max <n> | clear")
+    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | trades [on|off] | max <n> | clear")
   end
 end

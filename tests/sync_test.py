@@ -101,7 +101,12 @@ def main() -> None:
         # A PC without Python drops its whole game file into raw/; import splits it out.
         share2 = tmp / "share2"
         (share2 / sync.RAW_DIR).mkdir(parents=True)
-        shutil.copy(pc_a, share2 / sync.RAW_DIR / "PC-A_ACCT.lua")
+        game = pc_a.read_text(encoding="utf-8")
+        i = game.index('["trades"] = {')
+        j = game.index("}", i)
+        trades = ('["trades"] = {\n"1|1797800000|B|12359|10|150000|", -- [1]\n'
+                  '"2|1797810000|S|n:Black Lotus|1|450000|22500", -- [2]\n')
+        (share2 / sync.RAW_DIR / "PC-A_ACCT.lua").write_text(game[:i] + trades + game[j:], encoding="utf-8")
         (share2 / sync.RAW_DIR / "PC-C_ACCT.lua").write_text("AHSnapshotDB = { snapshots = { {", encoding="utf-8")
         raw_db = store.connect(tmp / "raw.sqlite")
         r = sync.split_raw_files(raw_db, share2)
@@ -111,6 +116,10 @@ def main() -> None:
         r = sync.split_raw_files(raw_db, share2)
         checks.append(("unchanged raw file not read again", r.changed == 1 and r.written == 0))
         sync.import_folder(raw_db, share2)
+        store.import_trades(raw_db, ["3|1797820000|B|12359|1|15000|"])
+        checks.append(("trades in a raw game file reach the database; a sale's item name becomes its key",
+                       table(raw_db, "SELECT kind, key, qty, amount, extra FROM trades WHERE ts < 1797815000")
+                       == [("B", "12359", 10, 150000, None), ("S", "13468", 1, 450000, 22500)]))
         machines = {row[0].split(":")[0] for row in raw_db.execute("SELECT source FROM snapshots")}
         only_a = store.connect(tmp / "only_a.sqlite")
         store.import_file(only_a, pc_a)

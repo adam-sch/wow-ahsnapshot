@@ -34,8 +34,13 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 | `/ahs cancel` | abandon the snapshot being recorded |
 | `/ahs auto on\|off` | toggle the automatic scan on AH open |
 | `/ahs repeat on\|off` | while the AH stays open, scan again each time the 15-minute cooldown runs out (default on; needs auto-scan on; one chat line per scan) |
+| `/ahs trades on\|off` | record your own auction house trades (default on); `/ahs trades` shows the latest five |
 | `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1.5 MB there, so move them out with `import`/`push`) |
 | `/ahs clear yes` | delete stored snapshots (import them first!) |
+
+**Your own trades** (0.7.0 and later): the addon notes what you buy and post at the auction house, and each sale when you take its money from the mail. It only watches: it never buys, posts or takes mail. `ahs.py trades` and `ahs.py plan` use the records. They are kept when you clear snapshots.
+
+**Update to 0.7.0 before collecting many scans.** The game can't load an addon file with more than 262,144 different values. It then starts with an empty file and overwrites the full one. Versions before 0.7.0 reached that after about 13 to 15 scans. 0.7.0 stores each scan as a few long strings and repacks older scans at login.
 
 **What's stored per snapshot:** time, realm, your faction, which auction house it was (Alliance, Horde, or Neutral for the goblin houses in Booty Bay, Gadgetzan and Everlook), the zone and auctioneer, and for each item: number of auctions, total quantity, and unit buyout prices (min, 10th/25th/50th percentile weighted by quantity, max).
 - Random-suffix gear ("of the Bear" / "of the Monkey") is tracked separately, keyed as `itemID:<suffix>` (e.g. `15216:of the Bear`). The suffix comes from the item's name, because Forever item links don't carry a suffix ID.
@@ -168,15 +173,19 @@ python ahs.py plan              # what to buy and list now
 python ahs.py plan --gold 300   # budgets scale with the gold you trade with (default 600)
 python ahs.py plan --at "2026-12-20 09:00" --out plan.txt
 python ahs.py plan --brief      # only the BUY and LIST lines, short enough for a phone notice
+python ahs.py plan --alert      # for an hourly check: only what became worth doing, once per item and day
+python ahs.py plan --all        # also the parked trades
+python ahs.py trades            # what you bought, posted and sold, the profit, and what you hold
 python ahs.py config --plan-export on   # every 'import' also writes <shared folder>/exports/plan.txt
 ```
 
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
 
-- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at 01:00 or 09:00 at or under the median night and morning price of the last 3 days. At 09:00, list for 12 hours at 1.25 times that price, or at the usual daily peak if that is lower. When the peak does not clear the cut with a margin, the trade is skipped for the day.
-- **Smelting** (Dark Iron, 8 ore a bar at the Black Forge; Heavy Thorium, 1 ore a bar): the ore limit is what an evening bar sells for after the cut, less a small allowance per bar, divided by the ore per bar. List the bars at 19:00, at the cheapest listing less 1 copper and never under cost.
-- **Weekend dip** (Greater Mageblood Elixir, Arthas' Tears, Sungrass): buy on Saturday and Sunday at or under 90% of the lower of the 7-day and the 3-day median daily price, and list on Sunday and Monday.
-- **Weekday buy, weekend sale** (Savory Turtle Stew) is marked speculative.
+- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:00 to 01:59 at or under the median night and morning price of the last 3 days. At 09:00, list for 12 hours at 1.25 times that price, or at the usual daily peak if that is lower. When the peak does not clear the cut with a margin, nothing is bought.
+- **Smelting** (Dark Iron, 8 ore a bar at the Black Forge; Heavy Thorium, 1 ore a bar): the ore limit is what an evening bar sells for after the cut, less a small allowance per bar, divided by the ore per bar. List the bars at 19:00, at the cheapest listing less 1 copper, but not under what the ore cost you after the cut.
+- **Parked** (`--all` shows them): the weekend dip (Greater Mageblood Elixir, Arthas' Tears, Sungrass) and the weekday buy of Savory Turtle Stew. In a replay they tied up gold for very little.
+
+When the addon has recorded your trades, the plan takes what you already hold off the amount to buy, and works out your break-even price from what you paid. Purchases older than 7 days no longer count as held, because units you use yourself leave no record. Trades arrive with the uploads after a `/reload`, so the plan can lag behind what you just did.
 
 Limits are worked out again on every run from the last days of prices. Amounts are capped at 30% of what sells in a day (TradeSkillMaster's figure) and at a gold budget per trade. Hours are Pacific, and a trading day runs from 04:00 to 03:59. `fetch --history` also downloads the hourly history of the plan's items. These are patterns from a few weeks of one realm's prices, not a guarantee: a patch or a hotfix can change them overnight.
 
@@ -246,6 +255,8 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Scans that Auctionator starts are still recorded.
 - Items load late, bid-only auctions, nonexistent items, and suffix gear are handled.
 - Percentiles match an independent calculation.
+- Purchases, posts and sales are recorded once each, also when the server is slow or a mail is taken twice.
+- Scans saved by older versions are repacked at login into a file the game can load.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.
 
@@ -257,7 +268,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
 
-`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the plan's limits, list prices, checkpoint hours, trading days, sales caps and the `plan` command.
+`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
 
 `tests/deals_test.py` builds a small price history with known deals, price drops, jumpy items and stale listings, and checks which ones the deal finder flags, its profit estimates, and the backtest counts.
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import cli, plan, store, sync, umbral  # noqa: E402
+from ahsnap import cli, ledger, plan, store, sync, umbral  # noqa: E402
 
 TZ = plan.PLAN_TZ
 HOUSE = 110
@@ -103,9 +103,14 @@ def main() -> int:
     check(fw.units == 30, "units capped at 30% of the 100 sold a day")
     dr = line(p, "20520")
     check(dr.action == "SKIP" and "no margin" in dr.reason, "no afternoon spike: no trade")
-    p2 = plan.make_plan(conn, at=datetime(2026, 12, 20, 14, 0, tzinfo=TZ))
-    check(line(p2, "12820").action == "HOLD", "outside the checkpoint hours: hold")
-    check(p2.trades[0].next_buy == "Mon 01:00", "next buy checkpoint is 01:00, shown with its calendar day")
+    noon = plan.make_plan(conn, at=datetime(2026, 12, 20, 14, 0, tzinfo=TZ))
+    check(line(noon, "12820").action == "BUY" and "list what" not in line(noon, "12820").reason,
+          "a price at the limit is a BUY at any trading hour, not only at 09:00")
+    p2 = plan.make_plan(conn, at=datetime(2026, 12, 20, 6, 0, tzinfo=TZ))
+    check(line(p2, "12820").action == "HOLD", "outside the trading hours: hold")
+    check(p2.trades[0].next_buy == "Sun 09:00" and p2.trades[0].next_list == "Sun 09:00", "next buy and list hours")
+    check([t.id for t in plan.ACTIVE] == ["firewater", "dark_rune", "dark_iron", "heavy_thorium"]
+          and {tp.trade.id for tp in p.trades} == {t.id for t in plan.ACTIVE}, "parked trades are left out by default")
 
     print("smelting")
     ore, bar = line(p, "11370"), line(p, "11371")
@@ -113,16 +118,24 @@ def main() -> int:
     check(ore.buy_limit == int(limit), "ore limit = (0.95 x evening bar price - 0.30g) / 8")
     check(ore.action == "BUY" and ore.units == min(248, 270, 12 * 8),
           "ore bought up to 30% of the bars sold a day, in whole bars of 8 ore")
-    check(bar.list_price == int(max(30000 - 1, limit * 8 / 0.95 * 1.02)),
-          "bars listed at the cheapest listing less 1c, never under cost after the cut")
+    check(bar.list_price == 30000 - 1 and "break even at 2.53g" in bar.reason,
+          "bars listed at the cheapest listing less 1c when that clears what the ore costs now (8 x 0.30g / 0.95)")
+    def dear_evening(key, dt):                 # ore doubles in the evening
+        g = 0.60 if key == "11370" and dt.hour >= 19 else None
+        return (int(g * 10000),) * 2 if g else spike_world(key, dt)
+    ev = build(tmp / "e.sqlite", start, 7, dear_evening, {"11370": 900, "11371": 40})
+    bar_ev = line(plan.make_plan(ev, at=datetime(2026, 12, 20, 19, 10, tzinfo=TZ)), "11371")
+    check(bar_ev.action == "LIST" and bar_ev.list_price == 38000 - 1,
+          "dear ore in the evening does not raise the price of bars made from ore bought under the limit")
     ht = line(p, "248815")
     check(ht.action == "WAIT", "Heavy Thorium ore above its limit (bar 0.33g does not cover 0.30g ore)")
 
     print("weekend dip")
-    mb = line(p, "250341")
+    p_all = plan.make_plan(conn, at=at, trades=plan.TRADES)
+    mb = line(p_all, "250341")
     check(mb.buy_limit == int(0.90 * 8000), "limit follows the last 3 days when they are lower than the week")
     check(mb.action == "BUY", "Sunday is a buy day for the weekend dip")
-    p3 = plan.make_plan(conn, at=datetime(2026, 12, 17, 9, 10, tzinfo=TZ))
+    p3 = plan.make_plan(conn, at=datetime(2026, 12, 17, 9, 10, tzinfo=TZ), trades=plan.TRADES)
     check(line(p3, "250341").action == "HOLD", "Thursday is not a weekend buy or list day")
 
     stale = plan.make_plan(conn, at=datetime(2026, 12, 21, 9, 10, tzinfo=TZ))   # newest price is 03:00, 6 h before
@@ -131,12 +144,12 @@ def main() -> int:
 
     print("gold and missing data")
     half = plan.make_plan(conn, at=at, gold=60)
-    check(line(half, "12820").units == 10, "budgets scale with the bankroll (10 g for Firewater at 60 g)")
+    check(line(half, "12820").units == 15, "budgets scale with the bankroll (15 g for Firewater at 60 g)")
     empty = store.connect(tmp / "b.sqlite")
-    pe = plan.make_plan(empty, at=at)
+    pe = plan.make_plan(empty, at=at, trades=plan.TRADES)
     check(all(ln.action == "SKIP" for tp in pe.trades for ln in tp.lines) and len(pe.missing) == len(plan.keys()),
           "no prices: every line is skipped and listed as missing")
-    text = plan.render(p)
+    text = plan.render(p_all)
     check(umbral.CREDIT in text and "Routine" in text and "[speculative]" in text,
           "rendered plan carries the credit line, the routine and the speculative flag")
 
@@ -163,6 +176,54 @@ def main() -> int:
           and not list((share / "exports").glob("*.tmp")),
           "import writes exports/plan.txt only when plan export is on and there are prices")
 
+    print("your trades")
+    t0 = int(at.timestamp())
+    tr = store.connect(tmp / "t.sqlite")
+    tr.execute("INSERT INTO items(key, item_id, name) VALUES ('11371', 11371, 'Dark Iron Bar')")
+    recs = [f"1|{t0 - 9 * 86400}|B|11370|80|240000|", f"2|{t0 - 9000}|B|11370|160|480000|",
+            f"3|{t0 - 8000}|P|11371|20|33400|1", f"4|{t0 - 7000}|S|n:Dark Iron Bar|5|165000|8250",
+            f"5|{t0 - 7000}|S|n:Dark Iron Bar|5|165000|8250", "junk", f"6|{t0}|Q|1|1|1|", f"7|{t0}|B|1|0|1|"]
+    check(store.import_trades(tr, recs) == 5 and store.import_trades(tr, recs) == 0,
+          "trades import once, bad records are skipped, equal sales stay apart")
+    r = ledger.result(tr, "11371", t0, made_from=("11370", 8))
+    check(r.sold == 10 and r.posted == 20 and r.received == 2 * (165000 - 8250), "sales by name land on the item")
+    check(r.position.units == 10 and round(r.position.unit_cost) == 24000
+          and round(r.profit) == 2 * (165000 - 8250) - 10 * 24000,
+          "ore counts as bars at 8 to 1, first in first out; purchases over a week old are not held")
+
+    def with_trades(*rows):
+        conn.execute("DELETE FROM trades")
+        store.import_trades(conn, list(rows))
+        return rows
+    with_trades(f"1|{t0 - 7200}|B|11370|80|224000|", f"2|{t0 - 7200}|B|12820|10|90000|")
+    pt = plan.make_plan(conn, at=at)
+    check(line(pt, "12820").units == 20 and line(pt, "12820").held == 10, "units already held come off the amount to buy")
+    check(line(pt, "11370").units == 96 - 80 and line(pt, "11371").held == 10
+          and "break even at 2.36g" in line(pt, "11371").reason, "bars: what you hold and what your own ore cost")
+    check("you hold 10, bought at 0.90g (break even 0.95g)" in plan.render(pt), "the plan shows your holding and its cost")
+    with_trades(f"1|{t0 - 7200}|B|12820|30|300000|")
+    full = line(plan.make_plan(conn, at=at), "12820")
+    check(full.units == 0 and full.action == "LIST" and "already hold" in full.reason, "holding the full amount: no more buying")
+
+    print("alerts")
+    with_trades(f"1|{t0 - 7200}|B|12820|10|100000|")
+    def alert(when):
+        return plan.new_alerts(conn, plan.make_plan(conn, at=when))
+    first = alert(at)
+    check("BUY Winterfall Firewater now 1.00g (max 1.00g) x20" in first and "BUY Dark Iron Ore" in first
+          and "LIST your 10 Winterfall Firewater at 1.25g" in first, "first check of the day reports buys and your stock to list")
+    check(alert(at) == "" and alert(at + timedelta(hours=5)) == "", "nothing is repeated the same trading day")
+    check("BUY Winterfall Firewater" in alert(at - timedelta(days=1)), "another trading day reports again")
+    posted = f"2|{t0 - 600}|P|12820|10|12500|1"
+    with_trades(f"1|{t0 - 7200}|B|12820|10|100000|", posted)
+    check(not any("LIST" in text for _, text in plan.alerts(plan.make_plan(conn, at=at)))
+          and "you hold 10 (10 listed)" in plan.render(plan.make_plan(conn, at=at)), "stock already listed is not asked for again")
+    with_trades(f"1|{t0 - 86400}|B|12820|10|100000|", posted.replace(str(t0 - 600), str(t0 - 13 * 3600)))
+    check(any("LIST your 10" in text for _, text in plan.alerts(plan.make_plan(conn, at=at))), "an expired listing is")
+    check(alert(datetime(2026, 12, 20, 6, 0, tzinfo=TZ)) == "", "no alert outside the trading hours")
+    conn.execute("DELETE FROM trades")
+    conn.commit()
+
     print("cli")
     out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "a.sqlite"),
                           "--at", "2026-12-20 09:10", "--out", str(tmp / "plan.txt")],
@@ -173,6 +234,15 @@ def main() -> int:
     out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "b.sqlite")],
                          capture_output=True, text=True)
     check(out.returncode != 0 and "fetch --history" in out.stderr, "no Umbral prices: says how to get them")
+
+    now = int(datetime.now().timestamp())      # the command counts holdings as of now
+    tr.execute("DELETE FROM trades")
+    store.import_trades(tr, [f"1|{now - 900}|B|11370|160|480000|", f"2|{now - 600}|S|n:Dark Iron Bar|10|330000|16500"])
+    tr.close()
+    out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "trades", "--db", str(tmp / "t.sqlite")],
+                         capture_output=True, text=True)
+    check(out.returncode == 0 and "Dark Iron Bar" in out.stdout and "+7.35g" in out.stdout and "2g 40s" in out.stdout,
+          "ahs.py trades shows profit, holdings and their cost")
 
     print(f"\n{'FAILED: ' + str(failures) if failures else 'all passed'}")
     return 1 if failures else 0

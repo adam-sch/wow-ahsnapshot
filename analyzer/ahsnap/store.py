@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import sqlite3
 import statistics
 from dataclasses import dataclass
@@ -70,6 +71,19 @@ CREATE INDEX IF NOT EXISTS snapshots_by_ts ON snapshots(ts);
 # Prices from an external price source (Umbral Market, see umbral.py). They are kept apart
 # from the game's own snapshots: a different measurement (lowest buyout, market value and
 # median per item) that the existing analyses must not mix up with recorded scans.
+TRADES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS trades (  -- your own auction house trades (addon 0.7.0 and later)
+    ts     INTEGER NOT NULL,         -- server epoch; for a sale, when its money was taken from the mail
+    seq    INTEGER NOT NULL,         -- the addon's running number, keeps equal trades apart
+    kind   TEXT NOT NULL,            -- B bought, P posted, S sold
+    key    TEXT NOT NULL,            -- item key, or the item's name if no item of that name is known yet
+    qty    INTEGER NOT NULL,
+    amount INTEGER,                  -- copper: B total paid, P buyout per unit, S sale price before the cut
+    extra  INTEGER,                  -- P duration (1-3), S the cut in copper
+    PRIMARY KEY (ts, seq, kind, qty)
+) WITHOUT ROWID;
+"""
+
 EXT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ext_scans (
     id       TEXT PRIMARY KEY,       -- source|region|house_id|updated, e.g. "umbral|us|110|1797847200"
@@ -213,6 +227,7 @@ def connect(db_path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     conn.executescript(EXT_SCHEMA)
+    conn.executescript(TRADES_SCHEMA)
     have = {r["name"] for r in conn.execute("PRAGMA table_info(snapshots)")}
     added = [c for c in _ADDED_COLUMNS if c[0] not in have]
     if added:
@@ -311,6 +326,7 @@ class ImportResult:
     skipped: int
     outdated: int   # recorded by an addon version with the old (merged) item keys
     prices: int
+    trades: int = 0  # new trade records
 
 
 # Item-key scheme the addon writes into each snapshot ("kv"). v1 snapshots merged every
@@ -323,17 +339,75 @@ def _parse_key(key: str) -> tuple[int, str | None]:
     return int(item_id), (suffix or None)
 
 
+def _unpack(parts: list) -> dict[str, str]:
+    """A table that addon 0.7.0 and later stores as "key=value;key=value" strings."""
+    return dict(entry.split("=", 1) for part in parts for entry in str(part).split(";") if "=" in entry)
+
+
+@dataclass
+class GameFile:
+    snapshots: list[dict]
+    names: dict
+    trades: list[str]       # the addon's trade records, see parse_trade
+
+
 def read_saved_variables(path: Path | str) -> tuple[list[dict], dict]:
     """Return (snapshots, item names) from an AHSnapshot.lua SavedVariables file."""
+    game = read_game_file(path)
+    return game.snapshots, game.names
+
+
+def read_game_file(path: Path | str) -> GameFile:
+    """Everything the analyzer uses from an AHSnapshot.lua SavedVariables file."""
     data = luatable.load(path).get(SAVED_VAR_GLOBAL)
     if not isinstance(data, dict):
         raise ValueError(f"{path} has no {SAVED_VAR_GLOBAL} table")
     snapshots = data.get("snapshots") or []
     if isinstance(snapshots, dict):  # sparse table after trimming edge cases
         snapshots = [snapshots[k] for k in sorted(snapshots)]
+    for snap in snapshots:
+        for name in ("items", "listings"):
+            if isinstance(snap.get(name), list):
+                snap[name] = _unpack(snap[name])
     # v1 files cached names under merged keys, so don't trust them
     names = (data.get("items") or {}) if (data.get("version") or 1) >= MIN_KEY_VERSION else {}
-    return snapshots, names
+    trades = data.get("trades") or []
+    if isinstance(trades, dict):
+        trades = [trades[k] for k in sorted(trades)]
+    return GameFile(snapshots, names, trades)
+
+
+def parse_trade(text) -> tuple | None:
+    """(ts, seq, kind, item, qty, amount, extra) from "seq|epoch|kind|item|quantity|amount|extra";
+    None for anything else. item is an item key, or "n:Name"."""
+    parts = str(text).split("|")
+    if len(parts) != 7 or parts[2] not in ("B", "P", "S") or not parts[3]:
+        return None
+    try:
+        seq, ts, qty = int(parts[0]), int(parts[1]), int(parts[4])
+        amount, extra = (int(x) if x else None for x in parts[5:])
+    except ValueError:
+        return None
+    return (ts, seq, parts[2], parts[3], qty, amount, extra) if qty > 0 else None
+
+
+def import_trades(conn: sqlite3.Connection, trades: list[str]) -> int:
+    """Store trade records; returns how many were new. Sale mails give only the item's name: it is
+    replaced by the item key once an item of that name is known (a plain item before a suffixed one)."""
+    parsed = [t for t in map(parse_trade, trades) if t]
+    if not parsed:
+        return 0
+    with conn:
+        new = conn.executemany(
+            "INSERT OR IGNORE INTO trades VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(*t[:3], re.sub(r"\s*\(\d+\)$", "", t[3][2:]) if t[3].startswith("n:") else t[3], *t[4:])
+             for t in parsed]).rowcount
+        for (name,) in conn.execute("SELECT DISTINCT key FROM trades WHERE key NOT GLOB '[0-9]*'").fetchall():
+            row = conn.execute("SELECT key FROM items WHERE name = ? ORDER BY instr(key, ':') > 0, key LIMIT 1",
+                               (name,)).fetchone()
+            if row:
+                conn.execute("UPDATE trades SET key = ? WHERE key = ?", (row[0], name))
+    return new
 
 
 def snapshot_id(snap: dict) -> str:
@@ -458,7 +532,8 @@ def import_snapshot(conn: sqlite3.Connection, snap: dict, source: str) -> tuple[
 def import_file(conn: sqlite3.Connection, path: Path | str) -> ImportResult:
     """Import a game SavedVariables file (AHSnapshot.lua)."""
     path = Path(path)
-    snapshots, names = read_saved_variables(path)
+    game = read_game_file(path)
+    snapshots, names = game.snapshots, game.names
     counts = {"imported": 0, "skipped": 0, "outdated": 0}
     price_rows = 0
     with conn:
@@ -470,4 +545,4 @@ def import_file(conn: sqlite3.Connection, path: Path | str) -> ImportResult:
     if counts["imported"]:
         infer_houses(conn)
     return ImportResult(path, len(snapshots), counts["imported"], counts["skipped"], counts["outdated"],
-                        price_rows)
+                        price_rows, import_trades(conn, game.trades))

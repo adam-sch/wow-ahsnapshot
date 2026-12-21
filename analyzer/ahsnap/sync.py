@@ -89,13 +89,14 @@ class PushResult:
     already_there: int = 0
     outdated: int = 0
     newest: int | None = None   # epoch of the newest snapshot in the game file
+    trades: list[str] = field(default_factory=list)   # the file's trade records; the raw import stores them
 
 
 def push_file(saved_vars: Path, dest: Path, machine: str | None = None,
               account: str | None = None) -> PushResult:
-    snapshots, names = store.read_saved_variables(saved_vars)
-    return _push(snapshots, names, dest, PushResult(saved_vars), machine or socket.gethostname(),
-                 account or saved_vars.parent.parent.name)
+    game = store.read_game_file(saved_vars)
+    return _push(game.snapshots, game.names, dest, PushResult(saved_vars, trades=game.trades),
+                 machine or socket.gethostname(), account or saved_vars.parent.parent.name)
 
 
 def _push(snapshots: list[dict], names: dict, dest: Path, result: PushResult, machine: str,
@@ -170,6 +171,7 @@ class RawResult:
     files: int = 0
     changed: int = 0
     written: int = 0
+    trades: int = 0      # new trade records, stored straight in the database
     errors: list[str] = field(default_factory=list)
 
 
@@ -196,6 +198,7 @@ def split_raw_files(conn: sqlite3.Connection, folder: Path) -> RawResult:
             result.errors.append(f"{name}: {exc}")
             continue
         result.written += r.written
+        result.trades += store.import_trades(conn, r.trades)
         with conn:
             conn.execute("INSERT OR REPLACE INTO synced_files(name, status) VALUES (?, ?)", (name, stamp))
     return result

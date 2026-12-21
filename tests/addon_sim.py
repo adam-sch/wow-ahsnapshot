@@ -155,6 +155,35 @@ function C_AuctionHouse.GetReplicateItemLink(i)
   if not a or not SIM.loaded[a.itemID] then return nil end
   return a.link
 end
+-- Buying, posting and mail, as the player (or another addon) uses them. Each call only starts the
+-- action; SIM.fire delivers the server's answer.
+function hooksecurefunc(tbl, name, hook)
+  if type(tbl) == "string" then tbl, name, hook = _G, tbl, name end
+  local original = tbl[name]
+  tbl[name] = function(...)
+    local result = original(...)
+    hook(...)
+    return result
+  end
+end
+for _, name in ipairs({ "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "PlaceBid", "PostItem",
+                        "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" }) do
+  C_AuctionHouse[name] = function() end
+end
+SIM.auctionInfo = {}
+function C_AuctionHouse.GetAuctionInfoByID(id) return SIM.auctionInfo[id] end
+function C_Item.GetItemID(location) return location.itemID end
+function C_Item.GetItemLink(location) return location.link end
+SIM.mail = {}
+AUCTION_SOLD_MAIL_SUBJECT = "Auction successful: %s"
+function GetInboxNumItems() return #SIM.mail end
+function GetInboxHeaderInfo(i) local m = SIM.mail[i]; return nil, nil, "Auction House", m.subject, m.money, 0, 29.9, nil end
+function GetInboxInvoiceInfo(i)
+  local m = SIM.mail[i]
+  if m.kind then return m.kind, m.name, "Buyer", m.gross, m.gross, m.deposit, m.cut, 0, 0, 0, m.count, true end
+end
+function TakeInboxMoney() end
+function AutoLootMailItem() end
 SIM.timeLeftCalls = 0
 function C_AuctionHouse.GetReplicateItemTimeLeft(i)
   SIM.timeLeftCalls = SIM.timeLeftCalls + 1
@@ -270,6 +299,13 @@ def serialize(value, indent: int = 0) -> str:
     raise TypeError(type(value))
 
 
+def unpacked(snap, field: str) -> dict[str, str]:
+    """A snapshot's items or listings, which the addon stores as "key=value;..." strings."""
+    parts = list(snap[field].values())
+    assert all(isinstance(p, str) for p in parts), f"{field} not packed"
+    return dict(e.split("=", 1) for p in parts for e in p.split(";"))
+
+
 def new_runtime():
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(MOCK)
@@ -333,13 +369,13 @@ def stress(n: int, distinct: int, cached: float, spacing: float) -> None:
         print(f"  ERROR: {e}")
     snaps = lua.globals().AHSnapshotDB.snapshots
     if len(snaps):
-        items = snaps[1]["items"]
+        items = unpacked(snaps[1], "items")
         bad = [v for v in items.values() if "-" in v]
         print(f"  items saved         : {len(list(items.keys())):,}  (negative values: {len(bad)})")
-        listings = snaps[1]["listings"]
-        keys = len(list(listings.keys()))
+        listings = unpacked(snaps[1], "listings")
+        keys = len(listings)
         count = sum(v.count(",") + 1 for v in listings.values())
-        size, total = len(serialize(listings)), len(serialize(snaps[1]))
+        size, total = len(serialize(snaps[1]["listings"])), len(serialize(snaps[1]))
         print(f"  listings saved      : {count:,} on {keys:,} items, {size / 1024:.0f} KB of {total / 1024:.0f} KB "
               f"({(size - keys * 14) / max(count, 1):.1f} B per listing + 14 B + key per item)")
 
@@ -411,7 +447,7 @@ def unreadable_checks(seed: int, base_names: dict, gear_price: dict, epoch: int)
     checks.append(("a few unreadable auctions are counted as pendingNoInfo, not as bid-only",
                    snap is not None and errors == 0 and snap["pendingNoInfo"] == 2
                    and snap["noBuyout"] == sum(a["buyout"] == 0 for a in readable)
-                   and snap["auctions"] == len(readable) and "7910" not in list(snap["items"].keys())
+                   and snap["auctions"] == len(readable) and "7910" not in unpacked(snap, "items")
                    and snap["closedAfter"] is None))
 
     # The client reports a third of the auctions as bid-only: too many to be real.
@@ -525,6 +561,120 @@ def repeat_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> 
     return checks
 
 
+def trade_checks(epoch: int) -> list[tuple[str, bool]]:
+    """The addon records what the player buys, posts and sells, once each, from hooks and events."""
+    lua, sim = new_runtime()
+    sim.epoch = epoch
+    sim.baseNames = lua.table_from({15216: "Ornate Mithril Boots"})
+    sim.baseLoaded = lua.table_from({15216: True})
+    g = lua.globals()
+    ah = g.C_AuctionHouse
+
+    def trades():
+        return [t.split("|") for t in g.AHSnapshotDB.trades.values()]
+
+    def last():
+        return trades()[-1][2:]
+
+    checks = []
+    ah.StartCommoditiesPurchase(12820, 70)
+    sim.fire("COMMODITY_PRICE_UPDATED", 13600, 952000)
+    checks.append(("a quote alone records nothing", trades() == []))
+    ah.ConfirmCommoditiesPurchase(12820, 70)
+    sim.fire("COMMODITY_PURCHASE_FAILED")
+    sim.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    checks.append(("a failed purchase records nothing", trades() == []))
+    ah.StartCommoditiesPurchase(12820, 70)
+    sim.fire("COMMODITY_PRICE_UPDATED", 13600, 952000)
+    ah.ConfirmCommoditiesPurchase(12820, 70)
+    sim.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    checks.append(("commodity purchase recorded with the total paid",
+                   len(trades()) == 1 and last() == ["B", "12820", "70", "952000", ""]
+                   and trades()[0][:2] == ["1", str(epoch)]))
+
+    boots = "|cff1eff00|Hitem:15216::::::1017:0:60:::::::::|h[Ornate Mithril Boots of the Bear]|h|r"
+    sim.auctionInfo = lua.table_from({77: lua.table_from({"itemKey": lua.table_from({"itemID": 15216}),
+                                                          "itemLink": boots, "quantity": 1})})
+    ah.PlaceBid(77, 300000)
+    n = len(trades())
+    sim.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
+    checks.append(("item buyout recorded once it completes, keyed by its suffix",
+                   n == 1 and last() == ["B", "15216:of the Bear", "1", "300000", ""]))
+
+    potion = lua.table_from({"itemID": 12820, "link": "|cffffffff|Hitem:12820::|h[Winterfall Firewater]|h|r"})
+    ah.PostCommodity(potion, 1, 70, 17000)
+    sim.fire("AUCTION_HOUSE_AUCTION_CREATED", 5)
+    sim.fire("AUCTION_HOUSE_AUCTION_CREATED", 6)
+    checks.append(("a post is recorded once, with the price per unit and the duration",
+                   len(trades()) == 3 and last() == ["P", "12820", "70", "17000", "1"]))
+    ah.PostItem(lua.table_from({"itemID": 15216, "link": boots}), 2, 1, 100, 400000)
+    sim.fire("AUCTION_HOUSE_AUCTION_CREATED", 7)
+    checks.append(("an item post uses its buyout, not its bid", last() == ["P", "15216:of the Bear", "1", "400000", "2"]))
+
+    def mails(*rows):
+        sim.mail = lua.table_from([lua.table_from(r) for r in rows])
+        sim.fire("MAIL_INBOX_UPDATE")
+
+    sale = dict(kind="seller", name="Winterfall Firewater", gross=170000, deposit=100, cut=8500, count=10, money=161600)
+    other = dict(kind="seller", name="Dark Rune", gross=29000, deposit=100, cut=1450, count=1, money=27650)
+    won = dict(kind="buyer", name="Dark Rune", gross=24000, deposit=0, cut=0, count=1, money=0)
+    for m, stack in ((sale, " (10)"), (other, "")):
+        m["subject"] = f"Auction successful: {m['name']}{stack}"
+    won["subject"] = "Auction won: Dark Rune"
+    n = len(trades())
+    mails(sale, sale, won, other)
+    g.TakeInboxMoney(1)
+    g.TakeInboxMoney(1)            # asked again before the server answered
+    mails(sale, sale, won, other)  # an update that changed nothing
+    g.TakeInboxMoney(1)
+    checks.append(("a sale is recorded from the mail with its cut, once however often it is asked for",
+                   len(trades()) == n + 1 and last() == ["S", "n:Winterfall Firewater", "10", "170000", "8500"]))
+    mails(sale, won, other)        # the first is gone; the next equal one moved up
+    g.TakeInboxMoney(1)
+    checks.append(("an equal sale in the next mail counts as its own", len(trades()) == n + 2))
+    mails(won, other)
+    g.AutoLootMailItem(1)
+    g.AutoLootMailItem(2)
+    checks.append(("a won auction's mail is not a sale; auto-loot records the sale after it",
+                   len(trades()) == n + 3 and last() == ["S", "n:Dark Rune", "1", "29000", "1450"]))
+    mails(won)
+    mails(sale)
+    g.TakeInboxMoney(1)
+    checks.append(("an equal sale that arrives later is recorded", len(trades()) == n + 4))
+    mails(won)                     # the server answered: that sale is gone
+    gift = dict(subject="Here is your gold", money=5000)
+    mails({k: sale[k] for k in ("subject", "money")}, gift, dict(subject="Auction expired: Dark Rune", money=0))
+    for i in (1, 2, 3):
+        g.AutoLootMailItem(i)
+    checks.append(("a sale mail whose invoice is not loaded is recorded from its subject and money; other mail is not",
+                   len(trades()) == n + 5 and last() == ["S", "n:Winterfall Firewater", "10", "161600", ""]))
+    checks.append(("sequence numbers never repeat", len({t[0] for t in trades()}) == len(trades())))
+
+    slash = g.SlashCmdList.AHSNAPSHOT
+    slash("trades")
+    checks.append(("/ahs trades shows the count and the latest trades",
+                   any("9 of your trades recorded" in line for line in sim.log.values())
+                   and any("sold Winterfall Firewater x10, 17.00g" in line for line in sim.log.values())))
+    slash("clear yes")
+    slash("trades off")
+    n = len(trades())
+    ah.StartCommoditiesPurchase(12820, 5)
+    ah.ConfirmCommoditiesPurchase(12820, 5)
+    sim.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    checks.append(("trades off records nothing, and clearing snapshots keeps the trades", n == 9 and len(trades()) == 9))
+    slash("trades on")
+    lua.execute("for i = 1, 2100 do C_AuctionHouse.StartCommoditiesPurchase(1, 1); "
+                "C_AuctionHouse.ConfirmCommoditiesPurchase(1, 1); SIM.fire('COMMODITY_PURCHASE_SUCCEEDED') end")
+    checks.append(("only the newest 2000 trades are kept; an unreported price stays empty",
+                   len(trades()) == 2000 and trades()[-1] == ["2109", str(epoch), "B", "1", "1", "", ""]))
+    lua.execute("function GetInboxInvoiceInfo() error('boom') end")
+    sim.fire("MAIL_INBOX_UPDATE")
+    sim.fire("MAIL_INBOX_UPDATE")
+    checks.append(("a failure while tracking is reported once and breaks nothing",
+                   len(sim.errors) == 0 and sum("Could not record a trade" in x for x in sim.log.values()) == 1))
+    return checks
+
+
 def main() -> None:
     global lupa
     ap = argparse.ArgumentParser()
@@ -556,6 +706,30 @@ def main() -> None:
     upgraded = old.globals().AHSnapshotDB
     upgrade_ok = upgraded.settings.maxSnapshots == 30 and upgraded.version == 3
 
+    # Scans that versions before 0.7.0 saved as plain tables are packed at login, so the file stays
+    # far below the 262,144 different values the game's Lua can load.
+    old = lupa.LuaRuntime(unpack_returned_tuples=True)
+    old.execute(MOCK)
+    old.execute("""
+      AHSnapshotDB = { version = 3, settings = {}, items = {}, snapshots = {} }
+      for s = 1, 20 do
+        local items = {}
+        for i = 1, 15000 do items[tostring(i)] = "1,1," .. (s * 100000 + i) end
+        AHSnapshotDB.snapshots[s] = { kv = 3, t = s, items = items, listings = { ["7"] = "500:1,600:" } }
+      end
+      AHSnapshotDB.snapshots[21] = { kv = 3, t = 21, items = {} }""")
+    old.execute(ADDON.read_text(encoding="utf-8").replace("local ADDON_NAME = ...", 'local ADDON_NAME = "AHSnapshot"'))
+    old.globals().SIM.fire("ADDON_LOADED", "AHSnapshot")
+    packed = old.globals().AHSnapshotDB.snapshots
+    text = serialize(old.globals().AHSnapshotDB)
+    reload = importlib.import_module("lupa.lua51").LuaRuntime()
+    reload.execute("AHSnapshotDB = " + text)
+    pack_ok = (len(old.globals().SIM.errors) == 0 and len(packed) == 21
+               and unpacked(packed[20], "items") == {str(i): f"1,1,{2000000 + i}" for i in range(1, 15001)}
+               and unpacked(packed[20], "listings") == {"7": "500:1,600:"} and len(packed[21]["items"]) == 0
+               and max(len(x) for x in packed[20]["items"].values()) < 51000
+               and len(reload.globals().AHSnapshotDB.snapshots) == 21)
+
     lua, sim = new_runtime()
     lua.globals().SlashCmdList.AHSNAPSHOT("max 500")  # keep every simulated visit
 
@@ -572,7 +746,8 @@ def main() -> None:
         visits.append(t)
         t += timedelta(hours=rng.choice([2, 3, 4]), minutes=rng.randint(0, 50))
 
-    checks = [("old 150-snapshot limit upgraded to 30", upgrade_ok)]
+    checks = [("old 150-snapshot limit upgraded to 30", upgrade_ok),
+              ("scans saved by older versions are packed at login; 300,000 different prices still load", pack_ok)]
     for i, when in enumerate(visits):
         sim.epoch = int(when.timestamp()) - int(sim.clock)
         night = when.hour >= 22 or when.hour < 6
@@ -631,21 +806,22 @@ def main() -> None:
     auctions = [dict(a) for a in sim.auctions.values()]
     bear = [a for a in auctions if a["itemID"] == 15216 and ":1017:" in a["link"] and a["buyout"] > 0]
     units = sorted(a["buyout"] / a["count"] for a in bear)
-    encoded = last["items"]["15216:of the Bear"].split(",")
-    checks.append(("suffix item keyed separately", "15216:of the Monkey" in list(last["items"].keys())
-                   and "15216" not in list(last["items"].keys())))
+    last_items = unpacked(last, "items")
+    encoded = last_items["15216:of the Bear"].split(",")
+    checks.append(("suffix item keyed separately", "15216:of the Monkey" in last_items
+                   and "15216" not in last_items))
     checks.append(("snapshot tagged with key scheme 3", last["kv"] == 3 and db["version"] == 3))
     checks.append(("faction auction house tagged with its faction and location",
                    last["house"] == "Horde" and last["zone"] == "Orgrimmar" and last["npc"] == 8673))
-    first = db.snapshots[1]["items"]
+    first = unpacked(db.snapshots[1], "items")
     checks.append(("no merged plain key for suffix item, even on first scan", "15216" not in list(first.keys())))
     checks.append(("single-auction items named", all(k in list(db["items"].keys()) for k in first.keys())))
     checks.append(("min matches", int(encoded[2]) == round(units[0])))
     checks.append(("p50 matches", int(encoded[5]) == round(units[(len(units) + 1) // 2 - 1])))
     checks.append(("names captured", db["items"]["15216:of the Monkey"]["n"] == "Ornate Mithril Boots of the Monkey"
                    and db["items"]["13468"]["n"] == "Black Lotus"))
-    checks.append(("late-loading items recorded", "13468" in list(last["items"].keys())))
-    checks.append(("ghost item skipped", "999999" not in list(last["items"].keys())))
+    checks.append(("late-loading items recorded", "13468" in last_items))
+    checks.append(("ghost item skipped", "999999" not in last_items))
 
     # Vendor sell prices (GetItemInfo's 11th value), stored per item key.
     items = db["items"]
@@ -659,7 +835,7 @@ def main() -> None:
                    items["12359"]["v"] == 600 and items["12359"]["n"] == "Thorium Bar"))
 
     # Individual listings of thin single-unit items.
-    listings = {k: v for k, v in last["listings"].items()}
+    listings = unpacked(last, "listings")
     expected = expected_listings(auctions)
     checks.append(("listings match an independent computation", listings == expected))
     checks.append(("thin item listed with each buyout and time-left band, bid-only left out",
@@ -674,8 +850,8 @@ def main() -> None:
                    [p.split(":")[0] for p in listings.get("7909", "").split(",")] == ["4999", "6000"]))
     checks.append(("item at the 50 silver floor listed", listings.get("7910", "").startswith("5000:")))
     checks.append(("summary format unchanged for listed items",
-                   last["items"]["13965"] == "3,3,1180000,1180000,1180000,1250000,1400000"
-                   and all(len(v.split(",")) == 7 for v in last["items"].values())))
+                   last_items["13965"] == "3,3,1180000,1180000,1180000,1250000,1400000"
+                   and all(len(v.split(",")) == 7 for v in last_items.values())))
     checks.append(("every snapshot carries listings", all(s["listings"] is not None for s in db.snapshots.values())))
 
     # Clients without GetReplicateItemTimeLeft, or where it fails: bands recorded as unknown.
@@ -693,7 +869,7 @@ def main() -> None:
         alt_sim.fire("AUCTION_HOUSE_SHOW")
         alt_sim.run(60)
         snaps = alt.globals().AHSnapshotDB.snapshots
-        got = {k: v for k, v in snaps[1]["listings"].items()} if len(snaps) else None
+        got = unpacked(snaps[1], "listings") if len(snaps) else None
         checks.append((f"time left recorded as unknown when GetReplicateItemTimeLeft is {label}",
                        len(alt_sim.errors) == 0 and got == expected_listings(alt_auctions, unknown_band=True)
                        and got.get("13965", "").endswith(":")))
@@ -705,6 +881,7 @@ def main() -> None:
                    all(s["pendingNoInfo"] == 0 and s["closedAfter"] is None for s in db.snapshots.values())))
     checks.extend(unreadable_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(repeat_checks(args.seed, base_names, gear_price, int(start.timestamp())))
+    checks.extend(trade_checks(int(start.timestamp())))
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

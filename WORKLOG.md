@@ -3,6 +3,25 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (afternoon): lost scans explained, addon 0.7.0, plan reworked
+
+- **Why scans disappeared:** the game's Lua 5.1 can't load a file with more than 262,144 different values ("constant table overflow", confirmed at 262,143 loads / 262,145 fails). The game then starts with an empty table and overwrites the file. Plain snapshots add 10,000-20,000 values each.
+  - HAMBOX's file came up empty on 12-21 at 13:27, after 20 MB that morning. All its scans up to 10:17 were already imported; the newer scan is only in the game's `AHSnapshot.lua.bak`. The HAMBOX scans lost between 11-19 and 12-15 probably went the same way.
+  - The hub's own file was at 248,617 values.
+- **Addon 0.7.0:**
+  - Scans are stored as a few long strings and older scans are repacked at login. On the hub's real file: 13 identical scans, 248,617 values down to 93,703, 0.11 s.
+  - It records your own purchases, posts and sales (`/ahs trades`). Untested in game; the simulator covers it. Sales come from the mail: its invoice, or its subject and money when the invoice is not loaded.
+- **Plan review:**
+  - The afternoon rush was checked on houses that were not used to pick the trades (12-15 to 12-20, best cheapest price 15:00-18:00 less the cut, against 09:00). PvP Horde and both PvE houses: Firewater gained on 18 of 18 days, Dark Rune on 16 of 18. The RP houses mostly don't show it for Firewater (2 of 11 days).
+  - Buying is no longer tied to 01:00 and 09:00. Weekend dips and the stew are parked (7-9 g in the replay). Firewater and Dark Rune amounts are 1.5 times what they were.
+  - The bars' break-even price used the most the plan would pay for ore instead of the real cost; fixed.
+  - Replay of 12-16 to 12-21 with 600 g, unsold stock valued: +129 to +139 g before, +201 to +240 g now (slow and fast sales). It is the same rising week the rules were tuned on.
+  - `plan --alert` prints each item at most once per trading day, for an hourly phone notice. `ahs.py trades` reports profit and holdings.
+- **Next:**
+  - In game: check `/ahs trades` after buying, posting and taking a sale's mail.
+  - After a week: compare `ahs.py trades` with the plan. If the listings sell, go to 2 times the original Firewater and Dark Rune amounts.
+  - HAMPOST (user ham) still needs the setup line, and so 0.7.0.
+
 ## 2026-12-21: hourly prices from Umbral Market, automatic updates, daily trading plan
 
 - **Umbral Market import** (`analyzer/ahsnap/umbral.py`; credit "Data by Umbral Market"):
@@ -21,7 +40,7 @@ work can resume from any machine.
   - Dark Iron smelting (8 ore a bar) paid in 87% of hours (median +0.21 g a bar); Heavy Thorium (1:1) in 93% (+0.05 g).
   - Buying at Blackwater to sell at Alliance never paid on 5 or more of 7 days. One guide gives Blackwater a 15% cut.
   - Raid food from Monday to the weekend gained in only 2 of 5 weeks: speculative.
-  - Backtest with 600 g over the week: +136 g realised when a sale counts only once the cheapest price rises above the listing. It was a rising week, so treat it as an upper bound.
+  - Backtest with 600 g over the week: +136 g realised when a sale counts only once the cheapest price rises above the listing, but +80 g after valuing the unsold stock. It was a rising week, so treat it as an upper bound.
 - **`ahs.py plan`** (`analyzer/ahsnap/plan.py`, `tests/plan_test.py`) turns the study into today's actions, with limits worked out again on every run and the Pacific routine (09:00, 19:00, 01:00). Replaying its spike signals over 12-16 to 12-21: 8 buys, 5 sold within 12 hours. The in-sample choice of 1.25 times the limit, capped at the daily peak, beat lower markups.
 - **Plan delivery:** with `config --plan-export on` (set on the hub), every hourly `import` writes `<share>/exports/plan.txt`. `plan --brief` gives the few lines to act on, for a daily phone notice: the hub's `ahs-plan-push.timer` runs `fetch` and then `plan --brief` at 09:05 Pacific (enabled 12-21; logs: `journalctl --user -u ahs-plan-push`).
 - **Uploader rollout (12-21):** HAMBOX users Adam and Work run the new uploader; addon 0.6.0 is installed there (one game folder serves both users). The Work user had to sign in to `\\HAMHUB` once after the rename. The 0.5.0 vendor-price and replicate time-left checks passed in game.

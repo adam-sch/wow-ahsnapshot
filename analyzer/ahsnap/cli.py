@@ -6,12 +6,13 @@ import argparse
 import os
 import csv
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, plan, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, ledger, plan, store, sync, umbral
 from .analysis import format_money
 
 
@@ -82,7 +83,7 @@ def cmd_import(args, conn):
         raw = sync.split_raw_files(conn, folder)
         if raw.files:
             print(f"{folder / sync.RAW_DIR}\n  {raw.files} game files, {raw.changed} new or changed: "
-                  f"{raw.written} new snapshots split out")
+                  f"{raw.written} new snapshots split out" + (f", {raw.trades} new trades" if raw.trades else ""))
             for err in raw.errors:
                 print(f"  could not read {err} (will retry next import)")
         r = sync.import_folder(conn, folder)
@@ -95,7 +96,8 @@ def cmd_import(args, conn):
     for path in paths:
         r = store.import_file(conn, path)
         print(f"{path}\n  {r.snapshots_in_file} snapshots in file: {r.imported} new, "
-              f"{r.skipped} already imported ({r.prices:,} price rows added)")
+              f"{r.skipped} already imported ({r.prices:,} price rows added)"
+              + (f", {r.trades} new trades" if r.trades else ""))
         if r.outdated:
             print(f"  {r.outdated} skipped: {OUTDATED_NOTE}")
     _import_auctionator(conn, folder, None if args.sync_only else
@@ -294,11 +296,40 @@ def cmd_plan(args, conn):
     if not umbral.counts(conn).get("ext_scans"):
         sys.exit("No Umbral Market prices in the database. Run: python ahs.py config --umbral us:A:alliance,neutral "
                  "and then python ahs.py fetch --history")
-    p = plan.make_plan(conn, at=at, gold=args.gold)
+    p = plan.make_plan(conn, at=at, gold=args.gold, trades=plan.TRADES if args.all else plan.ACTIVE)
+    if args.alert:
+        text = plan.new_alerts(conn, p)
+        if text:
+            print(text)
+        return
     text = plan.render_brief(p) if args.brief else plan.render(p)
     print(text)
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
+
+
+def cmd_trades(args, conn):
+    now = int(time.time())
+    since = _since(args.days) or 0
+    keys = [k for k in ledger.traded_keys(conn, since)]
+    if not keys:
+        print("No trades recorded yet. The addon (0.7.0 and later) records them as you buy, post and take sale "
+              "mail; they arrive with the next upload after a /reload.")
+        return
+    bars = {t.items[1].key: (t.items[0].key, t.per_bar) for t in plan.TRADES if t.kind == "smelt"}
+    ores = {ore: bar for bar, (ore, _) in bars.items()}
+    shown = list(dict.fromkeys(ores.get(k, k) for k in keys))
+    rows, total = [], 0.0
+    for key in shown:
+        r = ledger.result(conn, key, now, made_from=bars.get(key))
+        total += r.profit
+        rows.append([analysis.item_label(conn, key) if not key[:1].isalpha() else key, f"{r.bought:g}",
+                     format_money(r.paid), r.posted, r.sold, format_money(r.received),
+                     f"{r.profit / 10000:+.2f}g" if r.matched else "-", r.position.units,
+                     format_money(r.position.unit_cost) if r.position.unit_cost else "-"])
+    _table(["item", "bought", "paid", "posted", "sold", "received", "profit", "held", "cost each"], rows)
+    print(f"\nProfit on sales with a recorded purchase: {total / 10000:+.2f}g. Ore counts as the bars it makes. "
+          f"A relisted unit counts as posted again. Purchases older than {ledger.MAX_AGE} days no longer count as held.")
 
 
 def cmd_status(args, conn):
@@ -856,9 +887,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--gold", type=float, default=600, help="gold to trade with; budgets scale with it (default 600)")
     s.add_argument("--at", help="make the plan for another time, Pacific: 'YYYY-MM-DD HH:MM' (default: now)")
     s.add_argument("--out", help="also write the plan to this text file")
+    s.add_argument("--all", action="store_true", help="also the parked trades (weekend dips, Turtle Stew)")
+    s.add_argument("--alert", action="store_true",
+                   help="for an hourly check: print only what became worth doing, once per item and trading "
+                        "day, and nothing otherwise")
     s.add_argument("--brief", action="store_true",
                    help="only the lines to act on (BUY and LIST), a few lines long, e.g. for a phone notice")
     s.set_defaults(func=cmd_plan)
+
+    s = sub.add_parser("trades", parents=[common],
+                       help="your own auction house trades: bought, posted, sold, profit and what you hold")
+    s.set_defaults(func=cmd_trades)
 
     s = sub.add_parser("status", parents=[common],
                        help="each gaming PC's uploader: last run, addon version, up to date with dist, last error")
