@@ -12,7 +12,7 @@ from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, ledger, plan, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, ledger, plan, plan_html, store, sync, umbral
 from .analysis import format_money
 
 
@@ -151,19 +151,21 @@ def _import_umbral(conn, client=None) -> None:
 
 def _export_plan(conn, folder: Path) -> None:
     """During import, with 'config --plan-export on': write the trading plan to
-    <shared folder>/exports/plan.txt, so any PC can open it. Never stops the import."""
+    <shared folder>/exports/plan.txt and plan.html, so any PC can open it. Never stops the import."""
     if not sync.load_config().get("plan_export") or not umbral.counts(conn).get("ext_scans"):
         return
     target = folder / "exports" / "plan.txt"
     try:
         target.parent.mkdir(exist_ok=True)
-        tmp = target.with_name(f"plan.{socket.gethostname()}.tmp")
-        tmp.write_text(plan.render(plan.make_plan(conn)) + "\n", encoding="utf-8")
-        os.replace(tmp, target)
+        p = plan.make_plan(conn)
+        for path, text in ((target, plan.render(p) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, p))):
+            tmp = path.with_name(f"{path.name}.{socket.gethostname()}.tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, path)
     except Exception as exc:  # a plan problem must not stop the import of game data
         print(f"Warning: trading plan not written to {target} ({exc})")
         return
-    print(f"Trading plan written to {target}")
+    print(f"Trading plan written to {target} and {target.with_suffix('.html').name}")
 
 
 def _report_fetch(results) -> None:
@@ -306,6 +308,8 @@ def cmd_plan(args, conn):
     print(text)
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
+    if args.html:
+        Path(args.html).write_text(plan_html.render(conn, p), encoding="utf-8")
 
 
 def cmd_trades(args, conn):
@@ -887,6 +891,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--gold", type=float, default=600, help="gold to trade with; budgets scale with it (default 600)")
     s.add_argument("--at", help="make the plan for another time, Pacific: 'YYYY-MM-DD HH:MM' (default: now)")
     s.add_argument("--out", help="also write the plan to this text file")
+    s.add_argument("--html", metavar="FILE", help="also write the plan as a web page with price charts")
     s.add_argument("--all", action="store_true", help="also the parked trades (weekend dips, Turtle Stew)")
     s.add_argument("--alert", action="store_true",
                    help="for an hourly check: print only what became worth doing, once per item and trading "

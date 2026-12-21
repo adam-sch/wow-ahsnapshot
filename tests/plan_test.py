@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import cli, ledger, plan, store, sync, umbral  # noqa: E402
+from ahsnap import cli, ledger, plan, plan_html, store, sync, umbral  # noqa: E402
 
 TZ = plan.PLAN_TZ
 HOUSE = 110
@@ -168,6 +168,7 @@ def main() -> int:
         off = not (share / "exports").exists()
         sync.load_config = lambda: {"plan_export": True}
         cli._export_plan(conn, share)
+        page = (share / "exports" / "plan.html").read_text(encoding="utf-8")
         written = (share / "exports" / "plan.txt").read_text(encoding="utf-8")
         cli._export_plan(empty, tmp / "share2")
     finally:
@@ -223,6 +224,15 @@ def main() -> int:
     check(alert(datetime(2026, 12, 20, 6, 0, tzinfo=TZ)) == "", "no alert outside the trading hours")
     conn.execute("DELETE FROM trades")
     conn.commit()
+
+    data = plan_html.page_data(conn, p)
+    first = data["items"][0]
+    check(data["title"] == "Buy Winterfall Firewater and Dark Iron Ore now" and first["action"] == "BUY"
+          and first["limit"] == 10000 and first["pts"][-1][0] <= data["at"] and len(first["pts"]) > 90,
+          "page: the title says what to buy, buys come first, prices up to the plan's time")
+    check(page.startswith("<!DOCTYPE html>") and "__DATA__" not in page and "umbralmarket.com/forever" in page
+          and "http" not in page.split("<script>")[1].replace("http://www.w3.org/2000/svg", "").replace(umbral.CREDIT, ""),
+          "page: exported next to plan.txt, credited, and loads nothing from outside")
 
     print("cli")
     out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "a.sqlite"),

@@ -6,16 +6,17 @@ work can resume from any machine.
 ## 2026-12-21 (afternoon): lost scans explained, addon 0.7.0, plan reworked
 
 - **Why scans disappeared:** the game's Lua 5.1 can't load a file with more than 262,144 different values ("constant table overflow", confirmed at 262,143 loads / 262,145 fails). The game then starts with an empty table and overwrites the file. Plain snapshots add 10,000-20,000 values each.
-  - HAMBOX's file came up empty on 12-21 at 13:27, after 20 MB that morning. All its scans up to 10:17 were already imported; the newer scan is only in the game's `AHSnapshot.lua.bak`. The HAMBOX scans lost between 11-19 and 12-15 probably went the same way.
+  - HAMBOX's file came up empty on 12-21 at 13:27, after 20 MB that morning. All its scans up to 10:17 were already imported; one newer scan is lost (the game had already overwritten its `.bak` too). The HAMBOX scans lost between 11-19 and 12-15 probably went the same way.
   - The hub's own file was at 248,617 values.
 - **Addon 0.7.0:**
-  - Scans are stored as a few long strings and older scans are repacked at login. On the hub's real file: 13 identical scans, 248,617 values down to 93,703, 0.11 s.
+  - Scans are stored as a few long strings and older scans are repacked at login. On the hub's real file: 13 identical scans, 248,617 values down to 93,703, 0.11 s. The first 0.7.0 scan from HAMBOX imported correctly (12-21 13:47).
   - It records your own purchases, posts and sales (`/ahs trades`). Untested in game; the simulator covers it. Sales come from the mail: its invoice, or its subject and money when the invoice is not loaded.
 - **Plan review:**
   - The afternoon rush was checked on houses that were not used to pick the trades (12-15 to 12-20, best cheapest price 15:00-18:00 less the cut, against 09:00). PvP Horde and both PvE houses: Firewater gained on 18 of 18 days, Dark Rune on 16 of 18. The RP houses mostly don't show it for Firewater (2 of 11 days).
   - Buying is no longer tied to 01:00 and 09:00. Weekend dips and the stew are parked (7-9 g in the replay). Firewater and Dark Rune amounts are 1.5 times what they were.
   - The bars' break-even price used the most the plan would pay for ore instead of the real cost; fixed.
   - Replay of 12-16 to 12-21 with 600 g, unsold stock valued: +129 to +139 g before, +201 to +240 g now (slow and fast sales). It is the same rising week the rules were tuned on.
+  - `plan --html FILE` writes the plan as a page with price charts; with plan export on, `import` refreshes `<share>/exports/plan.html` every hour.
   - `plan --alert` prints each item at most once per trading day, for an hourly phone notice. `ahs.py trades` reports profit and holdings.
 - **Next:**
   - In game: check `/ahs trades` after buying, posting and taking a sale's mail.
