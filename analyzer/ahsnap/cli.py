@@ -218,6 +218,21 @@ def _publish_dist(folder: Path) -> None:
               f" ({len(r.written)} files changed, {len(r.removed)} removed)")
 
 
+def _install_local_addon() -> None:
+    """Update the addon in this PC's own game install (the PC running push has no uploader)."""
+    try:
+        results = sync.install_local_addon()
+    except (OSError, ValueError) as exc:
+        print(f"Local addon not updated: {exc}")
+        return
+    for r in results:
+        if r.skipped:
+            print(f"{r.folder}\n  not updated: {r.skipped}")
+        elif r.written:
+            print(f"{r.folder}\n  addon updated {r.installed or '?'} -> {r.version} "
+                  f"({len(r.written)} files); /reload in game to load it")
+
+
 def cmd_push(args, conn):
     folder = sync.sync_dir(args.to)
     if not folder:
@@ -228,6 +243,7 @@ def cmd_push(args, conn):
         sys.exit(f"Shared folder not reachable: {folder}\n  {problem}")
     if not args.no_dist:
         _publish_dist(folder)
+        _install_local_addon()
     if args.from_db:
         r = sync.push_database(conn, folder)
         print(f"{args.db}\n  {r.written} snapshots copied to {folder}, {r.already_there} were already there")
@@ -774,8 +790,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--from-db", action="store_true",
                    help="copy every snapshot in the database (--db) instead of the game files")
     s.add_argument("--no-dist", action="store_true",
-                   help="don't publish the addon and uploader to <shared folder>/dist (done by default; "
-                        "gaming PCs running the uploader install them from there)")
+                   help="don't publish the addon and uploader to <shared folder>/dist, and don't update "
+                        "the addon in this PC's own game install (both done by default; gaming PCs "
+                        "running the uploader install them from dist)")
     s.set_defaults(func=cmd_push)
 
     s = sub.add_parser("status", parents=[common],

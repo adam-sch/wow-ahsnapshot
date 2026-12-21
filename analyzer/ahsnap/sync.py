@@ -20,6 +20,7 @@ reads it and updates the installed addon and itself when they differ.
 
 from __future__ import annotations
 
+import glob
 import gzip
 import hashlib
 import json
@@ -420,6 +421,72 @@ def publish_dist(folder: Path, root: Path = REPO_ROOT, use_git: bool = True,
                 path.unlink()
                 result.removed.append(name)
     return result
+
+
+@dataclass
+class LocalInstall:
+    folder: Path                      # <game>/<flavor>/Interface/AddOns/AHSnapshot
+    installed: str | None             # version found before this run
+    version: str                      # version of this checkout
+    written: list[str] = field(default_factory=list)
+    skipped: str | None = None
+
+
+def find_local_addons(roots: list[str] | None = None) -> list[Path]:
+    """AHSnapshot folders already installed in a game on this PC (every flavor)."""
+    if roots is None:
+        # $WOW_DIR, when set, names the one game install to update
+        roots = [os.environ["WOW_DIR"]] if os.environ.get("WOW_DIR") else store.wow_roots()
+    found = set()
+    for root in roots:
+        pattern = os.path.join(root, "*", "Interface", "AddOns", ADDON_FOLDER, f"{ADDON_FOLDER}.toc")
+        found.update(Path(p).parent for p in glob.glob(pattern))
+    return sorted(found)
+
+
+def install_local_addon(root: Path = REPO_ROOT, use_git: bool = True, roots: list[str] | None = None,
+                        machine: str | None = None) -> list[LocalInstall]:
+    """Bring the addon in this PC's own game install up to this checkout's version.
+
+    The PC that runs `push` (the hub) has no uploader task to update its addon, so `push`
+    does it here. Only folders where the addon is already installed are touched, a newer
+    installed version is never replaced, and files are written only when they differ. The
+    game picks the change up on /reload or the next login.
+    """
+    machine = machine or socket.gethostname()
+    files, _ = dist_sources(root, use_git)
+    prefix = ADDON_FOLDER + "/"
+    addon = {name[len(prefix):]: data for name, data in files.items() if name.startswith(prefix)}
+    toc = addon.get(f"{ADDON_FOLDER}.toc")
+    if toc is None:
+        return []
+    ours = _toc_field(toc.decode("utf-8", "replace"), "Version") or "?"
+    results = []
+    for folder in find_local_addons(roots):
+        try:
+            installed = _toc_field((folder / f"{ADDON_FOLDER}.toc").read_text("utf-8", "replace"), "Version")
+        except OSError as exc:
+            results.append(LocalInstall(folder, None, ours, skipped=f"could not read the .toc: {exc}"))
+            continue
+        r = LocalInstall(folder, installed, ours)
+        results.append(r)
+        if _version_key(installed) > _version_key(ours):
+            r.skipped = f"the installed addon ({installed}) is newer than this checkout"
+            continue
+        try:
+            for name, data in sorted(addon.items()):
+                target = folder / name
+                try:
+                    if target.read_bytes() == data:
+                        continue
+                except OSError:
+                    pass
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _write_atomic(target, data, machine)
+                r.written.append(name)
+        except OSError as exc:
+            r.skipped = f"could not write: {exc}"
+    return results
 
 
 # --------------------------------------------------------------------------- status

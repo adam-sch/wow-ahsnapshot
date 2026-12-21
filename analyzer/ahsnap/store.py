@@ -146,11 +146,17 @@ _WOW_ROOTS = [
 ]
 
 
-def find_saved_variables() -> list[Path]:
-    """Locate AHSnapshot.lua for every account and game flavor (_forever_, _retail_, ...)."""
+def wow_roots() -> list[str]:
+    """Folders where a World of Warcraft install may live on this PC ($WOW_DIR first)."""
     roots = list(_WOW_ROOTS)
     if os.environ.get("WOW_DIR"):
         roots.insert(0, os.environ["WOW_DIR"])
+    return roots
+
+
+def find_saved_variables() -> list[Path]:
+    """Locate AHSnapshot.lua for every account and game flavor (_forever_, _retail_, ...)."""
+    roots = wow_roots()
     found: list[Path] = []
     for root in roots:
         pattern = os.path.join(root, "*", "WTF", "Account", "*", "SavedVariables", SAVED_VAR)

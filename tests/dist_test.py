@@ -139,10 +139,18 @@ def python_checks(tmp: Path, checks: list) -> None:
     share_cli.mkdir()
     db = tmp / "empty.sqlite"
     cmd = [sys.executable, str(ROOT / "analyzer" / "ahs.py"), "push", "--to", str(share_cli), "--from-db", "--db", str(db)]
-    subprocess.run(cmd + ["--no-dist"], check=True, capture_output=True)
-    no_dist = not (share_cli / sync.DIST_DIR).exists()
-    out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
-    checks.append(("push publishes dist (and --no-dist skips it)", no_dist and "published addon" in out
+    # a stand-in game install, so the test never touches a real one on this PC
+    game = tmp / "game"
+    local = game / "_forever_" / "Interface" / "AddOns" / sync.ADDON_FOLDER
+    local.mkdir(parents=True)
+    (local / "AHSnapshot.toc").write_bytes(TOC.replace(b"1.2.0", b"0.0.1"))
+    env = {**os.environ, "WOW_DIR": str(game)}
+    subprocess.run(cmd + ["--no-dist"], check=True, capture_output=True, env=env)
+    no_dist = not (share_cli / sync.DIST_DIR).exists() and b"0.0.1" in (local / "AHSnapshot.toc").read_bytes()
+    out = subprocess.run(cmd, check=True, capture_output=True, text=True, env=env).stdout
+    checks.append(("push publishes dist and updates the local addon (--no-dist skips both)",
+                   no_dist and "published addon" in out and "addon updated 0.0.1 ->" in out
+                   and (local / "AHSnapshot.lua").is_file()
                    and sync.read_manifest(share_cli / sync.DIST_DIR / sync.MANIFEST) is not None))
     checks.append(("uploader script is ASCII (Windows PowerShell 5.1 reads files without a BOM as ANSI)",
                    SCRIPT.read_bytes().isascii()))
@@ -355,6 +363,38 @@ def status_checks(checks: list) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def local_install_checks(checks: list) -> None:
+    """push also updates the addon in the hub PC's own game install."""
+    tmp = Path(tempfile.mkdtemp(prefix="ahs-local-"))
+    try:
+        src = make_source(tmp / "src")
+        game = tmp / "WoW"
+        forever = game / "_forever_" / "Interface" / "AddOns" / sync.ADDON_FOLDER
+        forever.mkdir(parents=True)
+        (forever / "AHSnapshot.toc").write_bytes(TOC.replace(b"1.2.0", b"0.4.0"))
+        (forever / "AHSnapshot.lua").write_bytes(b"-- old\n")
+        (game / "_classic_" / "Interface" / "AddOns").mkdir(parents=True)   # addon not installed there
+        r = sync.install_local_addon(src, use_git=False, roots=[str(game)], machine="HUB")
+        checks.append(("local install: older addon updated, flavors without it left alone",
+                       len(r) == 1 and r[0].installed == "0.4.0" and r[0].version == "1.2.0"
+                       and sorted(r[0].written) == ["AHSnapshot.lua", "AHSnapshot.toc"]
+                       and (forever / "AHSnapshot.lua").read_bytes() == b"-- addon v1\n"
+                       and not (game / "_classic_" / "Interface" / "AddOns" / sync.ADDON_FOLDER).exists()))
+        before = stamps(forever)
+        r = sync.install_local_addon(src, use_git=False, roots=[str(game)], machine="HUB")
+        checks.append(("local install: nothing rewritten when up to date",
+                       r[0].written == [] and r[0].skipped is None and stamps(forever) == before))
+        (forever / "AHSnapshot.toc").write_bytes(TOC.replace(b"1.2.0", b"2.0.0"))
+        r = sync.install_local_addon(src, use_git=False, roots=[str(game)], machine="HUB")
+        checks.append(("local install: a newer installed addon is never downgraded",
+                       r[0].skipped and "newer" in r[0].skipped and r[0].written == []
+                       and b"2.0.0" in (forever / "AHSnapshot.toc").read_bytes()))
+        checks.append(("local install: no game on this PC means nothing to do",
+                       sync.install_local_addon(src, use_git=False, roots=[str(tmp / "none")]) == []))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> None:
     checks: list = []
     tmp = Path(tempfile.mkdtemp(prefix="ahs-dist-"))
@@ -366,6 +406,7 @@ def main() -> None:
     if ps:
         uploader_checks(ps, checks)
     status_checks(checks)
+    local_install_checks(checks)
     for name, ok in checks:
         print(f"  [{'ok' if ok else 'FAIL'}] {name}")
     if not ps:
