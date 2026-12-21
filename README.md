@@ -183,13 +183,13 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
 
 - **Swing items** (Pristine Black Diamond, Rumsey Rum Black Label, Heart of Fire and others): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days, and list straight away, 1% under the middle one of the last three daily highs. Buy at most 15% of a day's sales and of the units on sale.
-- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:00 to 01:59 at or under the median night and morning price of the last 3 days. At 09:00, list for 12 hours at 1.25 times that price, or at the usual daily peak if that is lower.
+- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:00 to 01:59 at or under the median night and morning price of the last 3 days. List Firewater from 09:00 and Dark Rune from 11:00, both before 15:00, at 1.25 times that price, or at the usual daily peak if that is lower.
 - **Parked** (`--all` shows it): smelting. Dark Iron needs the Black Forge inside a dungeon.
 
-**Deposits count everywhere.** The auction house keeps the deposit of what does not sell. It follows the vendor sell price: 60% of it for 24 hours, read off the game on 2026-12-21, and other durations are taken in proportion. So:
+**Deposits count everywhere.** The auction house keeps the deposit of what does not sell or is cancelled, and returns it unit by unit with a sale. Forever offers 2, 8 and 24 hours, for 5%, 20% and 60% of the vendor sell price. The 24 hour rate was read off the game; the others come from [Umbral Market's fee table](https://umbralmarket.com/forever/auction-houses). So:
 
 - The buy limit leaves 10% (5% for the afternoon spike) after the 5% cut and one failed listing.
-- Swing items are listed for 48 hours when that deposit is at most 2% of the price, otherwise for 12 hours. Items that cost more than 2% even for 12 hours are not bought.
+- Items are listed for 24 hours when that deposit is at most 2% of the price, otherwise for 8 hours. Swing items that cost more than 2% even for 8 hours are not bought.
 - The plan shows the deposit of each listing and keeps gold back for it.
 - Break-even prices and the profit in `ahs.py trades` include deposits lost on listings that ran out unsold. These are worked out from your recorded posts and sales.
 

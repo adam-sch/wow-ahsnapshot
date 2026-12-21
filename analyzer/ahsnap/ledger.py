@@ -4,7 +4,8 @@ Units are matched first in, first out. A purchase older than MAX_AGE days no lon
 held: the plan's items trade within days, and units you used up yourself leave no trade record,
 so without a limit they would count as held for ever and block new purchases.
 
-Deposits: the auction house keeps the deposit of what does not sell and returns it with a sale. The
+Deposits: the auction house keeps the deposit of what does not sell and returns it, unit by unit,
+with a sale. Cancelling loses it too. The
 game records no loss of its own, so it is worked out here from the posts that ran out unsold.
 """
 
@@ -17,7 +18,7 @@ MAX_AGE = 7                        # days a purchase counts as held
 # Deposit for a 24 hour listing, as a share of the vendor sell price; other durations in proportion.
 # Read off the game on 2026-12-21: 269 Dark Iron Ore (vendor price 5s) cost 8g 7s for 24 hours.
 DEPOSIT_24H = 0.60
-DURATION_H = {1: 12, 2: 24, 3: 48} # hours an auction runs, by the duration recorded with a post
+DURATION_H = {1: 2, 2: 8, 3: 24}   # hours an auction runs in Forever, by the duration recorded with a post
 
 
 def deposit(vendor: float | None, hours: float) -> float:
@@ -80,7 +81,7 @@ def result(conn: sqlite3.Connection, key: str, at: int, *, made_from: tuple[str,
             lots.append([ts, n, amount / n if amount else None])
         elif kind == "P" and k == key:
             out.posted += qty
-            hours = DURATION_H.get(extra, 12)
+            hours = DURATION_H.get(extra, 24)
             posts.append([ts + hours * 3600, qty, deposit(vendor, hours), ts])
         elif kind == "S":
             net = (amount or 0) - (extra or 0)

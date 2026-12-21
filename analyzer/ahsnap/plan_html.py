@@ -108,9 +108,9 @@ footer{padding-block:12px 32px;color:var(--soft);font-size:15px}footer p{max-wid
 @media(max-width:760px){article{grid-template-columns:minmax(0,1fr);padding:16px}#day{font-size:13px}
 summary,.cols{grid-template-columns:repeat(3,minmax(0,1fr));padding-inline:16px}summary b{grid-column:1/3}.cols :nth-child(-n+2){display:none}.away{justify-content:flex-end}.away i{display:none}summary span,.cols span{text-align:left}.away{text-align:right!important}}
 </style></head><body>
-<header><h1 id="title"></h1><p id="when"></p><div id="day" role="img" aria-label="Trading day, Pacific time: buy under the limits from 09:00 to 02:00, list Firewater and Dark Rune at 09:00, raid rush 15:00 to 19:00."></div></header>
+<header><h1 id="title"></h1><p id="when"></p><div id="day" role="img" aria-label="Trading day, Pacific time: buy under the limits from 09:00 to 02:00, list Firewater from 09:00 and Dark Rune from 11:00, raid rush 15:00 to 19:00."></div></header>
 <main><div id="items" style="display:grid;gap:14px"></div><h3>Waiting for a lower price</h3><div id="watch"><div class="cols"><span style="text-align:left">Item</span><span style="text-align:left">Above the limit</span><span>Now</span><span>Buy at</span><span>List at</span></div></div></main>
-<footer><p>Prices are gold per unit. "Now" is the average of the cheapest 15% of units on the market. Tap a waiting item for its chart. The auction house keeps your deposit on what does not sell; every limit here leaves a margin after one failed listing. The shaded part of a chart is where the price is under the buy limit; grey columns are the raid rush. The limits come from the last 3 days and move with the market. A patch can break these patterns overnight.</p>
+<footer><p>Prices are gold per unit. "Now" is the average of the cheapest 15% of units on the market. Tap a waiting item for its chart. The auction house keeps your deposit on what does not sell or is cancelled; every limit here leaves a margin after one failed listing. The shaded part of a chart is where the price is under the buy limit; grey columns are the raid rush. The limits come from the last 3 days and move with the market. A patch can break these patterns overnight.</p>
 <p>Data by <a href="https://umbralmarket.com/forever">Umbral Market</a>. For personal use.</p></footer>
 <script>{
 const D=__DATA__,TZ="America/Los_Angeles",$=(t,p,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;p&&p.append(e);return e};
@@ -120,7 +120,7 @@ document.getElementById("title").textContent=D.title;
 const when=document.getElementById("when"),day=document.getElementById("day"),X=h=>((h<4?h+24:h)-9)/17*100;
 const tag=(c,l,w,x)=>{const e=$("div",day,c,x);e.style.left=l+"%";if(w)e.style.width=w+"%";return e};
 tag("bar",0,100);tag("bar rush",X(D.rush[0]),X(D.rush[1])-X(D.rush[0]));tag("mark",0);
-tag("up",0,0,"09:00 list Firewater, Dark Rune");tag("down",0,0,"Buy under the limit");tag("down",X(D.rush[0]),0,"Raid rush");
+tag("up",0,0,"List Firewater, Dark Rune by 14:59");tag("down",0,0,"Buy under the limit");tag("down",X(D.rush[0]),0,"Raid rush");
 const end=tag("down",0,0,"02:00");end.style.left="auto";end.style.right="0";const now=tag("now",0);
 const clock=()=>{const t=Date.now()/1e3,h=hour(t)+(+f(t,{minute:"2-digit"}))/60,age=D.through?(t-D.through)/3600:0;now.hidden=h>=2&&h<9;now.style.left=X(h)+"%";
 when.textContent=`Plan made ${hm(D.at)} Pacific for ${D.gold} g`+(D.held?`, ${D.held} g of it in stock`:"")+`, from prices at ${D.through?hm(D.through):"?"}.`+(age>3?` Those prices are now ${Math.round(age)} hours old: check before you buy.`:"")};

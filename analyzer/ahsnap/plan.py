@@ -4,10 +4,10 @@ The rules come from a study of the Alliance auction house of the US PvP Forever 
 the hourly and daily prices that umbral.py downloads (December 2026). Each trade is one of:
 
 - swing:   items whose price swings every day or two. Buy at or under the usual night and morning
-           price of the last 3 days, list straight away for 48 hours just under the usual daily
+           price of the last 3 days, list straight away just under the usual daily
            high. Picked on one house and checked on three others, see SWINGS.
 - spike:   items that buyers clear every afternoon before raids. Buy whenever the price is at or
-           under the usual night and morning price, list in the morning for 12 hours so the
+           under the usual night and morning price, list before the afternoon so the
            listing is up for the afternoon.
 - smelt:   buy ore when a bar sells for enough to cover it after the cut, smelt, list the bars
            in the evening.
@@ -16,7 +16,7 @@ Smelting is parked: Dark Iron needs the Black Forge inside a dungeon, and Heavy 
 Molten Foundry. Parked trades are left out unless asked for (`plan --all`).
 
 Every trade counts the deposit (ledger.deposit). It is lost when a listing runs out, so a price has
-to leave its margin after one failed listing, and dear-to-list items go up for 12 hours, not 48.
+to leave its margin after one failed listing, and dear-to-list items go up for 8 hours, not 24.
 
 Purchases are cut to the gold that is left after what you hold, best return first.
 
@@ -95,16 +95,17 @@ SELL_ONLY = (("11370", "Dark Iron Ore"), ("250070", "Bear Bruscitti"))
 SWING_LOOK_H = 72                  # hours of prices that set a swing's limit and list price
 SWING_MARGIN = 0.10                # least return after the cut, if it sells at the list price
 SWING_SHARE = 0.15                 # of a day's sales, and of the units listed (what the market value covers)
-LONG_LISTING_MAX = 0.02            # list for 48 hours if that deposit is at most this share of the price, else 12
-MAX_DEPOSIT = 0.02                 # never buy what costs more than this share of its price to list for 12 hours
+LONG_H, SHORT_H = 24, 8            # listing times (Forever offers 2, 8 and 24 hours)
+LONG_LISTING_MAX = 0.02            # list for LONG_H if that deposit is at most this share of the price, else SHORT_H
+MAX_DEPOSIT = 0.02                 # never buy what costs more than this share of its price to list for SHORT_H
 SWING_BUDGET_G = 60                # gold per swing item at a 600 g bankroll
 
 TRADES: tuple[Trade, ...] = (
     Trade("firewater", "spike", "Winterfall Firewater: afternoon spike",
-          (Item("12820", "Winterfall Firewater", 105),), 150, TRADING_HOURS, (9,),
+          (Item("12820", "Winterfall Firewater", 105),), 150, TRADING_HOURS, tuple(range(9, 15)),
           note="09:00 to the afternoon peak beat the cut on 23 of 24 days across 4 houses"),
     Trade("dark_rune", "spike", "Dark Rune: afternoon spike",
-          (Item("20520", "Dark Rune", 35),), 85, TRADING_HOURS, (9,),
+          (Item("20520", "Dark Rune", 35),), 85, TRADING_HOURS, tuple(range(11, 15)),   # 8 h from 11:00-14:00 spans the rush
           note="09:00 to the afternoon peak beat the cut on 20 of 24 days across 4 houses"),
     Trade("dark_iron", "smelt", "Dark Iron Ore -> Dark Iron Bar (8 ore a bar, Black Forge)",
           (Item("11370", "Dark Iron Ore", 248), Item("11371", "Dark Iron Bar", 31)), 110, TRADING_HOURS, (19,),
@@ -153,7 +154,7 @@ class Line:
     units: int = 0                 # most to buy now
     held: int = 0                  # units you hold, from your recorded trades (bars for a bar)
     listed: int = 0                # of those, posted and still running
-    hours: int = 12                # how long to list for
+    hours: int = LONG_H            # how long to list for
     deposit: float = 0.0           # copper per unit for one such listing, lost if it does not sell
     lost: float = 0.0              # copper per held unit already lost to listings that ran out
     unit_cost: float | None = None # what those cost, copper per unit
@@ -353,7 +354,9 @@ def _single(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float,
         line.action, line.reason = "SKIP", "not enough hourly prices yet (run fetch --history)"
         return line
     cap, sold = _sales_cap(conn, item.key, item.max_units)
-    _own(conn, line, at_ts, 12)
+    _own(conn, line, at_ts, LONG_H)
+    if line.deposit > LONG_LISTING_MAX * (_latest(pts)["minp"] or 0):
+        _own(conn, line, at_ts, SHORT_H)
     if ledger.vendor_price(conn, item.key) is None:
         line.action, line.reason = "SKIP", NO_VENDOR
         return line
@@ -372,7 +375,7 @@ def _single(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float,
     cap_note = f"cap {cap}/day ({SALES_SHARE:.0%} of {sold:.0f} sold a day)" if sold else f"cap {cap}/day"
     buy_now = _in_window(at, t.buy_hours, t.buy_days)
     list_now = _in_window(at, t.list_hours, t.list_days)
-    list_note = f"list what you hold at {_g(list_price)} or more, 12 h"
+    list_note = f"list what you hold at {_g(list_price)} or more, {line.hours} h"
     if no_margin:
         why = "the afternoon peak is too close to the low: no margin today"
         line.action, line.reason = ("LIST", f"{list_note}; don't buy: {why}") if list_now and line.held else ("SKIP", why)
@@ -402,7 +405,7 @@ def _swing(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, 
         return line
     limit, target = prices
     vendor = ledger.vendor_price(conn, item.key)
-    _own(conn, line, at_ts, 48 if ledger.deposit(vendor, 48) <= LONG_LISTING_MAX * target else 12)
+    _own(conn, line, at_ts, LONG_H if ledger.deposit(vendor, LONG_H) <= LONG_LISTING_MAX * target else SHORT_H)
     if vendor is None and not t.sell_only:
         line.action, line.reason = "SKIP", NO_VENDOR
         return line
@@ -448,7 +451,7 @@ def _smelt(conn, t: Trade, ore: Item, bar: Item, at: datetime, at_ts: int, budge
     if bar_ref is None:
         bar_line.action, bar_line.reason = "SKIP", "no evening bar prices in the last 3 days"
         return [ore_line, bar_line]
-    _own(conn, bar_line, at_ts, 12, made_from=(ore.key, t.per_bar))
+    _own(conn, bar_line, at_ts, SHORT_H, made_from=(ore.key, t.per_bar))
     limit = ((1 - CUT) * bar_ref - bar_line.deposit - t.bar_cost_g * 10000) / t.per_bar
     ore_cap, sold_ore = _sales_cap(conn, ore.key, ore.max_units)
     bar_cap, sold_bar = _sales_cap(conn, bar.key, bar.max_units)
@@ -507,7 +510,8 @@ def _g(copper) -> str:
 ROUTINE = (
     "Any time 09:00-01:59  buy what is at or under its limit, up to the number given.",
     "Swing items  list straight away, for the hours given. Unsold after about 2 days: 1 copper under the cheapest.",
-    "Firewater and Dark Rune  list at 09:00 for 12 h, so they are up for the 15:00-18:00 rush.",
+    "Firewater (from 09:00) and Dark Rune (11:00-14:59)  list so they are up for the 15:00-18:00 rush.",
+    "Never cancel a listing to undercut: that loses its deposit.",
 )
 
 

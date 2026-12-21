@@ -104,7 +104,7 @@ def main() -> int:
     check(fw.units == 30, "units capped at 30% of the 100 sold a day")
     dr = line(p, "20520")
     check(dr.action == "SKIP" and "no margin" in dr.reason, "no afternoon spike: no trade")
-    noon = plan.make_plan(conn, at=datetime(2026, 12, 20, 14, 0, tzinfo=TZ))
+    noon = plan.make_plan(conn, at=datetime(2026, 12, 20, 20, 0, tzinfo=TZ))
     check(line(noon, "12820").action == "BUY" and "list what" not in line(noon, "12820").reason,
           "a price at the limit is a BUY at any trading hour, not only at 09:00")
     p2 = plan.make_plan(conn, at=datetime(2026, 12, 20, 6, 0, tzinfo=TZ))
@@ -146,7 +146,7 @@ def main() -> int:
     check(o.action == "LIST" and o.held == 15 and "15 at 1.49g" in o.reason, "what you hold and have not listed: list it")
     store.import_trades(sw, [f"2|{ts - 3600}|P|{orb}|15|14850|3"])
     o = line(plan.make_plan(sw, at=noon20 + timedelta(hours=5)), orb)
-    check(o.action == "WAIT" and o.listed == 15 and "already hold" in o.reason, "listed for 48 h: nothing more to do")
+    check(o.action == "WAIT" and o.listed == 15 and "already hold" in o.reason, "listed for 24 h: nothing more to do")
     sw.execute("DELETE FROM trades")
     poor = plan.make_plan(sw, at=noon20, gold=12, trades=tuple(
         plan.Trade(k, "swing", k, (plan.Item(k, k, 9),), 6000, plan.TRADING_HOURS, plan.TRADING_HOURS) for k in (orb, "12820")))
@@ -173,37 +173,37 @@ def main() -> int:
     check(ht.action == "WAIT", "Heavy Thorium ore above its limit (bar 0.33g does not cover 0.30g ore)")
 
     print("deposits")
-    check(round(ledger.deposit(500, 24) * 269) == 80700 and ledger.deposit(None, 12) == 0,
+    check(round(ledger.deposit(500, 24) * 269) == 80700 and ledger.deposit(500, 8) * 3 == ledger.deposit(500, 24) and ledger.deposit(None, 8) == 0,
           "269 Dark Iron Ore for 24 h cost 8g 7s, as in the game")
     sw.execute("DELETE FROM trades")
-    vendor(sw, orb, 100)                       # 48 h: 120 copper, under 2% of 1.49g
+    vendor(sw, orb, 200)                       # 24 h: 120 copper, under 2% of 1.49g
     o = line(plan.make_plan(sw, at=noon20), orb)
-    check(o.hours == 48 and o.deposit == 120 and "for 48 h: about 0.18g" in plan.fee_text(o), "a cheap deposit: list for 48 h")
-    vendor(sw, orb, 900)                       # 48 h: 1,080 copper; 12 h: 270
+    check(o.hours == 24 and o.deposit == 120 and "for 24 h: about 0.18g" in plan.fee_text(o), "a cheap deposit: list for 24 h")
+    vendor(sw, orb, 900)                       # 24 h: 540 copper; 8 h: 180
     o = line(plan.make_plan(sw, at=noon20), orb)
-    check(o.hours == 12 and o.deposit == 270 and o.action == "BUY", "a dear one: 12 h")
-    vendor(sw, orb, 1100)                      # 12 h: 330 copper, over 2% of 1.49g
+    check(o.hours == 8 and o.deposit == 180 and o.action == "BUY", "a dear one: 8 h")
+    vendor(sw, orb, 1600)                      # 8 h: 320 copper, over 2% of 1.49g
     o = line(plan.make_plan(sw, at=noon20), orb)
-    check(o.action == "SKIP" and "too dear to list" in o.reason and o.units == 0, "over 2% for 12 h: not bought at all")
-    vendor(sw, "7077", 600)
+    check(o.action == "SKIP" and "too dear to list" in o.reason and o.units == 0, "over 2% for 8 h: not bought at all")
+    vendor(sw, "7077", 900)
     f = line(plan.make_plan(sw, at=noon20), "7077")
     check(f.buy_limit == int((9900 * 0.95 - 180) / 1.1), "the buy limit leaves the margin after one lost deposit")
     vendor(sw, orb, 900)
-    store.import_trades(sw, [f"1|{ts - 40 * 3600}|B|{orb}|10|100000|", f"2|{ts - 39 * 3600}|P|{orb}|10|14850|1",
-                             f"3|{ts - 20 * 3600}|P|{orb}|10|14850|1", f"4|{ts - 9 * 3600}|S|{orb}|4|59400|2970",
-                             f"5|{ts - 3600}|P|{orb}|6|14850|1"])
+    store.import_trades(sw, [f"1|{ts - 40 * 3600}|B|{orb}|10|100000|", f"2|{ts - 39 * 3600}|P|{orb}|10|14850|2",
+                             f"3|{ts - 20 * 3600}|P|{orb}|10|14850|2", f"4|{ts - 9 * 3600}|S|{orb}|4|59400|2970",
+                             f"5|{ts - 3600}|P|{orb}|6|14850|2"])
     r = ledger.result(sw, orb, ts)
-    check(r.lost_deposits == (10 + 6) * 270 and r.listed == 6 and r.position.units == 6
-          and round(r.profit) == 59400 - 2970 - 40000 - 16 * 270,
+    check(r.lost_deposits == (10 + 6) * 180 and r.listed == 6 and r.position.units == 6
+          and round(r.profit) == 59400 - 2970 - 40000 - 16 * 180,
           "what runs out unsold loses its deposit, what sells does not, and the profit counts it")
     o = line(plan.make_plan(sw, at=noon20), orb)
-    check(round(plan.break_even(o)) == round((10000 + 16 * 270 / 6) / 0.95), "break even includes the deposits already lost")
+    check(round(plan.break_even(o)) == round((10000 + 16 * 180 / 6) / 0.95), "break even includes the deposits already lost")
     store.import_trades(sw, [f"6|{ts - 1800}|S|{orb}|6|89100|4455", f"7|{ts - 900}|B|{orb}|3|30000|"])
     o = line(plan.make_plan(sw, at=noon20), orb)
     check(o.held == 3 and round(plan.break_even(o)) == round(10000 / 0.95), "deposits lost on stock long sold don't count again")
     sw.execute("DELETE FROM trades WHERE seq > 5")
     rich = plan.make_plan(sw, at=noon20, gold=1000)
-    check(abs(rich.held_g - (6 * 10000 + 6 * 270) / 10000) < 1e-6, "gold in stock includes deposits of running listings")
+    check(abs(rich.held_g - (6 * 10000 + 6 * 180) / 10000) < 1e-6, "gold in stock includes deposits of running listings")
     ore_t = int(at.timestamp())
     check(not any(ln.key == "250070" for tp in p.trades for ln in tp.lines), "items no longer bought are not shown")
     store.import_trades(conn, [f"1|{ore_t - 3600}|B|250070|20|180000|"])
@@ -285,7 +285,7 @@ def main() -> int:
     def alert(when):
         return plan.new_alerts(conn, plan.make_plan(conn, at=when))
     first = alert(at)
-    check("list 1.25g 12h" in first, "alerts say how long to list for")
+    check("list 1.25g 24h" in first, "alerts say how long to list for")
     check("BUY Winterfall Firewater now 1.00g (max 1.00g) x20" in first
           and "LIST your 10 Winterfall Firewater at 1.25g" in first, "first check of the day reports buys and your stock to list")
     check(alert(at) == "" and alert(at + timedelta(hours=5)) == "", "nothing is repeated the same trading day")
