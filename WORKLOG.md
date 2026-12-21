@@ -3,6 +3,31 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-20 (late): repeatable price swings, and the 12-17 herb hotfix
+
+- Data: 46 Alliance scans from 11-16 to 12-20 (the newest is hambox at 22:12). Auctionator's `daily_prices`
+  is too sparse for swing screening: only 7 days have full coverage, and most items have 5-11 days.
+  Use snapshot `p10` instead. Scratch scripts were not committed; the method is below.
+- Method: for each stackable item (median quantity >= 40), compare `p10` in weekend-evening scans
+  (Fri-Sun, 17:00-03:00) with normal scans less than 60 h away. Only 4 weekend-evening scans in December
+  have such neighbours (12-06 21h, 12-19 17h and 18h, 12-20 22h), so treat the results as leads.
+- Leads: Dark Iron Ore costs 34-37s in the daytime and 49-51s on Saturday and Sunday evenings (12-19, 12-20; 12-06 also
+  above the following Tuesday). Bear Bruscitti costs 14.5-17s, and 23-25s on some weekend evenings (11-23, 12-19,
+  12-20, but not 12-06). Lobster Stew costs 8-9s on weekdays and 12-14s on weekend evenings, while trending up.
+- Not swings: on 12-18, herbs and alchemy products fell by about half and herb supply rose 2-3x (Black Lotus
+  15g -> 7.1-7.5g, Mountain Silversage 15s -> 5s, Major Mana Potion 1.86g -> ~1.1g, Flask of the Titans
+  30g -> 16-19g). This matches the WoW: Forever hotfix of 2026-12-17, which doubled normal herbs per node and
+  added a Black Lotus chance to high-level herb nodes. Do not read 12-17 against 12-18 as a dip.
+  Rising trends: Heavy Thorium Ore 23s -> 37s and Fel Leather 9s -> 32-38s over two weeks.
+- Gear "deals" measure against asking prices, which some sellers inflate. Possible fixes: record each item's vendor
+  sell price in the addon (a guaranteed floor), and estimate sell-through from listings that disappear before
+  they expire. Neither is built yet.
+- Mount Hyjal route page: claude.ai artifact "Mount Hyjal farming loop" (owner-only). It shows short circuits A
+  (Summit and the Dae'gun hillside, about 2.8 min a lap), B (Tainted Foothills, about 1.6 min) and C (Mourning's
+  Rest, about 1.4 min), layer-hop timing, and an empty gold-per-hour calculator for test laps.
+- Next: weekend-evening scans (Saturday about 18:00, Sunday about 21:00) to confirm or drop these leads, and
+  the vendor-price idea if wanted.
+
 ## 2026-12-20: share renamed to HAMHUB, third PC (HAMPOST) uploading
 
 - PLEXBOX was renamed to HAMHUB. The share is now `\\HAMHUB\#storage\#data\wow-ah-tracker`
