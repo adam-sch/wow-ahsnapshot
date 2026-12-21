@@ -1,0 +1,55 @@
+{
+ "region": "us",
+ "house": 110,
+ "days": [
+  1797638400,
+  1797724800,
+  1797811200
+ ],
+ "fields": [
+  "minp",
+  "mkt",
+  "med",
+  "qty"
+ ],
+ "items": {
+  "2589": [
+   [
+    15,
+    16.4,
+    24,
+    10234.5
+   ],
+   null,
+   [
+    17,
+    18,
+    27,
+    11186
+   ]
+  ],
+  "14047": [
+   [
+    1450,
+    1502.7,
+    1600,
+    3022
+   ],
+   [
+    1400,
+    1460,
+    1550,
+    2990.25
+   ],
+   [
+    1380,
+    1444,
+    1530,
+    3100
+   ]
+  ]
+ },
+ "credit": "Data by Umbral Market",
+ "home": "https://umbralmarket.com/forever",
+ "item_url": "https://umbralmarket.com/forever/item/{id}"
+}

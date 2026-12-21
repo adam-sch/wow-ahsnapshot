@@ -23,7 +23,7 @@ ADDON = ROOT / "addon" / "AHSnapshot" / "AHSnapshot.lua"
 
 MOCK = r"""
 SIM = { clock = 0, epoch = 0, timers = {}, frames = {}, auctions = {}, loaded = {}, log = {},
-        replicateCalls = 0, replicateDelay = 3 }
+        replicateCalls = 0, replicateDelay = 3, replicateTimes = {} }
 
 function GetTime() return SIM.clock end
 function time(t) if t then return os.time(t) end return SIM.epoch + math.floor(SIM.clock) end
@@ -139,6 +139,7 @@ end
 C_AuctionHouse = {}
 function C_AuctionHouse.ReplicateItems()
   SIM.replicateCalls = SIM.replicateCalls + 1
+  table.insert(SIM.replicateTimes, SIM.clock)
   C_Timer.After(SIM.replicateDelay, function() SIM.fire("REPLICATE_ITEM_LIST_UPDATE") end)
 end
 function C_AuctionHouse.GetNumReplicateItems() return #SIM.auctions end
@@ -424,6 +425,106 @@ def unreadable_checks(seed: int, base_names: dict, gear_price: dict, epoch: int)
     return checks
 
 
+def repeat_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> list[tuple[str, bool]]:
+    """While the AH stays open, the addon scans again each time the 15-minute cooldown runs out."""
+    cooldown = 15 * 60
+
+    def runtime(*commands):
+        lua, sim = new_runtime()
+        sim.epoch = epoch
+        sim.baseNames = lua.table_from(base_names)
+        sim.vendor = lua.table_from(VENDOR)
+        sim.auctions = to_lua(lua, make_auctions(random.Random(seed), False, gear_price))
+        sim.loaded = lua.table_from({13926: True, 15216: True, 12359: True})
+        for cmd in commands:
+            lua.globals().SlashCmdList.AHSNAPSHOT(cmd)
+        return lua, sim
+
+    def result(lua, sim):
+        times = list(sim.replicateTimes.values())
+        log = [line.replace("|cff33ff99", "").replace("|r", "") for line in sim.log.values()]
+        spaced = all(b - a >= cooldown for a, b in zip(times, times[1:]))
+        return times, len(lua.globals().AHSnapshotDB.snapshots), log, spaced and len(sim.errors) == 0
+
+    checks = []
+    # AH open for 40 minutes: scans at 0, ~15 and ~30 minutes.
+    lua, sim = runtime()
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(40 * 60)
+    times, snaps, log, ok = result(lua, sim)
+    checks.append(("AH open 40 minutes: 3 scans, at 0, ~15 and ~30 minutes",
+                   ok and snaps == 3 and len(times) == 3 and times[0] < 10
+                   and all(cooldown <= b - a <= cooldown + 15 for a, b in zip(times, times[1:]))))
+    first_saved = next(i for i, line in enumerate(log) if line.startswith("AHSnapshot: Saved snapshot"))
+    later = log[first_saved + 1:]
+    checks.append(("each repeat scan prints one line",
+                   len(later) == 2 and all(line.startswith("AHSnapshot: Saved snapshot") for line in later)))
+    lua.globals().SlashCmdList.AHSNAPSHOT("status")
+    checks.append(("status shows the repeat setting and the next repeat scan",
+                   any("repeat scans while the AH is open are on" in line for line in sim.log.values())
+                   and any("Next repeat scan in" in line for line in sim.log.values())))
+
+    # Closing the AH stops further scans; reopening within the cooldown adds no extra scan.
+    lua, sim = runtime()
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(20 * 60)
+    sim.fire("AUCTION_HOUSE_CLOSED")
+    sim.run(40 * 60)
+    times, snaps, log, ok = result(lua, sim)
+    checks.append(("closing the AH stops repeat scans", ok and len(times) == 2 and snaps == 2))
+    lua, sim = runtime()
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(5 * 60)
+    sim.fire("AUCTION_HOUSE_CLOSED")
+    sim.run(60)
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(34 * 60)
+    times, snaps, log, ok = result(lua, sim)
+    checks.append(("reopening the AH within the cooldown keeps one scan per 15 minutes",
+                   ok and len(times) == 3 and snaps == 3))
+
+    # Repeat scans off: only the scan on AH open.
+    lua, sim = runtime("repeat off")
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(40 * 60)
+    times, snaps, log, ok = result(lua, sim)
+    checks.append(("repeat off: one scan in 40 minutes",
+                   ok and len(times) == 1 and snaps == 1 and lua.globals().AHSnapshotDB.settings.repeatScan is False))
+    lua, sim = runtime("auto off")
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(40 * 60)
+    times, snaps, log, ok = result(lua, sim)
+    checks.append(("auto-scan off: no repeat scans either", ok and len(times) == 0 and snaps == 0))
+
+    # Another addon starts a full scan just before our timer: the next scan waits a full cooldown from it.
+    lua, sim = runtime()
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(903)
+    lua.globals().C_AuctionHouse.ReplicateItems()  # the other addon's call
+    sim.run(40 * 60 - 903)
+    times, snaps, log, ok = result(lua, sim)
+    checks.append(("a full scan by another addon pushes the next repeat scan out",
+                   ok and len(times) == 3 and snaps == 3 and abs(times[1] - 903) < 1
+                   and cooldown <= times[2] - times[1] <= cooldown + 15))
+
+    # The player asks for a scan just before the timer fires and the data is slow to come:
+    # the timer leaves the request alone, and the next scan waits a full cooldown from it.
+    lua, sim = runtime()
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(903)
+    sim.replicateDelay = 60
+    lua.globals().SlashCmdList.AHSNAPSHOT("scan")
+    sim.run(200)
+    pending_ok = len(list(sim.replicateTimes.values())) == 2
+    sim.replicateDelay = 3
+    sim.run(40 * 60 - 1103)
+    times, snaps, log, ok = result(lua, sim)
+    checks.append(("no repeat scan while the player's own request is pending",
+                   ok and pending_ok and len(times) == 3 and snaps == 3 and abs(times[1] - 903) < 1
+                   and cooldown <= times[2] - times[1] <= cooldown + 15))
+    return checks
+
+
 def main() -> None:
     global lupa
     ap = argparse.ArgumentParser()
@@ -521,7 +622,7 @@ def main() -> None:
         sim.run(16 * 60)
 
     # Slash commands shouldn't error.
-    for cmd in ["status", "auto", "auto on", "max 500", "clear", "help"]:
+    for cmd in ["status", "auto", "auto on", "repeat", "repeat on", "max 500", "clear", "help"]:
         lua.globals().SlashCmdList.AHSNAPSHOT(cmd)
 
     # Cross-check one snapshot's stats against an independent Python computation.
@@ -603,6 +704,7 @@ def main() -> None:
     checks.append(("normal snapshots have no unreadable auctions and no close time",
                    all(s["pendingNoInfo"] == 0 and s["closedAfter"] is None for s in db.snapshots.values())))
     checks.extend(unreadable_checks(args.seed, base_names, gear_price, int(start.timestamp())))
+    checks.extend(repeat_checks(args.seed, base_names, gear_price, int(start.timestamp())))
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

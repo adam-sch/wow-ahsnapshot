@@ -67,6 +67,73 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE INDEX IF NOT EXISTS snapshots_by_ts ON snapshots(ts);
 """
 
+# Prices from an external price source (Umbral Market, see umbral.py). They are kept apart
+# from the game's own snapshots: a different measurement (lowest buyout, market value and
+# median per item) that the existing analyses must not mix up with recorded scans.
+EXT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ext_scans (
+    id       TEXT PRIMARY KEY,       -- source|region|house_id|updated, e.g. "umbral|us|110|1797847200"
+    source   TEXT NOT NULL,          -- "umbral"
+    region   TEXT NOT NULL,          -- "us" or "eu"
+    house_id INTEGER NOT NULL,       -- the source's auction house id (unique within a region)
+    house    TEXT,                   -- "Alliance", "Horde" or "Neutral"
+    ruleset  TEXT,                   -- "pvp", "normal", "rp", "rppvp"
+    updated  INTEGER NOT NULL,       -- when Blizzard published this scan, unix UTC
+    fetched  INTEGER NOT NULL,       -- when it was downloaded, unix UTC
+    items    INTEGER                 -- price rows stored
+);
+CREATE INDEX IF NOT EXISTS ext_scans_by_house ON ext_scans(source, region, house_id, updated);
+CREATE TABLE IF NOT EXISTS ext_prices (
+    scan_id TEXT NOT NULL REFERENCES ext_scans(id),
+    key     TEXT NOT NULL,           -- same item keys as prices: "itemID" or "itemID:<suffix>"
+    minp    INTEGER,                 -- lowest buyout, copper per unit
+    mkt     INTEGER,                 -- market value: average of the cheapest 15% of units
+    med     INTEGER,                 -- median unit buyout
+    qty     INTEGER,                 -- units listed
+    n       INTEGER,                 -- auctions
+    PRIMARY KEY (scan_id, key)
+);
+CREATE INDEX IF NOT EXISTS ext_prices_by_key ON ext_prices(key, scan_id);
+-- Hourly points of single items from the source's item history (a backfill for the hours
+-- before ext_scans began). Kept out of ext_scans/ext_prices because each point covers one
+-- item, not a whole scan; where both have the same hour, ext_prices wins (see umbral.series).
+CREATE TABLE IF NOT EXISTS ext_hourly (
+    source   TEXT NOT NULL,
+    region   TEXT NOT NULL,
+    house_id INTEGER NOT NULL,
+    key      TEXT NOT NULL,
+    ts       INTEGER NOT NULL,       -- publish time of the scan the point is from, unix UTC
+    minp     INTEGER,
+    mkt      INTEGER,
+    med      INTEGER,
+    qty      INTEGER,
+    PRIMARY KEY (source, region, house_id, key, ts)
+);
+CREATE TABLE IF NOT EXISTS ext_daily (
+    source   TEXT NOT NULL,
+    region   TEXT NOT NULL,
+    house_id INTEGER NOT NULL,
+    key      TEXT NOT NULL,          -- plain items only: the source keeps no daily history per suffix
+    day      TEXT NOT NULL,          -- YYYY-MM-DD (UTC)
+    minp     INTEGER,                -- lowest buyout of the day
+    mkt      INTEGER,                -- market value, median and units averaged over the day's scans
+    med      INTEGER,
+    qty      REAL,
+    PRIMARY KEY (source, region, house_id, key, day)
+);
+-- TradeSkillMaster's region-wide sales values per item ID, as the source passes them on;
+-- one row per item and day.
+CREATE TABLE IF NOT EXISTS ext_sales (
+    region       TEXT NOT NULL,
+    key          TEXT NOT NULL,      -- plain item ID
+    day          TEXT NOT NULL,      -- YYYY-MM-DD (UTC) of the values
+    sold_per_day REAL,               -- units sold per day in one auction house (average)
+    sale_rate    REAL,               -- share of auctions that sell
+    avg_sale     INTEGER,            -- average sale price, copper
+    PRIMARY KEY (region, key, day)
+);
+"""
+
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "ahsnapshot.sqlite"
 
 _WOW_ROOTS = [
@@ -139,6 +206,7 @@ def connect(db_path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    conn.executescript(EXT_SCHEMA)
     have = {r["name"] for r in conn.execute("PRAGMA table_info(snapshots)")}
     added = [c for c in _ADDED_COLUMNS if c[0] not in have]
     if added:

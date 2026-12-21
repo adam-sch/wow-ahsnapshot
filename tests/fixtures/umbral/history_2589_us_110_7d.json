@@ -1,0 +1,47 @@
+{
+ "id": 2589,
+ "region": "us",
+ "house": 110,
+ "period": "7d",
+ "res": "1h",
+ "fields": [
+  "ts",
+  "minp",
+  "mkt",
+  "med",
+  "qty"
+ ],
+ "points": [
+  [
+   1797836400,
+   18,
+   19,
+   27,
+   10950
+  ],
+  [
+   1797840000,
+   17,
+   18.4,
+   26,
+   11020
+  ],
+  [
+   1797843600,
+   17,
+   18,
+   27,
+   11100
+  ],
+  [
+   1797847200,
+   17,
+   18,
+   27,
+   11186
+  ]
+ ],
+ "credit": "Data by Umbral Market",
+ "home": "https://umbralmarket.com/forever",
+ "url": "https://umbralmarket.com/forever/item/2589"
+}

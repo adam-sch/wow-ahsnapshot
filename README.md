@@ -21,6 +21,7 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 
 - **Open the auction house.** After about 2 seconds the addon requests a full scan and records it. Chat shows `Saved snapshot #N: … auctions, … items`.
 - **The server allows one full scan per account every 15 minutes.** If you reopen the AH sooner, the addon tells you when the next one is allowed.
+- **Staying at the AH?** While the window stays open, the addon scans again each time the cooldown runs out, so a long trading session gives a snapshot every 15 minutes. It never does anything else on its own; closing the AH stops it. Turn it off with `/ahs repeat off`.
 - **Auctionator compatibility.** If Auctionator's own full scan on AH open is turned on, AHSnapshot sees that scan and records it too, instead of competing for the cooldown. You get a snapshot either way.
 - **The "Snapshot" button** below the AH window starts a scan manually. Hover over it for status.
 - **Keep the AH open** for a few seconds until the "Saved snapshot" message appears. If more than 5% of the auctions can't be read (item data never loaded, or the AH was closed mid-scan), the addon discards the snapshot and says why, rather than saving one with prices missing.
@@ -32,6 +33,7 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 | `/ahs scan` | scan now (if the cooldown allows) |
 | `/ahs cancel` | abandon the snapshot being recorded |
 | `/ahs auto on\|off` | toggle the automatic scan on AH open |
+| `/ahs repeat on\|off` | while the AH stays open, scan again each time the 15-minute cooldown runs out (default on; needs auto-scan on; one chat line per scan) |
 | `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1.5 MB there, so move them out with `import`/`push`) |
 | `/ahs clear yes` | delete stored snapshots (import them first!) |
 
@@ -143,6 +145,22 @@ Everything as one CSV (with local hour and weekday columns) for Excel or pandas.
 - The report also estimates how many items would pass the filters by chance alone. It does this by randomly swapping night and day.
 - While the real count is close to that estimate, most listed items are luck. Two or three weeks of visits that cover day, night, and the next day will separate the real patterns from luck.
 
+### Hourly prices without scanning (Umbral Market)
+
+[Umbral Market](https://umbralmarket.com/forever) publishes every WoW: Forever auction house about once an hour through a free API. The analyzer can download it, so you get hourly prices without opening the auction house in game. It is off by default.
+
+```bash
+python ahs.py config --umbral us:A:alliance,neutral
+python ahs.py fetch --history --hourly-items 150
+```
+
+- `--umbral REGION:SET:FACTION[,FACTION]` picks the houses. The set is the realm type (in `us`, `A` is PvP and `B` is PvE); a faction is `alliance`, `horde` or `neutral`. `config --umbral ""` turns it off.
+- `fetch` stores each house's latest scan when a newer one has been published (at most one download per house an hour). `import` does the same for the configured houses, and only warns if the download fails.
+- `--history` adds up to 90 days of daily prices for every plain item; `--hourly-items N` adds 7 days of hourly prices for the N stackable items with the most auctions.
+- `history "Runecloth" --source umbral` (or `umbral-daily`) and `hourly "Runecloth" --source umbral` show these prices. They are kept in their own tables and are never mixed into the game snapshots.
+- Prices are lowest buyout, market value (average of the cheapest 15% of units) and median. Sales figures come from TradeSkillMaster via the same API.
+- The data stays in your local database. Don't republish it as a price feed, and credit it wherever you show it: [Data by Umbral Market](https://umbralmarket.com/forever).
+
 ## 4. Several gaming PCs
 
 WoW keeps addon data on each PC; nothing syncs it. So each gaming PC copies its snapshots to a shared folder (a network share or NAS), and the PC that runs the analysis imports from there.
@@ -176,13 +194,24 @@ Once pushed, `/ahs clear yes` in game is safe if you want to shrink the game fil
 python analyzer/ahs.py import
 ```
 
-**Gaming PCs without Python:** `tools/windows/ahs-upload.ps1` copies the game file itself to `<shared folder>\raw\<PC>_<account>.lua` whenever it changes. Run it once per Windows user that plays, from PowerShell (no administrator rights needed):
+**Gaming PCs without Python:** `tools/windows/ahs-upload.ps1` copies the game file itself to `<shared folder>\raw\<PC>_<account>.lua` whenever it changes, and keeps the addon and itself up to date (see below). Set it up once per Windows user that plays, by pasting this line into PowerShell (no administrator rights needed):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\windows\ahs-upload.ps1 -ShareDir "\\YOUR-NAS\share\AHSnapshot" -Install
+powershell -ExecutionPolicy Bypass -File "\\YOUR-NAS\share\AHSnapshot\dist\ahs-upload.ps1" -ShareDir "\\YOUR-NAS\share\AHSnapshot" -Install
 ```
 
-It also copies Auctionator's `Auctionator.lua`, if there is one, to `<shared folder>\auctionator\<PC>_<account>_<date>.lua`. `-Install` adds a scheduled task for that Windows user that copies every 30 minutes without opening a window; `-Uninstall` removes it. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on that PC, not the whole repo.
+That runs the copy the analysis PC publishes in `dist` (below). Before the first publish, use the repo's copy instead: `-File tools\windows\ahs-upload.ps1`. `-Install` copies the script to `$HOME\ahs-upload.ps1` and adds a scheduled task for that Windows user that runs it every 30 minutes without opening a window; running it again just refreshes the task, and `-Uninstall` removes it. The script also copies Auctionator's `Auctionator.lua`, if there is one, to `<shared folder>\auctionator\<PC>_<account>_<date>.lua`. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on the gaming PC, not the whole repo or Python.
+
+**Automatic updates:** `push` also publishes the addon and the uploader script to `<shared folder>\dist`, with a `manifest.json` that lists each file's SHA-256 hash and the addon version. In a git checkout it publishes the last commit, not uncommitted edits, and it never replaces a newer published version with an older one (`--no-dist` turns publishing off for that run). Running `push` hourly on the analysis PC keeps `dist` current. On every run, each gaming PC's uploader compares `dist` with what is installed:
+
+- **Addon:** changed files are copied into `Interface\AddOns\AHSnapshot` (into `_forever_\Interface\AddOns` if the addon isn't installed yet). Other addons are never touched. This is safe while the game runs; the game loads the new version on `/reload` or the next start.
+- **Uploader:** if the published script differs, it replaces `$HOME\ahs-upload.ps1` for the next run, but only after the new script parses and passes its own `-SelfTest` in a separate PowerShell (it loads, checks its parameters and exits without copying anything). The previous copy is kept as `ahs-upload.ps1.bak`.
+- A missing or unreadable manifest, a file whose hash doesn't match it, or an addon folder this user can't write to changes nothing; the data upload runs either way. `-NoUpdate` turns updating off.
+- **Status:** each run writes `<shared folder>\status\<PC>_<user>.json` with the script's hash, the installed addon version and whether it matches `dist`, how many files it copied, the last update, the last error and the PowerShell version. Failing to write it never stops the run.
+
+On the analysis PC, `python analyzer/ahs.py status` lists each PC and Windows user: when its uploader last ran, its addon version, whether it is up to date with `dist`, and its last error. PCs that upload game files but report no status are still on an older uploader and need the setup line once.
+
+So after the one-time setup line, a committed change reaches every gaming PC within about 30 minutes of the next `push`, and takes effect in game on `/reload`. The WoW folder, and so the addon, is shared by all Windows users on a PC, so one user's task is enough to update it; each user still needs their own task to upload their own game data.
 
 **Moving an old database's history:** the addon keeps only its newest snapshots, so history that has rolled off a PC's game file lives only in that PC's database. `python analyzer/ahs.py push --from-db` copies every snapshot in the database to the shared folder (snapshots already there are skipped).
 
@@ -200,6 +229,8 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Percentiles match an independent calculation.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.
+
+`tests/dist_test.py` checks what `push` publishes to `dist` (manifest contents and hashes, writes only on change, temporary names then rename, no downgrades, committed files only) and the `status` reader. Where Windows PowerShell or `pwsh` is available (also from WSL), it runs the uploader against a temporary game folder and share: addon install and self-update, refusal of corrupt manifests, mismatched files and scripts that fail to parse or fail `-SelfTest`, and the status file.
 
 `tests/auctionator_test.py` builds Auctionator files in the game's format (CBOR parts inside Lua strings) and checks decoding, item keys, merging files from several PCs, realm aliases and the market index.
 

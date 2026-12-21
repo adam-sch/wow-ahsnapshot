@@ -11,7 +11,7 @@ from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, store, sync
+from . import analysis, auctionator, daynight, deals, store, sync, umbral
 from .analysis import format_money
 
 
@@ -101,6 +101,7 @@ def cmd_import(args, conn):
     _import_auctionator(conn, folder, None if args.sync_only else
                         ([Path(f).with_name(auctionator.SAVED_VAR) for f in args.file] if args.file
                          else auctionator.find_local_files()))
+    _import_umbral(conn)
     total = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
     neutral = conn.execute("SELECT COUNT(*) FROM snapshots WHERE house_src = 'guess'").fetchone()[0]
     print(f"Database now holds {total} snapshots: {args.db}")
@@ -132,6 +133,91 @@ def _import_auctionator(conn, folder, local_files) -> None:
               "(AddOns/Auctionator/Data_Forever/Suffixes.lua) wasn't found on this PC.")
 
 
+def _import_umbral(conn, client=None) -> None:
+    """During import: the latest Umbral Market scans of the configured houses, if any. A failure
+    here is only a warning, so it never stops an import of game data."""
+    specs = umbral.configured_houses(sync.load_config())
+    if not specs:
+        return
+    try:
+        _report_fetch(umbral.fetch_latest(conn, client or umbral.Client(), specs))
+    except Exception as exc:  # network, API or anything else: the game data import goes on
+        print(f"Warning: could not fetch Umbral Market prices ({exc}); will retry next import.")
+
+
+def _report_fetch(results) -> None:
+    for r in results:
+        where = f"{r.spec} (house {r.house_id})" if r.house_id is not None else str(r.spec)
+        if r.status == "stored":
+            s = r.store
+            print(f"Umbral Market {where}\n  new scan: {s.prices:,} prices, {s.new_items:,} new item names, "
+                  f"{s.sales:,} sales rows")
+        elif r.status == "error":
+            print(f"Umbral Market {where}\n  Warning: {r.detail}")
+        else:
+            print(f"Umbral Market {where}\n  {r.status}" + (f": {r.detail}" if r.detail else ""))
+
+
+def cmd_fetch(args, conn):
+    import time
+    try:
+        specs = umbral.parse_houses(args.houses) if args.houses else umbral.configured_houses(sync.load_config())
+    except ValueError as exc:
+        sys.exit(f"--houses: {exc}")
+    if not specs:
+        sys.exit("No auction houses set. Run: python ahs.py config --umbral us:A:alliance,neutral "
+                 "(or pass --houses)")
+    client = umbral.Client()
+    started = time.monotonic()
+    try:
+        results = umbral.fetch_latest(conn, client, specs)
+    except umbral.UmbralError as exc:
+        sys.exit(f"Umbral Market: {exc}")
+    _report_fetch(results)
+    for r in results:
+        if r.house_id is None or r.status in ("error", "empty"):
+            continue
+        if args.history:
+            t = time.monotonic()
+            updated = umbral.latest_updated(conn, r.spec.region, r.house_id)
+            try:
+                n = umbral.backfill_daily(conn, client, r.spec.region, r.house_id, updated)
+            except umbral.UmbralError as exc:
+                print(f"  Warning: daily history failed: {exc}")
+            else:
+                print("  daily history: " + ("unchanged since the last download" if n is None else
+                                             f"{n:,} item-days written ({time.monotonic() - t:.1f} s)"))
+        if args.hourly_items > 0:
+            t = time.monotonic()
+            keys = umbral.liquid_items(conn, r.spec.region, r.house_id, args.hourly_items)
+            h = umbral.backfill_hourly(conn, client, r.spec.region, r.house_id, keys)
+            print(f"  hourly history of the {len(keys)} most-listed stackable items: {h.items} downloaded, "
+                  f"{h.skipped} recent enough already, {h.points:,} points added ({time.monotonic() - t:.1f} s)")
+            for err in h.errors[:5]:
+                print(f"  Warning: {err}")
+            if len(h.errors) > 5:
+                print(f"  ... and {len(h.errors) - 5} more failures")
+    c = umbral.counts(conn)
+    print(f"{client.requests} requests in {time.monotonic() - started:.1f} s. Stored: {c['ext_scans']:,} scans, "
+          f"{c['ext_prices']:,} prices, {c['ext_hourly']:,} hourly points, {c['ext_daily']:,} item-days, "
+          f"{c['ext_sales']:,} sales rows")
+    print(umbral.CREDIT)
+
+
+def _publish_dist(folder: Path) -> None:
+    """Keep <folder>/dist (addon + uploader for the gaming PCs) in step with this checkout."""
+    try:
+        r = sync.publish_dist(folder)
+    except (OSError, ValueError) as exc:   # never let it stop the snapshot push
+        print(f"{folder / sync.DIST_DIR}\n  could not update: {exc}")
+        return
+    if r.skipped:
+        print(f"{r.folder}\n  not updated: {r.skipped}")
+    elif r.manifest_written:
+        print(f"{r.folder}\n  published addon {r.version} and uploader from {r.source}"
+              f" ({len(r.written)} files changed, {len(r.removed)} removed)")
+
+
 def cmd_push(args, conn):
     folder = sync.sync_dir(args.to)
     if not folder:
@@ -140,6 +226,8 @@ def cmd_push(args, conn):
     problem = sync.folder_problem(folder)
     if problem:
         sys.exit(f"Shared folder not reachable: {folder}\n  {problem}")
+    if not args.no_dist:
+        _publish_dist(folder)
     if args.from_db:
         r = sync.push_database(conn, folder)
         print(f"{args.db}\n  {r.written} snapshots copied to {folder}, {r.already_there} were already there")
@@ -150,12 +238,43 @@ def cmd_push(args, conn):
     for path in paths:
         r = sync.push_file(path, folder)
         print(f"{path}\n  {r.written} new snapshots copied to {folder}, {r.already_there} were already there")
-    for copied in auctionator.archive_local(folder, socket.gethostname().upper()):
-        print(f"  Auctionator price history copied to {copied}")
         if r.outdated:
             print(f"  {r.outdated} not copied: {OUTDATED_NOTE}")
+    for copied in auctionator.archive_local(folder, socket.gethostname().upper()):
+        print(f"  Auctionator price history copied to {copied}")
     print("All usable snapshots from this PC are in the shared folder; in game, '/ahs clear yes' "
           "is safe whenever you want to shrink the game file.")
+
+
+def cmd_status(args, conn):
+    folder = sync.sync_dir(args.from_dir)
+    if not folder:
+        sys.exit(r"No shared folder set. Run: python ahs.py config --sync-dir \\YOUR-NAS\share\AHSnapshot "
+                 "(or pass --from)")
+    problem = sync.folder_problem(folder)
+    if problem:
+        sys.exit(f"Shared folder not reachable: {folder}\n  {problem}")
+    r = sync.read_pc_status(folder)
+    now = datetime.now().astimezone()
+    print(f"Published in {folder / sync.DIST_DIR}: addon {r.dist_version or '(nothing yet; run push)'}\n")
+    rows = []
+    for pc in sorted(r.pcs, key=lambda p: (p.computer.upper(), p.user.upper())):
+        state = "?" if pc.up_to_date is None else "yes" if pc.up_to_date else "no: " + ", ".join(pc.behind)
+        error = ""
+        if pc.last_error:
+            error = pc.last_error if len(pc.last_error) <= 70 else pc.last_error[:67] + "..."
+            if pc.last_error_time:
+                error = f"({_ago((now - pc.last_error_time).total_seconds())}) {error}"
+        rows.append([pc.computer, pc.user, _ago((now - pc.last_run).total_seconds()) if pc.last_run else "?",
+                     pc.addon_version or "-", state, error])
+    if rows:
+        _table(["PC", "user", "last run", "addon", "up to date", "last error"], rows, "llllll")
+    else:
+        print("No gaming PC has reported a status yet.")
+    if r.no_status:
+        print(f"\nUploading game files but no status (older uploader; run the setup line there): {', '.join(r.no_status)}")
+    for err in r.errors:
+        print(f"  could not read status file {err}")
 
 
 def cmd_config(args, conn):
@@ -171,6 +290,15 @@ def cmd_config(args, conn):
         if not sep:
             sys.exit('--realm-alias takes RECORDED=NAME, e.g. "?=My Realm" (empty NAME removes it)')
         store.set_realm_alias(conn, raw.strip(), name.strip() or None)
+    if args.umbral is not None:
+        if args.umbral.strip().lower() in ("", "off", "none"):
+            cfg.pop("umbral", None)
+        else:
+            try:
+                cfg["umbral"] = [str(h) for h in umbral.parse_houses(args.umbral)]
+            except ValueError as exc:
+                sys.exit(f"--umbral: {exc}")
+        sync.save_config(cfg)
     folder = sync.sync_dir()
     print(f"Config file  : {sync.CONFIG_PATH}")
     print(f"Shared folder: {folder or '(not set)'}"
@@ -178,6 +306,9 @@ def cmd_config(args, conn):
     if folder:
         problem = sync.folder_problem(folder)
         print(f"  reachable  : {'yes' if not problem else 'NO - ' + problem}")
+    houses = umbral.configured_houses(cfg)
+    print(f"Umbral Market: {', '.join(map(str, houses)) if houses else '(off)'}"
+          + ("  [fetched by 'import' and 'fetch']" if houses else ""))
     aliases = store.realm_aliases(conn)
     for raw, name in sorted(aliases.items()):
         print(f"Realm alias  : {raw!r} -> {name!r}  (in {args.db})")
@@ -490,14 +621,20 @@ def cmd_hourly(args, conn):
     key = _resolve_item(conn, args.item)
     tz = _tz(args.tz)
     since = _since(args.days)
-    rows = analysis.hourly_profile(conn, key, metric=args.metric, tz=tz, realm=args.realm,
-                                   faction=args.faction, since=since, include_broken=args.include_broken)
-    print(f"{analysis.item_label(conn, key)} [{key}] - {args.metric} unit buyout by local hour\n")
-    if not args.include_broken:
-        _broken_note(analysis.broken_count(conn, key, realm=args.realm, faction=args.faction, since=since))
+    if args.source == "umbral":
+        field = "minp" if args.metric == "min" else "mkt"
+        rows = umbral.hourly_profile(conn, key, field=field, tz=tz, house=args.faction, since=since)
+        print(f"{analysis.item_label(conn, key)} [{key}] - Umbral Market "
+              f"{'lowest buyout' if field == 'minp' else 'market value'} by local hour\n")
+    else:
+        rows = analysis.hourly_profile(conn, key, metric=args.metric, tz=tz, realm=args.realm,
+                                       faction=args.faction, since=since, include_broken=args.include_broken)
+        print(f"{analysis.item_label(conn, key)} [{key}] - {args.metric} unit buyout by local hour\n")
+        if not args.include_broken:
+            _broken_note(analysis.broken_count(conn, key, realm=args.realm, faction=args.faction, since=since))
     prices = [r.med_price for r in rows if r.med_price is not None]
     if not prices:
-        print("No data for this item.")
+        print("No data for this item." + (" Run 'fetch' first." if args.source == "umbral" else ""))
         return
     lo, hi = min(prices), max(prices)
     width = 30
@@ -510,17 +647,67 @@ def cmd_hourly(args, conn):
         table.append([f"{r.hour:02d}:00", r.n, format_money(r.med_price),
                       f"{format_money(r.lo_price)} - {format_money(r.hi_price)}", f"{r.med_qty:g}", bar])
     _table(["hour", "obs", "median", "middle 50%", "qty", ""], table, "lrrrrl")
+    if args.source == "umbral":
+        print(f"\n{umbral.CREDIT}")
 
 
 def cmd_history(args, conn):
     key = _resolve_item(conn, args.item)
     tz = _tz(args.tz)
+    if args.source != "game":
+        _history_umbral(args, conn, key, tz)
+        return
     rows = analysis.history(conn, key, realm=args.realm, faction=args.faction, since=_since(args.days))
     print(f"{analysis.item_label(conn, key)} [{key}]\n")
     _table(["when (local)", "auctions", "qty", "min", "p10", "p25", "p50"],
            [[analysis.local_dt(r["ts"], tz).strftime("%a %m-%d %H:%M"), r["auctions"], r["quantity"],
              format_money(r["min"]), format_money(r["p10"]), format_money(r["p25"]), format_money(r["p50"])]
             for r in rows], "lrrrrrr")
+    if conn.execute("SELECT 1 FROM ext_prices WHERE key = ? UNION ALL SELECT 1 FROM ext_hourly WHERE key = ? "
+                    "LIMIT 1", (key, key)).fetchone():
+        print("\nUmbral Market has hourly prices for this item too: add --source umbral "
+              "(or --source umbral-daily for daily ones).")
+
+
+def _history_umbral(args, conn, key, tz) -> None:
+    """history --source umbral / umbral-daily: prices downloaded with 'fetch'."""
+    since = _since(args.days)
+    label = f"{analysis.item_label(conn, key)} [{key}]"
+    if args.source == "umbral-daily":
+        rows = umbral.daily(conn, key, house=args.faction, since=since)
+        print(f"{label} - Umbral Market daily prices (UTC days)\n")
+        if not rows:
+            print("No daily prices for this item. Run 'fetch --history' (plain items only).")
+            return
+        multi = len({(r["region"], r["house_id"]) for r in rows}) > 1
+        _table((["house"] if multi else []) + ["day", "lowest", "market", "median", "qty"],
+               [([r["house"] or f"house {r['house_id']}"] if multi else []) + [
+                   datetime.fromisoformat(r["day"]).strftime("%a %Y-%m-%d"), format_money(r["minp"]),
+                   format_money(r["mkt"]), format_money(r["med"]), "-" if r["qty"] is None else f"{r['qty']:,.0f}"]
+                for r in rows], ("l" if multi else "") + "lrrrr")
+        print("\n  lowest: the day's lowest buyout; market, median and qty: averages of the day's hourly scans.")
+    else:
+        rows = umbral.series(conn, key, house=args.faction, since=since)
+        print(f"{label} - Umbral Market hourly prices\n")
+        if not rows:
+            print("No Umbral Market prices for this item. Run 'fetch' first.")
+            return
+        multi = len({(r["region"], r["house_id"]) for r in rows}) > 1
+        _table((["house"] if multi else []) + ["when (local)", "auctions", "qty", "lowest", "market", "median"],
+               [([r["house"] or f"house {r['house_id']}"] if multi else []) + [
+                   analysis.local_dt(r["ts"], tz).strftime("%a %m-%d %H:%M"), "-" if r["n"] is None else r["n"],
+                   "-" if r["qty"] is None else r["qty"], format_money(r["minp"]), format_money(r["mkt"]),
+                   format_money(r["med"])]
+                for r in rows], ("l" if multi else "") + "lrrrrr")
+        print("\n  market: average of the cheapest 15% of units. Rows without auctions come from the item's "
+              "hourly history ('fetch --hourly-items').")
+    s = umbral.sales(conn, key)
+    if s:
+        parts = ([f"{s['sold_per_day']:g} sold per day"] if s["sold_per_day"] is not None else []) + (
+            [f"sale rate {s['sale_rate']:.0%}"] if s["sale_rate"] is not None else []) + (
+            [f"average sale {format_money(s['avg_sale'])}"] if s["avg_sale"] is not None else [])
+        print(f"  TSM sales ({s['day']}, region-wide): {', '.join(parts)}")
+    print(f"\n{umbral.CREDIT}")
 
 
 def cmd_export(args, conn):
@@ -570,12 +757,31 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--sync-only", action="store_true", help="only the shared folder")
     s.set_defaults(func=cmd_import)
 
+    s = sub.add_parser("fetch", parents=[common],
+                       help="download the latest Umbral Market prices of the configured auction houses")
+    s.add_argument("--houses", metavar="SPEC",
+                   help="auction houses instead of the configured ones, e.g. us:A:alliance,neutral")
+    s.add_argument("--history", action="store_true",
+                   help="also download up to 90 days of daily prices of every plain item")
+    s.add_argument("--hourly-items", type=int, default=0, metavar="N",
+                   help="also download 7 days of hourly prices for the N stackable items with the most "
+                        "auctions, one request each (default: %(default)s)")
+    s.set_defaults(func=cmd_fetch)
+
     s = sub.add_parser("push", parents=[common], help="copy this PC's new snapshots to the shared folder")
     s.add_argument("--file", action="append", help="path to AHSnapshot.lua (default: auto-detect)")
     s.add_argument("--to", help="shared folder (default: configured one)")
     s.add_argument("--from-db", action="store_true",
                    help="copy every snapshot in the database (--db) instead of the game files")
+    s.add_argument("--no-dist", action="store_true",
+                   help="don't publish the addon and uploader to <shared folder>/dist (done by default; "
+                        "gaming PCs running the uploader install them from there)")
     s.set_defaults(func=cmd_push)
+
+    s = sub.add_parser("status", parents=[common],
+                       help="each gaming PC's uploader: last run, addon version, up to date with dist, last error")
+    s.add_argument("--from", dest="from_dir", help="shared folder (default: configured one)")
+    s.set_defaults(func=cmd_status)
 
     s = sub.add_parser("config", parents=[common], help="show or set this PC's settings")
     s.add_argument("--sync-dir", help=r"shared folder for push/import, e.g. \\nas\share\AHSnapshot "
@@ -584,6 +790,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help='analyze snapshots recorded under realm RECORDED as realm NAME, e.g. "?=My Realm" '
                         "(the addon records '?' when the game gives no realm name; empty NAME removes it). "
                         "Stored in the database.")
+    s.add_argument("--umbral", metavar="SPEC",
+                   help="auction houses to download Umbral Market prices for, as REGION:SET:FACTION[,FACTION], "
+                        "e.g. us:A:alliance,neutral (us set A = PvP); 'import' and 'fetch' then download "
+                        "them ('' or off to turn it off)")
     s.set_defaults(func=cmd_config)
 
     s = sub.add_parser("snapshots", parents=[common], help="list imported snapshots and hour-of-day coverage")
@@ -698,10 +908,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("item", help="item name (or part of it), item ID, or key like 12345:678")
     s.add_argument("--metric", choices=store.METRICS, default="p10")
     s.add_argument("--include-broken", action="store_true", help=_INCLUDE_BROKEN_HELP)
+    s.add_argument("--source", choices=("game", "umbral"), default="game",
+                   help="game snapshots, or Umbral Market prices from 'fetch' (--metric min = lowest buyout, "
+                        "otherwise market value) (default: %(default)s)")
     s.set_defaults(func=cmd_hourly)
 
     s = sub.add_parser("history", parents=[common], help="one item's prices in every snapshot")
     s.add_argument("item")
+    s.add_argument("--source", choices=("game", "umbral", "umbral-daily"), default="game",
+                   help="game snapshots, or Umbral Market hourly or daily prices from 'fetch' "
+                        "(default: %(default)s)")
     s.set_defaults(func=cmd_history)
 
     s = sub.add_parser("export", parents=[common], help="export everything to a CSV (for Excel/pandas)")

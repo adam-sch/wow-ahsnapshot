@@ -12,17 +12,24 @@ which reads new files from the folder into its local SQLite database.
 A PC without Python can instead drop its whole game file into the folder's `raw`
 subfolder as `<PC>_<account>.lua` (tools/windows/ahs-upload.ps1 does this on a schedule).
 `import` splits each new or changed raw file into per-snapshot files, then imports them.
+
+`push` also keeps <sync dir>/dist current: the addon and the uploader script from this
+checkout's last commit, with a manifest of SHA-256 hashes. The uploader on each gaming PC
+reads it and updates the installed addon and itself when they differ.
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import re
 import socket
 import sqlite3
+import subprocess
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import store
@@ -241,3 +248,255 @@ def import_folder(conn: sqlite3.Connection, folder: Path) -> SyncImportResult:
     if result.imported:
         store.infer_houses(conn)
     return result
+
+
+# --------------------------------------------------------------------------- dist
+
+DIST_DIR = "dist"
+DIST_FORMAT = 1
+MANIFEST = "manifest.json"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ADDON_FOLDER = "AHSnapshot"
+ADDON_SRC = f"addon/{ADDON_FOLDER}"
+UPLOADER = "ahs-upload.ps1"
+UPLOADER_SRC = f"tools/windows/{UPLOADER}"
+_PER_RUN_KEYS = ("published", "host")   # change on every write, so not compared
+
+
+@dataclass
+class DistResult:
+    folder: Path
+    version: str = "?"
+    source: str = ""
+    written: list[str] = field(default_factory=list)   # dist files (re)written, manifest excluded
+    removed: list[str] = field(default_factory=list)   # files no longer part of the addon
+    manifest_written: bool = False
+    skipped: str | None = None                          # why nothing was published
+
+
+def _git(root: Path, *args: str) -> bytes | None:
+    try:
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _dist_name(repo_path: str) -> str:
+    if repo_path == UPLOADER_SRC:
+        return UPLOADER
+    return ADDON_FOLDER + "/" + repo_path[len(ADDON_SRC) + 1:]
+
+
+def dist_sources(root: Path = REPO_ROOT, use_git: bool = True) -> tuple[dict[str, bytes], dict]:
+    """Files to publish, keyed by their path under dist/, and where they came from.
+
+    In a git checkout they come from the last commit, so edits in progress never reach the
+    gaming PCs. Otherwise (or with use_git=False) they come from the files on disk.
+    """
+    top = _git(root, "rev-parse", "--show-toplevel") if use_git else None
+    if top is not None and Path(top.decode().strip()).resolve() == root.resolve():
+        listing = _git(root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ADDON_SRC, UPLOADER_SRC)
+        head = _git(root, "log", "-1", "--format=%H %ct", "HEAD")
+        if listing is not None and head:
+            files = {}
+            for name in sorted(n for n in listing.decode().split("\0") if n):
+                data = _git(root, "cat-file", "blob", f"HEAD:{name}")
+                if data is None:
+                    raise OSError(f"git could not read {name} from HEAD")
+                files[_dist_name(name)] = data
+            commit, committed = head.decode().split()
+            return files, {"commit": commit, "committed": int(committed)}
+    files = {}
+    for path in sorted((root / ADDON_SRC).rglob("*")):
+        if path.is_file() and not path.name.startswith(".") and not path.name.endswith(".tmp"):
+            files[_dist_name(path.relative_to(root).as_posix())] = path.read_bytes()
+    uploader = root / UPLOADER_SRC
+    if uploader.is_file():
+        files[UPLOADER] = uploader.read_bytes()
+    return files, {"commit": None, "committed": None}
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _toc_field(toc: str, name: str) -> str | None:
+    m = re.search(rf"^##\s*{name}:\s*(\S+)", toc, re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def build_manifest(files: dict[str, bytes], origin: dict) -> dict:
+    toc = files.get(f"{ADDON_FOLDER}/{ADDON_FOLDER}.toc", b"").decode("utf-8", "replace")
+    prefix = ADDON_FOLDER + "/"
+    return {
+        "format": DIST_FORMAT,
+        "addon": {
+            "folder": ADDON_FOLDER,
+            "version": _toc_field(toc, "Version") or "?",
+            "interface": _toc_field(toc, "Interface") or "?",
+            "files": [{"path": name[len(prefix):], "sha256": _sha256(data), "size": len(data)}
+                      for name, data in sorted(files.items()) if name.startswith(prefix)],
+        },
+        "uploader": {"path": UPLOADER, "sha256": _sha256(files[UPLOADER]), "size": len(files[UPLOADER])},
+        "source": origin,
+    }
+
+
+def read_manifest(path: Path) -> dict | None:
+    """The published manifest, or None if it is missing or unreadable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _version_key(version) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", str(version or "")))
+
+
+def _is_newer(published: dict, ours: dict) -> bool:
+    """True if the shared folder holds a newer addon than this checkout (never downgrade it)."""
+    a = _version_key((published.get("addon") or {}).get("version"))
+    b = _version_key(ours["addon"]["version"])
+    if a != b:
+        return a > b
+    t_pub = (published.get("source") or {}).get("committed")
+    t_ours = ours["source"]["committed"]
+    return isinstance(t_pub, int) and (t_ours is None or t_pub > t_ours)
+
+
+def _write_atomic(target: Path, data: bytes, machine: str) -> None:
+    tmp = target.with_name(target.name + f".{machine}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, target)
+
+
+def publish_dist(folder: Path, root: Path = REPO_ROOT, use_git: bool = True,
+                 machine: str | None = None) -> DistResult:
+    """Keep <folder>/dist in step with this checkout's addon and uploader script.
+
+    Files are written under a temporary name and renamed, and only when their contents
+    changed; the manifest is written last, so a PC never sees a manifest that points at
+    files not yet in place (and it checks each file's hash before installing it anyway).
+    """
+    machine = machine or socket.gethostname()
+    result = DistResult(folder / DIST_DIR)
+    files, origin = dist_sources(root, use_git)
+    result.source = f"commit {origin['commit'][:7]}" if origin["commit"] else "files on disk"
+    if f"{ADDON_FOLDER}/{ADDON_FOLDER}.toc" not in files or UPLOADER not in files:
+        result.skipped = f"addon .toc or {UPLOADER} not found in {root}"
+        return result
+    manifest = build_manifest(files, origin)
+    result.version = manifest["addon"]["version"]
+    dist = result.folder
+    current = read_manifest(dist / MANIFEST)
+    if current and _is_newer(current, manifest):
+        result.skipped = (f"the shared folder already has a newer addon "
+                          f"({(current.get('addon') or {}).get('version')}, published by {current.get('host')})")
+        return result
+    for name, data in files.items():
+        target = dist / name
+        try:
+            if target.read_bytes() == data:
+                continue
+        except OSError:
+            pass
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _write_atomic(target, data, machine)
+        result.written.append(name)
+    same = current is not None and {k: v for k, v in current.items() if k not in _PER_RUN_KEYS} == manifest
+    if result.written or not same:
+        manifest["published"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        manifest["host"] = machine
+        _write_atomic(dist / MANIFEST, (json.dumps(manifest, indent=1) + "\n").encode("ascii"), machine)
+        result.manifest_written = True
+    addon_dir = dist / ADDON_FOLDER
+    if addon_dir.is_dir():
+        for path in sorted(addon_dir.rglob("*")):
+            name = path.relative_to(dist).as_posix()
+            if path.is_file() and name not in files and not path.name.endswith(".tmp"):
+                path.unlink()
+                result.removed.append(name)
+    return result
+
+
+# --------------------------------------------------------------------------- status
+
+STATUS_DIR = "status"
+
+
+@dataclass
+class PcStatus:
+    computer: str
+    user: str
+    last_run: datetime | None = None
+    powershell: str | None = None
+    addon_version: str | None = None
+    up_to_date: bool | None = None       # None: nothing published in dist to compare with
+    behind: list[str] = field(default_factory=list)   # what is out of date
+    last_error: str | None = None
+    last_error_time: datetime | None = None
+    copied: int = 0
+    found: int = 0
+
+
+@dataclass
+class StatusReport:
+    folder: Path
+    dist_version: str | None = None
+    pcs: list[PcStatus] = field(default_factory=list)
+    no_status: list[str] = field(default_factory=list)   # PCs that upload game files but report no status
+    errors: list[str] = field(default_factory=list)
+
+
+def _parse_time(value) -> datetime | None:
+    try:
+        return datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def read_pc_status(folder: Path) -> StatusReport:
+    """What each gaming PC's uploader last reported in <folder>/status, against the current dist."""
+    report = StatusReport(folder)
+    manifest = read_manifest(folder / DIST_DIR / MANIFEST)
+    if manifest:
+        report.dist_version = (manifest.get("addon") or {}).get("version")
+    for path in sorted((folder / STATUS_DIR).glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict) or not data.get("computer"):
+                raise ValueError("not a status file")
+        except (OSError, ValueError) as exc:
+            report.errors.append(f"{path.name}: {exc}")
+            continue
+        pc = PcStatus(str(data["computer"]), str(data.get("user") or "?"), _parse_time(data.get("last_run")),
+                      data.get("powershell"))
+        addons = [a for a in (data.get("addon") or []) if isinstance(a, dict)]
+        pc.addon_version = ", ".join(sorted({str(a.get("version") or "?") for a in addons})) or None
+        err = data.get("last_error") or {}
+        if isinstance(err, dict) and err.get("message"):
+            pc.last_error, pc.last_error_time = str(err["message"]), _parse_time(err.get("time"))
+        copy = data.get("data") or {}
+        pc.copied, pc.found = int(copy.get("copied") or 0), int(copy.get("found") or 0)
+        if manifest:
+            if data.get("updates") is False:
+                pc.behind.append("updates turned off")
+            if (data.get("dist") or {}).get("published") != manifest.get("published"):
+                pc.behind.append("has not checked the latest dist")
+            if not addons:
+                pc.behind.append("addon not installed")
+            elif any(a.get("matches_dist") is not True for a in addons):
+                pc.behind.append("addon")
+            if (data.get("script") or {}).get("matches_dist") is not True:
+                pc.behind.append("uploader")
+            pc.up_to_date = not pc.behind
+        report.pcs.append(pc)
+    reporting = {pc.computer.upper() for pc in report.pcs}
+    raw = folder / RAW_DIR
+    if raw.is_dir():
+        uploading = {p.stem.partition("_")[0].upper() for p in raw.glob("*.lua")}
+        report.no_status = sorted(uploading - reporting)
+    return report

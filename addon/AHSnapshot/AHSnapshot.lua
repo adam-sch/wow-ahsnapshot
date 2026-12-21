@@ -3,7 +3,15 @@
 -- full ("replicate") scan happens while you're at the AH. It starts the scan
 -- itself when the 15-minute server cooldown allows, and it also records scans
 -- started by other addons (e.g. Auctionator's autoscan), since every addon
--- reads the same replicate data.
+-- reads the same replicate data. While the auction house window stays open, it
+-- scans again each time the cooldown runs out (repeatScan), so a long trading
+-- session yields a snapshot every 15 minutes.
+--
+-- Settings (db.settings), changed with /ahs:
+--   autoScan     (default on)  scan when the auction house is opened        /ahs auto on|off
+--   repeatScan   (default on)  scan again every 15 minutes while it stays   /ahs repeat on|off
+--                              open; needs autoScan on. Prints one line per scan.
+--   maxSnapshots (default 30)  snapshots kept in the game file             /ahs max <n>
 --
 -- Data lives in the SavedVariable AHSnapshotDB, which WoW writes to
 --   WTF\Account\<ACCOUNT>\SavedVariables\AHSnapshot.lua
@@ -11,8 +19,8 @@
 --
 -- AHSnapshotDB = {
 --   version   = 3,
---   settings  = { autoScan = true, maxSnapshots = 30 },
---   lastReplicate = <epoch of our last ReplicateItems() call>,
+--   settings  = { autoScan = true, repeatScan = true, maxSnapshots = 30 },     -- repeatScan since 0.6.0
+--   lastReplicate = <epoch of our last ReplicateItems() call, or of a full scan another addon started>,
 --   items     = { [itemKey] = { n = "Name", q = quality, v = <vendor sell price> } },
 --   snapshots = {
 --     { t = <server epoch>, tz = <local UTC offset secs>, realm = "...", realmID = N,
@@ -51,6 +59,7 @@ local ADDON_NAME = ...
 local DB_VERSION         = 3
 local REPLICATE_COOLDOWN = 15 * 60 -- server allows one full scan per account per 15 minutes
 local AUTO_SCAN_DELAY    = 2       -- seconds after opening the AH (lets other addons go first)
+local REPEAT_MARGIN      = 5       -- seconds past the cooldown before a repeat scan, for clock skew
 local BATCH_SIZE         = 500     -- auctions read per frame
 local SUMMARY_BATCH      = 300     -- items summarized per frame
 local RETRY_INTERVAL     = 0.5     -- seconds between retries for items whose data isn't cached yet
@@ -70,13 +79,15 @@ local LISTING_MIN_BUYOUT   = 5000  -- 50 silver
 -- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
 local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
 
-local DEFAULTS = { autoScan = true, maxSnapshots = 30 }
+local DEFAULTS = { autoScan = true, repeatScan = true, maxSnapshots = 30 }
 
 local db
 local ahOpen = false
 local ahLocation          -- where the AH was opened (zone, map, auctioneer, which house)
 local scan                -- state of the snapshot being processed, or nil
 local requestedAt         -- GetTime() of our pending ReplicateItems() call
+local requestQuiet        -- the pending call is a repeat scan: report only the result
+local repeatAt            -- GetTime() when the pending repeat-scan timer fires, or nil
 local lastProcessedAt     -- GetTime() when we last started processing replicate data
 local button
 
@@ -95,7 +106,8 @@ local function FormatDuration(seconds)
   return format("%d:%02d", floor(seconds / 60), seconds % 60)
 end
 
-local UpdateButton -- defined with the UI below
+local UpdateButton   -- defined with the UI below
+local ScheduleRepeat -- defined after RequestScan
 
 -- Every scan step runs through Run(): if anything errors, the scan is abandoned
 -- and the error is printed in chat (WoW hides Lua errors by default), instead of
@@ -105,6 +117,7 @@ local function AbortScan(reason)
   requestedAt = nil
   Print("|cffff5555" .. reason .. "|r")
   UpdateButton()
+  ScheduleRepeat()
 end
 
 local function Run(fn)
@@ -429,6 +442,7 @@ local function Finish(snapshot, message)
   end
   Print(message)
   UpdateButton()
+  ScheduleRepeat()
 end
 
 -- Why a snapshot came back incomplete, for the discard message.
@@ -588,8 +602,10 @@ local function ProcessBatch(state)
     state.phase = "loading"
     state.loadingSince = GetTime()
     UpdateButton()
-    Print(format("Waiting for the server to send item info for %d auctions (items not seen before)...",
-      #state.pending))
+    if not state.quiet then
+      Print(format("Waiting for the server to send item info for %d auctions (items not seen before)...",
+        #state.pending))
+    end
     After(RETRY_INTERVAL, function() RetryPending(state, 1) end)
   else
     Finalize(state)
@@ -601,9 +617,15 @@ local function OnReplicateData()
   if lastProcessedAt and GetTime() - lastProcessedAt < DUPLICATE_WINDOW then return end
 
   local total = C_AuctionHouse.GetNumReplicateItems() or 0
-  requestedAt = nil
+  local ours, quiet = requestedAt ~= nil, requestQuiet
+  requestedAt, requestQuiet = nil, nil
+  if not ours then
+    -- Another addon started this scan, which used up the account's cooldown too.
+    db.lastReplicate = max(db.lastReplicate or 0, time())
+  end
   if total == 0 then
     Print("The full scan returned no auctions; nothing recorded.")
+    ScheduleRepeat()
     return
   end
 
@@ -626,10 +648,11 @@ local function OnReplicateData()
     serverTime = GetServerTime(),
     location   = ahLocation or AuctionHouseLocation(),
     phase      = "reading",
+    quiet      = quiet, -- a repeat scan: only the result is printed
   }
   local state = scan
   UpdateButton()
-  Print(format("Recording %d auctions...", total))
+  if not quiet then Print(format("Recording %d auctions...", total)) end
   After(SCAN_TIMEOUT, function()
     if scan == state then
       AbortScan(format("Snapshot timed out after %d seconds while %s; abandoned.",
@@ -639,7 +662,9 @@ local function OnReplicateData()
   ProcessBatch(state)
 end
 
-local function RequestScan(manual)
+-- manual: started by the player (explains why nothing happens). quiet: a repeat scan,
+-- which prints only its result.
+local function RequestScan(manual, quiet)
   if not ahOpen then
     if manual then Print("Open the auction house first.") end
     return
@@ -666,18 +691,49 @@ local function RequestScan(manual)
 
   db.lastReplicate = time()
   requestedAt = GetTime()
+  requestQuiet = quiet or nil
   local thisRequest = requestedAt
   UpdateButton()
-  Print("Requesting a full auction house scan...")
+  if not quiet then Print("Requesting a full auction house scan...") end
   C_AuctionHouse.ReplicateItems()
 
   C_Timer.After(REQUEST_TIMEOUT, function()
     if requestedAt == thisRequest and not scan then
-      requestedAt = nil
+      requestedAt, requestQuiet = nil, nil
       UpdateButton()
       Print("No scan data arrived. The server may be throttling scans; try again in 15 minutes.")
+      ScheduleRepeat()
     end
   end)
+end
+
+-- Repeat scans: while the auction house stays open, scan again when the cooldown runs out.
+-- One timer at most: it is set when the AH opens and whenever a scan or request ends, and
+-- only if none is pending. When it fires it checks everything again, so closing the AH or
+-- turning the setting off simply lets it lapse.
+local function RepeatScanAllowed()
+  return ahOpen and db.settings.autoScan and db.settings.repeatScan
+end
+
+local RepeatTick
+
+function ScheduleRepeat()
+  if repeatAt or scan or requestedAt or not RepeatScanAllowed() then return end
+  local delay = SecondsUntilReady() + REPEAT_MARGIN
+  repeatAt = GetTime() + delay
+  After(delay, RepeatTick)
+end
+
+function RepeatTick()
+  repeatAt = nil
+  -- A scan or request in progress schedules the next timer when it ends; a closed AH or a
+  -- setting turned off ends the repeats until the AH is opened again.
+  if scan or requestedAt or not RepeatScanAllowed() then return end
+  if SecondsUntilReady() > 0 then
+    ScheduleRepeat() -- another addon scanned meanwhile: wait for its cooldown
+    return
+  end
+  RequestScan(false, true)
 end
 
 ---------------------------------------------------------------------------
@@ -736,7 +792,10 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     EnsureButton()
     if db.settings.autoScan then
       C_Timer.After(AUTO_SCAN_DELAY, function()
-        if ahOpen then RequestScan(false) end
+        if ahOpen then
+          RequestScan(false)
+          Run(ScheduleRepeat) -- for when the cooldown runs out, unless a scan just started
+        end
       end)
     end
   elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -761,8 +820,12 @@ local function ShowStatus()
   elseif requestedAt then
     Print(format("Waiting for the server to send scan data (%ds so far).", floor(GetTime() - requestedAt)))
   end
-  Print(format("%d snapshots stored (limit %d). Auto-scan is %s.",
-    #db.snapshots, db.settings.maxSnapshots, db.settings.autoScan and "on" or "off"))
+  Print(format("%d snapshots stored (limit %d). Auto-scan is %s; repeat scans while the AH is open are %s.",
+    #db.snapshots, db.settings.maxSnapshots, db.settings.autoScan and "on" or "off",
+    db.settings.repeatScan and "on" or "off"))
+  if repeatAt and ahOpen then
+    Print(format("Next repeat scan in %s.", FormatDuration(repeatAt - GetTime())))
+  end
   local latest = db.snapshots[#db.snapshots]
   if latest then
     Print(format("Last snapshot %s ago: %d auctions on %s.",
@@ -786,6 +849,14 @@ SlashCmdList.AHSNAPSHOT = function(input)
     elseif rest == "off" then db.settings.autoScan = false
     else db.settings.autoScan = not db.settings.autoScan end
     Print("Auto-scan on AH open is " .. (db.settings.autoScan and "on." or "off."))
+    ScheduleRepeat()
+  elseif cmd == "repeat" then
+    if rest == "on" then db.settings.repeatScan = true
+    elseif rest == "off" then db.settings.repeatScan = false
+    else db.settings.repeatScan = not db.settings.repeatScan end
+    Print("Repeat scans every 15 minutes while the AH is open are " .. (db.settings.repeatScan and "on" or "off")
+      .. ((db.settings.repeatScan and not db.settings.autoScan) and " (they need auto-scan on: /ahs auto on)." or "."))
+    ScheduleRepeat()
   elseif cmd == "max" then
     local n = tonumber(rest)
     if n and n >= 1 then
@@ -809,6 +880,6 @@ SlashCmdList.AHSNAPSHOT = function(input)
       Print(format("This deletes all %d stored snapshots. Type /ahs clear yes to confirm.", #db.snapshots))
     end
   else
-    Print("Commands: /ahs status | scan | cancel | auto [on|off] | max <n> | clear")
+    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | max <n> | clear")
   end
 end
