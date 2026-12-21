@@ -182,11 +182,18 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
 
-- **Swing items** (21 of them, such as Righteous Orb, Fel Leather and Rumsey Rum Black Label): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days. List straight away for 48 hours, 1% under the middle one of the last three daily highs. If that price does not leave 10% after the cut, the limit is lowered until it does. Buy at most 15% of a day's sales and of the units on sale.
+- **Swing items** (Pristine Black Diamond, Rumsey Rum Black Label, Heart of Fire and others): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days, and list straight away, 1% under the middle one of the last three daily highs. Buy at most 15% of a day's sales and of the units on sale.
 - **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:00 to 01:59 at or under the median night and morning price of the last 3 days. At 09:00, list for 12 hours at 1.25 times that price, or at the usual daily peak if that is lower.
-- **Parked** (`--all` shows them): smelting (Dark Iron needs the Black Forge inside a dungeon), the weekend dip and the weekday buy of Savory Turtle Stew.
+- **Parked** (`--all` shows it): smelting. Dark Iron needs the Black Forge inside a dungeon.
 
-The swing items were picked on one house and then tested on three other large US houses, which gave about the same average return. The test covers one week, counts a sale only when a later cheapest listing was above the asking price, and leaves out deposits and other people using the same idea.
+**Deposits count everywhere.** The auction house keeps the deposit of what does not sell. It follows the vendor sell price: 60% of it for 24 hours, read off the game on 2026-12-21, and other durations are taken in proportion. So:
+
+- The buy limit leaves 10% (5% for the afternoon spike) after the 5% cut and one failed listing.
+- Swing items are listed for 48 hours when that deposit is at most 2% of the price, otherwise for 12 hours. Items that cost more than 2% even for 12 hours are not bought.
+- The plan shows the deposit of each listing and keeps gold back for it.
+- Break-even prices and the profit in `ahs.py trades` include deposits lost on listings that ran out unsold. These are worked out from your recorded posts and sales.
+
+The items were chosen from one week of prices on eight houses, with a replay of this plan that pays every deposit. Expect less than their figures: the choice and the test share that week, and other people may be using the same idea.
 
 Purchases are cut to the gold that is left after what you hold, best return first.
 
@@ -273,7 +280,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
 
-`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the swing rule, the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
+`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the swing rule, deposits, the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
 
 `tests/deals_test.py` builds a small price history with known deals, price drops, jumpy items and stale listings, and checks which ones the deal finder flags, its profit estimates, and the backtest counts.
 

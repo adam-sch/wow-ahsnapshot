@@ -7,7 +7,7 @@ import json
 import sqlite3
 
 from . import umbral
-from .plan import CUT, Plan, SPIKE_PEAK_HOURS, _points
+from .plan import CUT, Plan, SPIKE_PEAK_HOURS, _points, break_even, fee_text
 
 DAYS_SHOWN = 4
 _ORDER = {"BUY": 0, "LIST": 1, "WAIT": 2, "HOLD": 3, "SKIP": 4}
@@ -25,7 +25,7 @@ def page_data(conn: sqlite3.Connection, plan: Plan) -> dict:
                 "key": ln.key, "name": ln.name, "action": ln.action, "now": ln.now_price,
                 "limit": None if sells else ln.buy_limit, "list": None if tp.trade.kind == "smelt" and not sells else ln.list_price,
                 "units": ln.units, "held": ln.held, "listed": ln.listed, "cost": ln.unit_cost,
-                "even": ln.unit_cost / (1 - CUT) if ln.unit_cost else None,
+                "even": break_even(ln), "hours": ln.hours, "fee": fee_text(ln),
                 "sells": sells, "kind": tp.trade.kind, "perBar": tp.trade.per_bar, "reason": ln.reason,
                 "nextList": tp.next_list, "note": tp.trade.note if ln.action != "SKIP" else "",
                 "gain": _gain(ln),
@@ -41,12 +41,13 @@ def page_data(conn: sqlite3.Connection, plan: Plan) -> dict:
 
 
 def _gain(ln) -> float | None:
-    """Copper gained after the cut if what the line says to buy, or what you hold, sells at the list price."""
+    """Copper gained after the cut if what the line says to buy, or what you hold, sells at the list price.
+    The deposit of that listing comes back with the sale; deposits lost before it are counted."""
     if not ln.list_price:
         return None
     if ln.action == "BUY":
         return ln.units * (ln.list_price * (1 - CUT) - ln.now_price)
-    return ln.held * (ln.list_price * (1 - CUT) - ln.unit_cost) if ln.held and ln.unit_cost else None
+    return ln.held * (ln.list_price * (1 - CUT) - ln.unit_cost - ln.lost) if ln.held and ln.unit_cost else None
 
 
 def _join(names: list[str]) -> str:
@@ -109,7 +110,7 @@ summary,.cols{grid-template-columns:repeat(3,minmax(0,1fr));padding-inline:16px}
 </style></head><body>
 <header><h1 id="title"></h1><p id="when"></p><div id="day" role="img" aria-label="Trading day, Pacific time: buy under the limits from 09:00 to 02:00, list Firewater and Dark Rune at 09:00, raid rush 15:00 to 19:00."></div></header>
 <main><div id="items" style="display:grid;gap:14px"></div><h3>Waiting for a lower price</h3><div id="watch"><div class="cols"><span style="text-align:left">Item</span><span style="text-align:left">Above the limit</span><span>Now</span><span>Buy at</span><span>List at</span></div></div></main>
-<footer><p>Prices are gold per unit. "Now" is the average of the cheapest 15% of units on the market. Tap a waiting item for its chart. Swing items are listed as soon as you have them, for 48 hours. The shaded part of a chart is where the price is under the buy limit; grey columns are the raid rush. The limits come from the last 3 days and move with the market. A patch can break these patterns overnight.</p>
+<footer><p>Prices are gold per unit. "Now" is the average of the cheapest 15% of units on the market. Tap a waiting item for its chart. The auction house keeps your deposit on what does not sell; every limit here leaves a margin after one failed listing. The shaded part of a chart is where the price is under the buy limit; grey columns are the raid rush. The limits come from the last 3 days and move with the market. A patch can break these patterns overnight.</p>
 <p>Data by <a href="https://umbralmarket.com/forever">Umbral Market</a>. For personal use.</p></footer>
 <script>{
 const D=__DATA__,TZ="America/Los_Angeles",$=(t,p,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;p&&p.append(e);return e};
@@ -140,7 +141,8 @@ for(const i of D.items){
  if(i.action==="BUY")$("p",l,"",`Buy up to ${i.units}, about ${Math.round(i.units*i.now/1e4)} g.`+(i.gain?` Makes about ${Math.round(i.gain/1e4)} g if it all sells.`:""));
  if(i.held)$("p",l,"",`You hold ${i.held}`+(i.listed?`, ${i.listed} of them listed`:"")+(i.cost?`. They cost ${g(i.cost)} each; you break even at ${g(i.even)}.`:".")+(i.gain>0&&i.action!=="BUY"?` Makes about ${Math.round(i.gain/1e4)} g if it all sells.`:""));
  if(i.sells)$("p",l,"",i.reason[0].toUpperCase()+i.reason.slice(1)+".");
- if(i.list!=null)$("p",l,"soft",i.kind==="swing"?"List straight away for 48 hours.":"List "+(i.nextList==="now"?"now":i.nextList)+" for 12 hours.");
+ if(i.list!=null)$("p",l,"soft",(i.kind==="swing"?"List straight away":"List "+(i.nextList==="now"?"now":i.nextList))+` for ${i.hours} hours.`);
+ if(i.fee)$("p",l,"",i.fee[0].toUpperCase()+i.fee.slice(1)+".");
  if(i.note)$("p",l,"soft","Tested "+i.note+".");chart(i,a)}
 if(!waiting)watch.hidden=true;
 const S=(p,t,o,x)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const k in o)e.setAttribute(k,o[k]);if(x!=null)e.textContent=x;p.append(e);return e};

@@ -3,7 +3,26 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (evening): deposits counted, plan cut down
+
+- **Mistake fixed:** the entry below left the auction house deposit out of the tests and the plan. Its returns and its replay table are too high; use the figures here.
+- **Deposit:** 60% of the vendor sell price for 24 hours (269 Dark Iron Ore at 5s cost 8g 7s). 12 and 48 hours are assumed to be in proportion: check in game. It is taken to come back with a sale and to be lost when a listing runs out.
+- **Where it counts now:** buy limits, listing time, whether to buy at all, gold tied up, break-even prices, the profit in `ahs.py trades`, and the replay.
+- **Dropped for the deposit:** Righteous Orb, Ironweb Spider Silk, Felcloth, Iron Ore, Truesilver Ore, Heavy Leather, Heavy Thorium Ore, Fel Leather and others. Azerothian Diamond costs about 25% of its price every 12 hours.
+- **Check on houses that had no part in the choice** (PvP and PvE, both factions, EU): 20 items, 152 buys, 69% sold within 36 hours, mean +15.5% after fees. That is per buy, with unlimited gold and attention.
+- **Replay of the real plan** with 600 g over 3.9 days, deposits paid, slow sales, stock valued at 95% of the cheapest price. This is after dropping the items that lost in the first replay, so it still flatters the list:
+
+  | | Our house | US, three others | EU, four |
+  |---|---|---|---|
+  | 4 visits a day | +112 g | +76, +77, +37 g | +42, +18, +22, +53 g |
+  | 2 visits a day | +91 g | +61, +70, +19 g | +43, +26, +24, +54 g |
+
+- **Plan now:** Firewater, Dark Rune (back to the first amounts) and 9 swing items. Dark Iron Ore and Bear Bruscitti are only priced while some are held. The weekend and Turtle Stew trades are removed.
+- **Next:** read the 12 and 48 hour deposits off the game; after a week, compare real sales and lost deposits (`ahs.py trades`) with the plan; choose items again on a new week.
+
 ## 2026-12-21 (later): swing trades over the whole market, smelting parked
+
+**The figures in this entry leave out deposits and are too high; see the entry above.**
 
 - **Why:** smelting Dark Iron needs a group for the dungeon. The recipe has no other station on record: a wiki page names only the Black Forge. Whether the craftable Molten Foundry can do it is unknown; the Mining window's "Requires" line would show it.
 - **Market sweep:** 7 days of hourly prices (12-14 to 12-21) for the 516 liquid items on the Alliance PvP house, one request each.
