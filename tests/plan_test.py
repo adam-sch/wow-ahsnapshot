@@ -121,7 +121,7 @@ def main() -> int:
         if key == orb and dt.hour == 20:
             return (20000, 20000) if dt.day == 19 else (15000, 15000)
         return spike_world(key, dt)
-    sw = build(tmp / "s.sqlite", start, 7, swing, {orb: 100, "7077": 1000})
+    sw = build(tmp / "s.sqlite", start, 7, swing, {orb: 100, "7077": 1000, "12820": 1000})
     noon20 = datetime(2026, 12, 20, 12, 10, tzinfo=TZ)
 
     def vendor(db, key, copper):
