@@ -11,8 +11,10 @@ work can resume from any machine.
 - New PC `HAMPOST`, Windows user `ham`: addon updated, upload task `AHSnapshot upload (ham)` installed
   against `\\HAMHUB`. First copy brought 1 snapshot (2026-12-20 14:19) and 8 Auctionator days.
   The hub DB now holds 46 snapshots.
-- hambox's task `AHSnapshot upload (Adam)` still points at `\\PLEXBOX` and will fail until it is
-  reinstalled with `-ShareDir "\\HAMHUB\#storage\#data\wow-ah-tracker" -Install`.
+- hambox's task `AHSnapshot upload (Adam)` was reinstalled against `\\HAMHUB` the same evening, and
+  hambox's addon was updated from 0.3.0 to 0.4.0 (it had never taken). hambox's game file had not
+  changed since 2026-12-19 16:21, so nothing new came across yet.
+- A manual upload still needs `-ShareDir`; only the scheduled task remembers it.
 - The hub PC's addon is now 0.4.0 (checked on disk).
 - Known issue: 0.4.0 on HAMPOST still recorded no realm name (`realm` missing, `realmID` 0); older
   hub snapshots sometimes have `realm = ""` too. The realm alias `?` covers it in analysis. Possible
@@ -24,6 +26,13 @@ work can resume from any machine.
   options are Mount Hyjal (Heavy Thorium Ore 29-33s, Fel Crystal 17-20g, Fel Leather 35-38s and
   rising with supply, Fel Hide ~1.5g and falling), then Burning Steppes (Dark Iron Ore 35-37s) and
   Un'Goro Devilsaurs (84-91s). Essences of Air, Earth and Fire collapsed after November, but Essence of Water held (~4.3g).
+- Later the same day (scan 16:15): Heavy Thorium Bar 43s against ore 32s, so buying ore, smelting and
+  selling bars made about +8s per ore after the cut (+26%; 4-6s on earlier days). The only other
+  flip was Azerothium Bar, at about +3s. Stackable goods showed no worthwhile dips. `deals --backtest`: flagged
+  deals are gone by the next scan 34% of the time, against 17% for normal listings.
+- Bear Bruscitti (Forever cooking item 250070) usually costs 14.5-19s and spikes to 23-28s for a few hours
+  about once a week (11-17, 11-23, 12-19 evening, 12-20). Recipe: 3 Big Bear Meat + 3 Soothing Spices
+  (beta data), about 21s from auction ingredients.
 
 ## 2026-12-19 (later): Auctionator daily prices imported
 
