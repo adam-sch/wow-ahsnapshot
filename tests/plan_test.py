@@ -109,11 +109,43 @@ def main() -> int:
     p2 = plan.make_plan(conn, at=datetime(2026, 12, 20, 6, 0, tzinfo=TZ))
     check(line(p2, "12820").action == "HOLD", "outside the trading hours: hold")
     check(p2.trades[0].next_buy == "Sun 09:00" and p2.trades[0].next_list == "Sun 09:00", "next buy and list hours")
-    check([t.id for t in plan.ACTIVE] == ["firewater", "dark_rune", "dark_iron", "heavy_thorium"]
+    check([t.id for t in plan.ACTIVE if t.kind != "swing"] == ["firewater", "dark_rune"]
+          and sum(t.kind == "swing" for t in plan.ACTIVE) == len(plan.SWINGS)
           and {tp.trade.id for tp in p.trades} == {t.id for t in plan.ACTIVE}, "parked trades are left out by default")
 
+    print("swing trades")
+    orb = "12811"
+
+    def swing(key, dt):                        # 1.00 g, up to 1.50 g at 20:00 (2.00 g on the last day but one)
+        if key == orb and dt.hour == 20:
+            return (20000, 20000) if dt.day == 19 else (15000, 15000)
+        return spike_world(key, dt)
+    sw = build(tmp / "s.sqlite", start, 7, swing, {orb: 100, "4402": 1000})
+    noon20 = datetime(2026, 12, 20, 12, 10, tzinfo=TZ)
+    o = line(plan.make_plan(sw, at=noon20), orb)
+    check(o.action == "BUY" and o.buy_limit == 10000 and o.list_price == 14850,
+          "buy at the usual low; list 1% under the middle one of three daily highs, not the freak one")
+    check(o.units == 15, "at most 15% of a day's sales, and of the 100 units on sale")
+    flat = line(plan.make_plan(sw, at=noon20), "4402")
+    check(flat.action == "WAIT" and flat.buy_limit == int(9900 * 0.95 / 1.1), "a flat price leaves no margin: limit below it")
+    early = line(plan.make_plan(sw, at=datetime(2026, 12, 15, 20, 10, tzinfo=TZ)), orb)
+    check(early.action == "SKIP", "fewer than three days of prices: skipped")
+    ts = int(noon20.timestamp())
+    store.import_trades(sw, [f"1|{ts - 7200}|B|{orb}|15|150000|"])
+    o = line(plan.make_plan(sw, at=noon20), orb)
+    check(o.action == "LIST" and o.held == 15 and "15 at 1.49g" in o.reason, "what you hold and have not listed: list it")
+    store.import_trades(sw, [f"2|{ts - 3600}|P|{orb}|15|14850|3"])
+    o = line(plan.make_plan(sw, at=noon20 + timedelta(hours=5)), orb)
+    check(o.action == "WAIT" and o.listed == 15 and "already hold" in o.reason, "listed for 48 h: nothing more to do")
+    sw.execute("DELETE FROM trades")
+    poor = plan.make_plan(sw, at=noon20, gold=12, trades=tuple(
+        plan.Trade(k, "swing", k, (plan.Item(k, k, 9),), 6000, plan.TRADING_HOURS, plan.TRADING_HOURS) for k in (orb, "12820")))
+    check(line(poor, "12820").units + line(poor, orb).units == 12 and line(poor, "12820").units == 9
+          and line(poor, "12820").list_price > line(poor, orb).list_price, "gold runs out: the best return is filled first")
+
     print("smelting")
-    ore, bar = line(p, "11370"), line(p, "11371")
+    p_all = plan.make_plan(conn, at=at, trades=plan.TRADES)     # smelting comes before the swings in it
+    ore, bar = line(p_all, "11370"), line(p_all, "11371")
     limit = (0.95 * 38000 - 3000) / 8
     check(ore.buy_limit == int(limit), "ore limit = (0.95 x evening bar price - 0.30g) / 8")
     check(ore.action == "BUY" and ore.units == min(248, 270, 12 * 8),
@@ -124,14 +156,13 @@ def main() -> int:
         g = 0.60 if key == "11370" and dt.hour >= 19 else None
         return (int(g * 10000),) * 2 if g else spike_world(key, dt)
     ev = build(tmp / "e.sqlite", start, 7, dear_evening, {"11370": 900, "11371": 40})
-    bar_ev = line(plan.make_plan(ev, at=datetime(2026, 12, 20, 19, 10, tzinfo=TZ)), "11371")
+    bar_ev = line(plan.make_plan(ev, at=datetime(2026, 12, 20, 19, 10, tzinfo=TZ), trades=plan.TRADES), "11371")
     check(bar_ev.action == "LIST" and bar_ev.list_price == 38000 - 1,
           "dear ore in the evening does not raise the price of bars made from ore bought under the limit")
-    ht = line(p, "248815")
+    ht = line(p_all, "248815")
     check(ht.action == "WAIT", "Heavy Thorium ore above its limit (bar 0.33g does not cover 0.30g ore)")
 
     print("weekend dip")
-    p_all = plan.make_plan(conn, at=at, trades=plan.TRADES)
     mb = line(p_all, "250341")
     check(mb.buy_limit == int(0.90 * 8000), "limit follows the last 3 days when they are lower than the week")
     check(mb.action == "BUY", "Sunday is a buy day for the weekend dip")
@@ -147,7 +178,7 @@ def main() -> int:
     check(line(half, "12820").units == 15, "budgets scale with the bankroll (15 g for Firewater at 60 g)")
     empty = store.connect(tmp / "b.sqlite")
     pe = plan.make_plan(empty, at=at, trades=plan.TRADES)
-    check(all(ln.action == "SKIP" for tp in pe.trades for ln in tp.lines) and len(pe.missing) == len(plan.keys()),
+    check(all(ln.action == "SKIP" for tp in pe.trades for ln in tp.lines) and set(pe.missing) == set(plan.keys()),
           "no prices: every line is skipped and listed as missing")
     text = plan.render(p_all)
     check(umbral.CREDIT in text and "Routine" in text and "[speculative]" in text,
@@ -197,7 +228,7 @@ def main() -> int:
         store.import_trades(conn, list(rows))
         return rows
     with_trades(f"1|{t0 - 7200}|B|11370|80|224000|", f"2|{t0 - 7200}|B|12820|10|90000|")
-    pt = plan.make_plan(conn, at=at)
+    pt = plan.make_plan(conn, at=at, trades=plan.TRADES)
     check(line(pt, "12820").units == 20 and line(pt, "12820").held == 10, "units already held come off the amount to buy")
     check(line(pt, "11370").units == 96 - 80 and line(pt, "11371").held == 10
           and "break even at 2.36g" in line(pt, "11371").reason, "bars: what you hold and what your own ore cost")
@@ -211,7 +242,7 @@ def main() -> int:
     def alert(when):
         return plan.new_alerts(conn, plan.make_plan(conn, at=when))
     first = alert(at)
-    check("BUY Winterfall Firewater now 1.00g (max 1.00g) x20" in first and "BUY Dark Iron Ore" in first
+    check("BUY Winterfall Firewater now 1.00g (max 1.00g) x20" in first
           and "LIST your 10 Winterfall Firewater at 1.25g" in first, "first check of the day reports buys and your stock to list")
     check(alert(at) == "" and alert(at + timedelta(hours=5)) == "", "nothing is repeated the same trading day")
     check("BUY Winterfall Firewater" in alert(at - timedelta(days=1)), "another trading day reports again")
@@ -227,7 +258,7 @@ def main() -> int:
 
     data = plan_html.page_data(conn, p)
     first = data["items"][0]
-    check(data["title"] == "Buy Winterfall Firewater and Dark Iron Ore now" and first["action"] == "BUY"
+    check(data["title"] == "Buy Winterfall Firewater now" and first["action"] == "BUY"
           and first["limit"] == 10000 and first["pts"][-1][0] <= data["at"] and len(first["pts"]) > 90,
           "page: the title says what to buy, buys come first, prices up to the plan's time")
     check(page.startswith("<!DOCTYPE html>") and "__DATA__" not in page and "umbralmarket.com/forever" in page

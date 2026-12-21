@@ -3,6 +3,28 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (later): swing trades over the whole market, smelting parked
+
+- **Why:** smelting Dark Iron needs a group for the dungeon. The recipe has no other station on record: a wiki page names only the Black Forge. Whether the craftable Molten Foundry can do it is unknown; the Mining window's "Requires" line would show it.
+- **Market sweep:** 7 days of hourly prices (12-14 to 12-21) for the 516 liquid items on the Alliance PvP house, one request each.
+  - Rule: buy at or under the median night and morning price, list at 99% of the middle daily high, dump what is unsold after 48 h at 95% of the cheapest price. Only earlier prices are used.
+  - All items: 607 buys, 69% sold, median return +14%. The same buys sold blindly 48 h later: median -1.8%.
+  - 70 items were picked on this house and tested on PvP Horde, PvE Alliance and PvE Horde: mean +14%, median item +15%. By day of the buy (Tue to Sat) the median was +14% to +18%. Sunday and Monday buys are untested.
+  - Food mostly fails that test: Smoked Desert Dumplings -5%, Savory Turtle Stew -13%, Briny Seafood Stew -11%. Bear Bruscitti holds (+11%) but is small. Greater Mageblood Elixir, Black Lotus, Dreamfoil, Gromsblood and Major Mana Potion lose.
+- **Plan:** 21 swing items, plus Firewater and Dark Rune as before. Purchases share the gold that is not in stock. Smelting is parked.
+- **Replay of the real plan code** with 600 g over 3.9 days, stock valued at 95% of the cheapest price:
+
+  | | Our house | Three others |
+  |---|---|---|
+  | Buying every hour | +287 g | +164 to +174 g |
+  | 4 visits a day | +248 g | +138 to +170 g |
+  | 4 visits a day, slow sales | +204 g | +106 to +121 g |
+  | 2 visits a day, slow sales | +159 g | +83 to +95 g |
+
+  Deposits and competition are not in it, and all four houses had the same week.
+- **Trade tracking works in game:** 7 trades from HAMBOX, including 269 Dark Iron Ore for 95.03 g and six sales.
+- **Next:** compare `ahs.py trades` with the plan after a week; repeat the sweep on a new week and replace items that stopped working.
+
 ## 2026-12-21 (afternoon): lost scans explained, addon 0.7.0, plan reworked
 
 - **Why scans disappeared:** the game's Lua 5.1 can't load a file with more than 262,144 different values ("constant table overflow", confirmed at 262,143 loads / 262,145 fails). The game then starts with an empty table and overwrites the file. Plain snapshots add 10,000-20,000 values each.

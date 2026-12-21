@@ -3,6 +3,9 @@
 The rules come from a study of the Alliance auction house of the US PvP Forever realms over
 the hourly and daily prices that umbral.py downloads (December 2026). Each trade is one of:
 
+- swing:   items whose price swings every day or two. Buy at or under the usual night and morning
+           price of the last 3 days, list straight away for 48 hours just under the usual daily
+           high. Picked on one house and checked on three others, see SWINGS.
 - spike:   items that buyers clear every afternoon before raids. Buy whenever the price is at or
            under the usual night and morning price, list in the morning for 12 hours so the
            listing is up for the afternoon.
@@ -11,8 +14,11 @@ the hourly and daily prices that umbral.py downloads (December 2026). Each trade
 - weekend: items that dip on Saturday and Sunday and recover by Monday, when raids restart.
 - midweek: items bought Tuesday to Thursday and sold on weekend evenings (speculative).
 
-The weekend and midweek trades are parked: a replay showed they tie up gold for very little.
-They are left out unless asked for (`plan --all`).
+The weekend and midweek trades are parked: a replay showed they tie up gold for very little. So is
+smelting: Dark Iron needs the Black Forge inside a dungeon, and Heavy Thorium reportedly a Molten
+Foundry. Parked trades are left out unless asked for (`plan --all`).
+
+Purchases are cut to the gold that is left after what you hold, best return first.
 
 Limits are not fixed prices: each one is worked out again from the last days of data, so the
 plan follows the market. Amounts are capped by a share of what sells in a day
@@ -53,7 +59,7 @@ class Item:
 @dataclass(frozen=True)
 class Trade:
     id: str
-    kind: str                      # spike, smelt, weekend, midweek
+    kind: str                      # swing, spike, smelt, weekend, midweek
     title: str
     items: tuple[Item, ...]        # smelt: (ore, bar)
     budget_g: float                # gold per trade per day, at a 600 g bankroll
@@ -69,6 +75,26 @@ class Trade:
     note: str = ""
 
 
+# Swing items: (key, name, buys, share sold within 36 hours, average return). The figures are from the
+# three large US houses that were NOT used to pick the items (PvP Horde, PvE Alliance and Horde), one
+# week in December 2026, unsold units dumped at the cheapest price, 5% cut included.
+SWINGS = (
+    ("12811", "Righteous Orb", 10, 70, 9), ("4402", "Small Flame Sac", 4, 100, 23),
+    ("14227", "Ironweb Spider Silk", 6, 83, 16), ("248825", "Fel Leather", 7, 86, 14),
+    ("18335", "Pristine Black Diamond", 5, 80, 18), ("249429", "Pristine Scale", 5, 60, 14),
+    ("21151", "Rumsey Rum Black Label", 9, 89, 28), ("7912", "Solid Stone", 13, 92, 16),
+    ("248711", "Waylaid Crate: Artisan Fabrics", 9, 67, 14), ("14256", "Felcloth", 7, 100, 18),
+    ("7082", "Essence of Air", 8, 75, 19), ("7077", "Heart of Fire", 8, 62, 13),
+    ("11370", "Dark Iron Ore", 5, 60, 11), ("248815", "Heavy Thorium Ore", 8, 88, 13),
+    ("2775", "Silver Ore", 7, 71, 19), ("7911", "Truesilver Ore", 5, 80, 14), ("2772", "Iron Ore", 7, 71, 10),
+    ("4234", "Heavy Leather", 8, 75, 11), ("8394", "Basilisk Brain", 6, 67, 17),
+    ("12223", "Meaty Bat Wing", 14, 86, 45), ("250070", "Bear Bruscitti", 6, 67, 11),
+)
+SWING_LOOK_H = 72                  # hours of prices that set a swing's limit and list price
+SWING_MARGIN = 0.10                # least return after the cut, if it sells at the list price
+SWING_SHARE = 0.15                 # of a day's sales, and of the units listed (what the market value covers)
+SWING_BUDGET_G = 60                # gold per swing item at a 600 g bankroll
+
 TRADES: tuple[Trade, ...] = (
     Trade("firewater", "spike", "Winterfall Firewater: afternoon spike",
           (Item("12820", "Winterfall Firewater", 105),), 150, TRADING_HOURS, (9,),
@@ -78,11 +104,11 @@ TRADES: tuple[Trade, ...] = (
           note="09:00 to the afternoon peak beat the cut on 20 of 24 days across 4 houses"),
     Trade("dark_iron", "smelt", "Dark Iron Ore -> Dark Iron Bar (8 ore a bar, Black Forge)",
           (Item("11370", "Dark Iron Ore", 248), Item("11371", "Dark Iron Bar", 31)), 110, TRADING_HOURS, (19,),
-          per_bar=8, bar_cost_g=0.30,
+          per_bar=8, bar_cost_g=0.30, parked=True,
           note="smelting paid in 87% of hours over a week"),
     Trade("heavy_thorium", "smelt", "Heavy Thorium Ore -> Heavy Thorium Bar (1 ore a bar)",
           (Item("248815", "Heavy Thorium Ore", 100), Item("251291", "Heavy Thorium Bar", 100)), 32,
-          TRADING_HOURS, (19,), per_bar=1, bar_cost_g=0.03,
+          TRADING_HOURS, (19,), per_bar=1, bar_cost_g=0.03, parked=True,
           note="smelting paid in 93% of hours, by about 0.05 g a bar"),
     Trade("mageblood", "weekend", "Greater Mageblood Elixir: weekend dip",
           (Item("250341", "Greater Mageblood Elixir", 100),), 75, (9, 1), (9,),
@@ -96,7 +122,10 @@ TRADES: tuple[Trade, ...] = (
           (Item("250068", "Savory Turtle Stew", 118),), 17, (9,), (19,),
           buy_days=("Tue", "Wed", "Thu"), list_days=("Fri", "Sat", "Sun"), speculative=True, parked=True,
           note="one good week; Saturday to Monday gained in only 2 of 5 weeks"),
-)
+) + tuple(
+    Trade(f"swing_{key}", "swing", name, (Item(key, name, 10 ** 6),), SWING_BUDGET_G, TRADING_HOURS, TRADING_HOURS,
+          note=f"on 3 other houses: {buys} buys, {sold}% sold within 36 h, {gain:+d}% on average")
+    for key, name, buys, sold, gain in SWINGS)
 ACTIVE = tuple(t for t in TRADES if not t.parked)
 
 # hours whose prices set a spike trade's buy limit: the night and morning lows
@@ -148,6 +177,7 @@ class Plan:
     at: datetime                   # local Pacific time the plan is for
     data_through: datetime | None
     gold: float
+    held_g: float = 0.0            # gold in what you hold, from your recorded trades
     trades: list[TradePlan] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)   # keys with too little data
 
@@ -186,12 +216,31 @@ def _daily_peak(points, hours, days, at_ts) -> float | None:
     return _median(peaks.values())
 
 
-def _sales_cap(conn, key: str, max_units: int) -> tuple[int, float | None]:
+def swing_prices(points: list[dict], at_ts: int) -> tuple[float, float] | None:
+    """(buy limit, list price) of a swing item from the last SWING_LOOK_H hours: the median night and
+    morning market value, and just under the middle one of the three days' highest cheapest listing."""
+    lows, peaks = [], {}
+    for p in points:
+        age = at_ts - p["ts"]
+        if not 0 <= age <= SWING_LOOK_H * 3600 or not p["minp"] or not p["mkt"]:
+            continue
+        hour = _local(p["ts"]).hour
+        if hour in SPIKE_LOW_HOURS:
+            lows.append(p["mkt"])
+        if hour >= TRADING_HOURS[0]:
+            day = min(int(age // 86400), SWING_LOOK_H // 24 - 1)
+            peaks[day] = max(peaks.get(day, 0), p["minp"])
+    if len(lows) < 6 or len(peaks) < SWING_LOOK_H // 24:
+        return None
+    return statistics.median(lows), 0.99 * statistics.median_low(peaks.values())
+
+
+def _sales_cap(conn, key: str, max_units: int, share: float = SALES_SHARE) -> tuple[int, float | None]:
     s = umbral.sales(conn, key)
     sold = s["sold_per_day"] if s else None
     if sold is None:
         return max_units, None
-    return max(0, min(max_units, int(sold * SALES_SHARE))), sold
+    return max(0, min(max_units, int(sold * share))), sold
 
 
 def _units(limit_c: float | None, budget_g: float, cap: int) -> int:
@@ -230,6 +279,8 @@ def make_plan(conn: sqlite3.Connection, at: datetime | None = None, gold: float 
         if t.kind == "smelt":
             ore, bar = t.items
             tp.lines.extend(_smelt(conn, t, ore, bar, at, at_ts, budget, plan))
+        elif t.kind == "swing":
+            tp.lines.append(_swing(conn, t, t.items[0], at, at_ts, budget, plan))
         else:
             per_item = budget / len(t.items)
             for item in t.items:
@@ -238,7 +289,32 @@ def make_plan(conn: sqlite3.Connection, at: datetime | None = None, gold: float 
             if line.stale_hours is not None:
                 newest = max(newest, at_ts - int(line.stale_hours * 3600))
     plan.data_through = _local(newest) if newest else None
+    _share_gold(plan)
     return plan
+
+
+def _share_gold(plan: Plan) -> None:
+    """Fit the purchases to the gold not already tied up in what you hold, best return first."""
+    # a bar's holding is its ore, which is counted with the ore when that is a trade of its own
+    own = {ln.key: ln for tp in plan.trades if tp.trade.kind != "smelt" for ln in tp.lines}
+    ores = {tp.trade.items[1].key: tp.trade.items[0].key for tp in plan.trades if tp.trade.kind == "smelt"}
+    lines = [ln for tp in plan.trades for ln in tp.lines]
+    plan.held_g = sum((ln.unit_cost or 0) * ln.held for ln in lines if ores.get(ln.key) not in own) / 10000
+    left = max(0.0, plan.gold - plan.held_g) * 10000
+    buys = [ln for ln in lines if ln.action == "BUY" and ln.now_price]
+    buys.sort(key=lambda ln: -((ln.list_price or ln.buy_limit or 0) / ln.now_price))
+    seen = set()
+    for ln in buys:
+        if ln.key in seen:            # with --all, an ore can be in two trades
+            ln.action, ln.units, ln.reason = "WAIT", 0, "already in another trade above"
+            continue
+        seen.add(ln.key)
+        units = min(ln.units, int(left // ln.now_price))
+        if units <= 0:
+            ln.action, ln.units, ln.reason = "WAIT", 0, "under its limit, but your gold is tied up in better buys"
+            continue
+        ln.units = units
+        left -= units * ln.now_price
 
 
 def _latest(points) -> dict | None:
@@ -321,6 +397,38 @@ def _single(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float,
     return line
 
 
+def _swing(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, plan: Plan) -> Line:
+    pts = _points(conn, item.key, at_ts, SWING_LOOK_H / 24)
+    cur = _latest(pts)
+    line = Line(item.key, item.name, "HOLD", stale_hours=_stale(cur, at_ts))
+    prices = swing_prices(pts, at_ts)
+    if cur is None or prices is None:
+        plan.missing.append(item.key)
+        line.action, line.reason = "SKIP", "not enough hourly prices yet (run fetch --history)"
+        return line
+    limit, target = prices
+    own = ledger.result(conn, item.key, at_ts)
+    line.held, line.listed, line.unit_cost = own.position.units, own.listed, own.position.unit_cost
+    # never pay so much that the list price leaves less than the margin
+    limit = min(limit, target * (1 - CUT) / (1 + SWING_MARGIN))
+    line.buy_limit, line.list_price, line.now_price = int(limit), int(target), cur["mkt"] or cur["minp"]
+    cap, _ = _sales_cap(conn, item.key, item.max_units, SWING_SHARE)
+    cap = min(cap, int(SWING_SHARE * (cur["qty"] or 0)))
+    line.units = max(0, _units(limit, budget, cap) - line.held)
+    open_now = _in_window(at, t.buy_hours, t.buy_days)
+    unlisted = line.held - line.listed
+    if open_now and _too_old(line):
+        line.action, line.reason = "WAIT", f"prices are {line.stale_hours:.0f} h old: run fetch, then check again"
+    elif open_now and line.now_price <= limit and line.units > 0:
+        line.action, line.reason = "BUY", f"then list at {_g(target)} straight away for 48 h"
+    elif open_now and unlisted > 0:
+        line.action, line.reason = "LIST", f"{unlisted} at {_g(target)} for 48 h"
+    elif open_now:
+        line.action = "WAIT"
+        line.reason = _no_buy(line) if line.units or line.held else "too few on sale to buy without raising the price"
+    return line
+
+
 def _smelt(conn, t: Trade, ore: Item, bar: Item, at: datetime, at_ts: int, budget: float, plan: Plan) -> list[Line]:
     ore_pts, bar_pts = _points(conn, ore.key, at_ts, 15), _points(conn, bar.key, at_ts, 15)
     o, b = _latest(ore_pts), _latest(bar_pts)
@@ -396,41 +504,45 @@ def _g(copper) -> str:
 
 ROUTINE = (
     "Any time 09:00-01:59  buy what is at or under its limit, up to the number given.",
-    "09:00  list your Firewater and Dark Rune for 12 h, so they are up for the 15:00-18:00 rush.",
-    "19:00  take your sales from the mail; smelt and list bars.",
-    "Unsold: list it again at the next 09:00 (bars 19:00), never below 0.95 x what it cost.",
+    "Swing items  list them straight away for 48 h. Unsold by then: list at 1 copper under the cheapest.",
+    "Firewater and Dark Rune  list at 09:00 for 12 h, so they are up for the 15:00-18:00 rush.",
 )
 
 
 def render(plan: Plan) -> str:
     out = [f"Trading plan for {plan.at:%a %Y-%m-%d %H:%M} Pacific (trading day {day_name(plan.at)}), "
-           f"{plan.gold:.0f} g bankroll"]
+           f"{plan.gold:.0f} g bankroll" + (f", {plan.held_g:.0f} g of it in stock" if plan.held_g >= 1 else "")]
     if plan.data_through:
         age = (plan.at - plan.data_through).total_seconds() / 3600
         out.append(f"Prices up to {plan.data_through:%a %H:%M}" + (f" - {age:.0f} h old, run fetch" if age > 3 else ""))
+    acts = [(tp, ln) for tp in plan.trades for ln in tp.lines if ln.action in ("BUY", "LIST") or ln.held]
+    rest = [(tp, ln) for tp in plan.trades for ln in tp.lines if not (ln.action in ("BUY", "LIST") or ln.held)]
+    out += ["", "NOW" if acts else "Nothing to do now."]
+    for tp, ln in acts:
+        parts = [f"  {ln.action:<4} {ln.name}" + ("  [speculative]" if tp.trade.speculative else "")]
+        if ln.now_price is not None:
+            parts.append(f"now {_g(ln.now_price)}")
+        if ln.buy_limit is not None:
+            parts.append(f"buy <= {_g(ln.buy_limit)}")
+        if ln.list_price is not None:
+            parts.append(f"list {_g(ln.list_price)}")
+        if ln.units and ln.action == "BUY":
+            parts.append(f"up to {ln.units}")
+        out.append("  ".join(parts))
+        if ln.held:
+            out.append(f"       you hold {ln.held}" + (f" ({ln.listed} listed)" if ln.listed else "") + (
+                f", bought at {_g(ln.unit_cost)} (break even {_g(ln.unit_cost / (1 - CUT))})" if ln.unit_cost else ""))
+        if ln.reason:
+            out.append(f"       {ln.reason}")
+        if tp.trade.note:
+            out.append(f"       {tp.trade.note}")
+    if rest:
+        out += ["", f"{'WATCHING':<34}{'now':>8}{'buy at':>9}{'list at':>9}  up to"]
+        for tp, ln in sorted(rest, key=lambda x: (x[1].now_price or 1e12) / (x[1].buy_limit or 1)):
+            why = "" if ln.action == "WAIT" and ln.reason == "above the buy limit" else f"  {ln.reason}"
+            out.append(f"  {ln.name:<32}{_g(ln.now_price):>8}{_g(ln.buy_limit):>9}{_g(ln.list_price):>9}"
+                       f"  {ln.units or '-'}{why}" + ("  [speculative]" if tp.trade.speculative else ""))
     out.append("")
-    for tp in plan.trades:
-        t = tp.trade
-        flag = "  [speculative]" if t.speculative else ""
-        out.append(f"{t.title}{flag}")
-        out.append(f"  buy: {tp.next_buy}   list: {tp.next_list}   ({t.note})")
-        for ln in tp.lines:
-            parts = [f"  {ln.action:<4} {ln.name}"]
-            if ln.now_price is not None:
-                parts.append(f"now {_g(ln.now_price)}")
-            if ln.buy_limit is not None:
-                parts.append(f"buy <= {_g(ln.buy_limit)}")
-            if ln.list_price is not None:
-                parts.append(f"list {_g(ln.list_price)}")
-            if ln.units:
-                parts.append(f"up to {ln.units}")
-            out.append("  ".join(parts))
-            if ln.held:
-                out.append(f"       you hold {ln.held}" + (f" ({ln.listed} listed)" if ln.listed else "") + (
-                    f", bought at {_g(ln.unit_cost)} (break even {_g(ln.unit_cost / (1 - CUT))})" if ln.unit_cost else ""))
-            if ln.reason:
-                out.append(f"       {ln.reason}")
-        out.append("")
     out.append("Routine (Pacific):")
     out.extend("  " + r for r in ROUTINE)
     out.append("")
@@ -486,4 +598,4 @@ def new_alerts(conn: sqlite3.Connection, plan: Plan) -> str:
 
 def keys(trades: tuple[Trade, ...] = TRADES) -> list[str]:
     """Every item the plan reads, for the hourly history backfill."""
-    return [i.key for t in trades for i in t.items]
+    return list(dict.fromkeys(i.key for t in trades for i in t.items))

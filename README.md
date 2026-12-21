@@ -182,9 +182,13 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
 
-- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:00 to 01:59 at or under the median night and morning price of the last 3 days. At 09:00, list for 12 hours at 1.25 times that price, or at the usual daily peak if that is lower. When the peak does not clear the cut with a margin, nothing is bought.
-- **Smelting** (Dark Iron, 8 ore a bar at the Black Forge; Heavy Thorium, 1 ore a bar): the ore limit is what an evening bar sells for after the cut, less a small allowance per bar, divided by the ore per bar. List the bars at 19:00, at the cheapest listing less 1 copper, but not under what the ore cost you after the cut.
-- **Parked** (`--all` shows them): the weekend dip (Greater Mageblood Elixir, Arthas' Tears, Sungrass) and the weekday buy of Savory Turtle Stew. In a replay they tied up gold for very little.
+- **Swing items** (21 of them, such as Righteous Orb, Fel Leather and Rumsey Rum Black Label): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days. List straight away for 48 hours, 1% under the middle one of the last three daily highs. If that price does not leave 10% after the cut, the limit is lowered until it does. Buy at most 15% of a day's sales and of the units on sale.
+- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:00 to 01:59 at or under the median night and morning price of the last 3 days. At 09:00, list for 12 hours at 1.25 times that price, or at the usual daily peak if that is lower.
+- **Parked** (`--all` shows them): smelting (Dark Iron needs the Black Forge inside a dungeon), the weekend dip and the weekday buy of Savory Turtle Stew.
+
+The swing items were picked on one house and then tested on three other large US houses, which gave about the same average return. The test covers one week, counts a sale only when a later cheapest listing was above the asking price, and leaves out deposits and other people using the same idea.
+
+Purchases are cut to the gold that is left after what you hold, best return first.
 
 When the addon has recorded your trades, the plan takes what you already hold off the amount to buy, and works out your break-even price from what you paid. Purchases older than 7 days no longer count as held, because units you use yourself leave no record. Trades arrive with the uploads after a `/reload`, so the plan can lag behind what you just did.
 
@@ -269,7 +273,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
 
-`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
+`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the swing rule, the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
 
 `tests/deals_test.py` builds a small price history with known deals, price drops, jumpy items and stale listings, and checks which ones the deal finder flags, its profit estimates, and the backtest counts.
 

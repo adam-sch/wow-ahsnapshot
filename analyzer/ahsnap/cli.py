@@ -320,7 +320,9 @@ def cmd_trades(args, conn):
         print("No trades recorded yet. The addon (0.7.0 and later) records them as you buy, post and take sale "
               "mail; they arrive with the next upload after a /reload.")
         return
-    bars = {t.items[1].key: (t.items[0].key, t.per_bar) for t in plan.TRADES if t.kind == "smelt"}
+    # ore counts as bars only when you trade the bars
+    bars = {t.items[1].key: (t.items[0].key, t.per_bar) for t in plan.TRADES
+            if t.kind == "smelt" and t.items[1].key in keys}
     ores = {ore: bar for bar, (ore, _) in bars.items()}
     shown = list(dict.fromkeys(ores.get(k, k) for k in keys))
     rows, total = [], 0.0
@@ -332,7 +334,7 @@ def cmd_trades(args, conn):
                      f"{r.profit / 10000:+.2f}g" if r.matched else "-", r.position.units,
                      format_money(r.position.unit_cost) if r.position.unit_cost else "-"])
     _table(["item", "bought", "paid", "posted", "sold", "received", "profit", "held", "cost each"], rows)
-    print(f"\nProfit on sales with a recorded purchase: {total / 10000:+.2f}g. Ore counts as the bars it makes. "
+    print(f"\nProfit on sales with a recorded purchase: {total / 10000:+.2f}g. Ore counts as bars if you trade the bars. "
           f"A relisted unit counts as posted again. Purchases older than {ledger.MAX_AGE} days no longer count as held.")
 
 
@@ -892,7 +894,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--at", help="make the plan for another time, Pacific: 'YYYY-MM-DD HH:MM' (default: now)")
     s.add_argument("--out", help="also write the plan to this text file")
     s.add_argument("--html", metavar="FILE", help="also write the plan as a web page with price charts")
-    s.add_argument("--all", action="store_true", help="also the parked trades (weekend dips, Turtle Stew)")
+    s.add_argument("--all", action="store_true", help="also the parked trades (smelting, weekend dips, Turtle Stew)")
     s.add_argument("--alert", action="store_true",
                    help="for an hourly check: print only what became worth doing, once per item and trading "
                         "day, and nothing otherwise")
