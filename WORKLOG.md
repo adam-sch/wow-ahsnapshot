@@ -18,7 +18,12 @@ work can resume from any machine.
   | 2 visits a day | +87 g | +59, +66, +25 g | +42, +24, +26, +50 g |
 
 - **Plan now:** Firewater, Dark Rune (back to the first amounts) and 9 swing items. Dark Iron Ore and Bear Bruscitti are only priced while some are held. The weekend and Turtle Stew trades are removed.
-- **Next:** after a week, compare real sales and lost deposits (`ahs.py trades`) with the plan; choose items again on a new week.
+- **Independent check** (a second backtest written without reading this code): it reproduces the totals (429 g against 437 g over eight houses), so the arithmetic holds. The edge is not proven, though:
+  - After fees, the swing rule loses about 5 g per item on other liquid items. The chosen nine were picked on the week they were tested on.
+  - Black Diamond and Firewater make 55% of the profit. Stopping the test 48 hours earlier cuts the total from 399 g to 76 g.
+  - Listing Firewater and Dark Rune around 14:00 for 8 hours beat 09:00 in 7 of 8 houses.
+- **Trial mode:** the plan says it is on trial, and `config --plan-gold 200` limits it to 200 g on the hub, stock included. Hours are now 09:30 to midnight. Firewater and Dark Rune are listed between 11:00 and 15:00. LIST lines appear only for what is held.
+- **Next:** keep the items and settings fixed and score the plan on new weeks before raising the limit; after a week, compare real sales and lost deposits (`ahs.py trades`) with the plan; choose items again on a new week.
 
 ## 2026-12-21 (later): swing trades over the whole market, smelting parked
 

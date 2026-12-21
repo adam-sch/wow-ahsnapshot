@@ -157,7 +157,7 @@ def _export_plan(conn, folder: Path) -> None:
     target = folder / "exports" / "plan.txt"
     try:
         target.parent.mkdir(exist_ok=True)
-        p = plan.make_plan(conn)
+        p = plan.make_plan(conn, gold=_plan_gold())
         for path, text in ((target, plan.render(p) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, p))):
             tmp = path.with_name(f"{path.name}.{socket.gethostname()}.tmp")
             tmp.write_text(text, encoding="utf-8")
@@ -288,6 +288,10 @@ def cmd_push(args, conn):
           "is safe whenever you want to shrink the game file.")
 
 
+def _plan_gold(asked: float | None = None) -> float:
+    return asked if asked is not None else float(sync.load_config().get("plan_gold") or 600)
+
+
 def cmd_plan(args, conn):
     at = None
     if args.at:
@@ -298,7 +302,7 @@ def cmd_plan(args, conn):
     if not umbral.counts(conn).get("ext_scans"):
         sys.exit("No Umbral Market prices in the database. Run: python ahs.py config --umbral us:A:alliance,neutral "
                  "and then python ahs.py fetch --history")
-    p = plan.make_plan(conn, at=at, gold=args.gold, trades=plan.TRADES if args.all else plan.ACTIVE)
+    p = plan.make_plan(conn, at=at, gold=_plan_gold(args.gold), trades=plan.TRADES if args.all else plan.ACTIVE)
     if args.alert:
         text = plan.new_alerts(conn, p)
         if text:
@@ -407,6 +411,12 @@ def cmd_config(args, conn):
         else:
             cfg.pop("plan_export", None)
         sync.save_config(cfg)
+    if args.plan_gold is not None:
+        if args.plan_gold > 0:
+            cfg["plan_gold"] = args.plan_gold
+        else:
+            cfg.pop("plan_gold", None)
+        sync.save_config(cfg)
     folder = sync.sync_dir()
     print(f"Config file  : {sync.CONFIG_PATH}")
     print(f"Shared folder: {folder or '(not set)'}"
@@ -419,6 +429,7 @@ def cmd_config(args, conn):
           + ("  [fetched by 'import' and 'fetch']" if houses else ""))
     print(f"Plan export  : " + ("on: 'import' writes <shared folder>/exports/plan.txt" if cfg.get("plan_export")
                                    else "(off)"))
+    print(f"Plan gold    : {_plan_gold():.0f} g, stock included")
     aliases = store.realm_aliases(conn)
     for raw, name in sorted(aliases.items()):
         print(f"Realm alias  : {raw!r} -> {name!r}  (in {args.db})")
@@ -891,7 +902,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("plan", parents=[common],
                        help="today's trades: what to buy and list now, price limits and amounts (Umbral prices)")
-    s.add_argument("--gold", type=float, default=600, help="gold to trade with; budgets scale with it (default 600)")
+    s.add_argument("--gold", type=float, help="gold to trade with; budgets scale with it (default: 'config --plan-gold', else 600)")
     s.add_argument("--at", help="make the plan for another time, Pacific: 'YYYY-MM-DD HH:MM' (default: now)")
     s.add_argument("--out", help="also write the plan to this text file")
     s.add_argument("--html", metavar="FILE", help="also write the plan as a web page with price charts")
@@ -925,6 +936,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "them ('' or off to turn it off)")
     s.add_argument("--plan-export", type=_on_off, metavar="on|off",
                    help="'import' also writes the trading plan to <shared folder>/exports/plan.txt")
+    s.add_argument("--plan-gold", type=float, metavar="G",
+                   help="gold the plan may use in all, stock included (0 to unset; default 600)")
     s.set_defaults(func=cmd_config)
 
     s = sub.add_parser("snapshots", parents=[common], help="list imported snapshots and hour-of-day coverage")

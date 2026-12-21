@@ -171,6 +171,7 @@ python ahs.py fetch --history --hourly-items 150
 ```bash
 python ahs.py plan              # what to buy and list now
 python ahs.py plan --gold 300   # budgets scale with the gold you trade with (default 600)
+python ahs.py config --plan-gold 200   # a lasting limit, what you hold included
 python ahs.py plan --at "2026-12-20 09:00" --out plan.txt
 python ahs.py plan --html plan.html   # a page with price charts against the buy limits
 python ahs.py plan --brief      # only the BUY and LIST lines, short enough for a phone notice
@@ -183,7 +184,7 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
 
 - **Swing items** (Pristine Black Diamond, Rumsey Rum Black Label, Heart of Fire and others): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days, and list straight away, 1% under the middle one of the last three daily highs. Buy at most 15% of a day's sales and of the units on sale.
-- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:00 to 01:59 at or under the median night and morning price of the last 3 days. List Firewater from 09:00 and Dark Rune from 11:00, both before 15:00, at 1.25 times that price, or at the usual daily peak if that is lower.
+- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:30 to midnight at or under the median night and morning price of the last 3 days. List between 11:00 and 15:00 at 1.25 times that price, or at the usual daily peak if that is lower.
 - **Parked** (`--all` shows it): smelting. Dark Iron needs the Black Forge inside a dungeon.
 
 **Deposits count everywhere.** The auction house keeps the deposit of what does not sell or is cancelled, and returns it unit by unit with a sale. Forever offers 2, 8 and 24 hours, for 5%, 20% and 60% of the vendor sell price. The 24 hour rate was read off the game; the others come from [Umbral Market's fee table](https://umbralmarket.com/forever/auction-houses). So:

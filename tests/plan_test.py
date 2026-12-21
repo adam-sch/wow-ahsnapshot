@@ -95,21 +95,21 @@ def main() -> int:
     check(plan.day_name(datetime(2026, 12, 21, 4, 0, tzinfo=TZ)) == "Mon", "04:00 Monday starts Monday")
 
     print("spike trades")
-    at = datetime(2026, 12, 20, 9, 10, tzinfo=TZ)              # Sunday 09:10, inside the buy and list hour
+    at = datetime(2026, 12, 20, 12, 10, tzinfo=TZ)             # Sunday 12:10, inside the buy and list hours
     p = plan.make_plan(conn, at=at)
     fw = line(p, "12820")
     check(fw.buy_limit == 10000, "buy limit is the median night and morning price (1.00g)")
     check(fw.list_price == 12500, "list price is 1.25 x the limit when the daily peak is higher (1.25g < 1.60g)")
-    check(fw.action == "BUY" and "also list" in fw.reason, "09:00 is both a buy and a list checkpoint")
+    check(fw.action == "BUY" and "also list" in fw.reason, "midday is both a buying and a listing time")
     check(fw.units == 30, "units capped at 30% of the 100 sold a day")
     dr = line(p, "20520")
     check(dr.action == "SKIP" and "no margin" in dr.reason, "no afternoon spike: no trade")
     noon = plan.make_plan(conn, at=datetime(2026, 12, 20, 20, 0, tzinfo=TZ))
     check(line(noon, "12820").action == "BUY" and "list what" not in line(noon, "12820").reason,
-          "a price at the limit is a BUY at any trading hour, not only at 09:00")
+          "a price at the limit is a BUY at any trading hour, not only in the listing hours")
     p2 = plan.make_plan(conn, at=datetime(2026, 12, 20, 6, 0, tzinfo=TZ))
     check(line(p2, "12820").action == "HOLD", "outside the trading hours: hold")
-    check(p2.trades[0].next_buy == "Sun 09:00" and p2.trades[0].next_list == "Sun 09:00", "next buy and list hours")
+    check(p2.trades[0].next_buy == "Sun 09:00" and p2.trades[0].next_list == "Sun 11:00", "next buy and list hours")
     check([t.id for t in plan.ACTIVE if t.kind != "swing"] == ["firewater", "dark_rune"]
           and sum(t.kind == "swing" for t in plan.ACTIVE) == len(plan.SWINGS) + len(plan.SELL_ONLY)
           and {tp.trade.id for tp in p.trades} == {t.id for t in plan.ACTIVE if not t.sell_only}, "parked trades are left out by default")
@@ -229,7 +229,7 @@ def main() -> int:
 
     print("brief and export")
     brief = plan.render_brief(p)
-    check(brief.startswith("AH plan Sun 09:10") and "BUY Winterfall Firewater now 1.00g (max 1.00g) x30" in brief
+    check(brief.startswith("AH plan Sun 12:10") and "BUY Winterfall Firewater now 1.00g (max 1.00g) x30" in brief
           and "HOLD" not in brief and len(brief.splitlines()) <= 10, "brief plan lists only what to act on")
     check("nothing under its buy limit" in plan.render_brief(p2), "brief plan says when there is nothing to do")
     check("run fetch" in plan.render_brief(stale), "brief plan says when prices are too old")
@@ -311,7 +311,7 @@ def main() -> int:
 
     print("cli")
     out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "a.sqlite"),
-                          "--at", "2026-12-20 09:10", "--out", str(tmp / "plan.txt")],
+                          "--at", "2026-12-20 12:10", "--out", str(tmp / "plan.txt")],
                          capture_output=True, text=True)
     check(out.returncode == 0 and "BUY  Winterfall Firewater" in out.stdout
           and (tmp / "plan.txt").read_text(encoding="utf-8").strip() == out.stdout.strip(),

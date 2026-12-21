@@ -44,7 +44,9 @@ DAY_START_HOUR = 4                 # a trading day runs 04:00-03:59
 CUT = 0.05                         # faction auction house cut on a sale
 SALES_SHARE = 0.30                 # never plan to sell more than this share of a day's sales
 STALE_AFTER = 3 * 3600             # a price older than this is reported as stale
-TRADING_HOURS = (*range(9, 24), 0, 1)   # a good price is worth taking at any of these hours
+TRADING_HOURS = tuple(range(9, 24))     # the hours the player can buy and post (from 09:30 to midnight)
+TRIAL = ("On trial: the items were chosen and tested on the same week, so their results are not proven yet. "
+         "Keep amounts small.")
 MIN_ALERT_G = 5                    # don't send an alert for a purchase smaller than this
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -102,10 +104,10 @@ SWING_BUDGET_G = 60                # gold per swing item at a 600 g bankroll
 
 TRADES: tuple[Trade, ...] = (
     Trade("firewater", "spike", "Winterfall Firewater: afternoon spike",
-          (Item("12820", "Winterfall Firewater", 105),), 150, TRADING_HOURS, tuple(range(9, 15)),
+          (Item("12820", "Winterfall Firewater", 105),), 150, TRADING_HOURS, tuple(range(11, 15)),
           note="09:00 to the afternoon peak beat the cut on 23 of 24 days across 4 houses"),
     Trade("dark_rune", "spike", "Dark Rune: afternoon spike",
-          (Item("20520", "Dark Rune", 35),), 85, TRADING_HOURS, tuple(range(11, 15)),   # 8 h from 11:00-14:00 spans the rush
+          (Item("20520", "Dark Rune", 35),), 85, TRADING_HOURS, tuple(range(11, 15)),   # listed late in the morning, 8 h span the rush
           note="09:00 to the afternoon peak beat the cut on 20 of 24 days across 4 houses"),
     Trade("dark_iron", "smelt", "Dark Iron Ore -> Dark Iron Bar (8 ore a bar, Black Forge)",
           (Item("11370", "Dark Iron Ore", 248), Item("11371", "Dark Iron Bar", 31)), 110, TRADING_HOURS, (19,),
@@ -385,7 +387,7 @@ def _single(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float,
         return line
     if buy_now and price is not None and price <= limit and line.units > 0:
         line.action, line.reason = "BUY", cap_note + ("; also " + list_note if list_now else "")
-    elif list_now:
+    elif list_now and line.held > line.listed:
         line.action, line.reason = "LIST", list_note + (f"; don't buy: {_no_buy(line)}" if buy_now else "")
     elif buy_now:
         line.action, line.reason = "WAIT", _no_buy(line)
@@ -508,9 +510,9 @@ def _g(copper) -> str:
 
 
 ROUTINE = (
-    "Any time 09:00-01:59  buy what is at or under its limit, up to the number given.",
-    "Swing items  list straight away, for the hours given. Unsold after about 2 days: 1 copper under the cheapest.",
-    "Firewater (from 09:00) and Dark Rune (11:00-14:59)  list so they are up for the 15:00-18:00 rush.",
+    "Any time 09:30-24:00  buy what is at or under its limit, up to the number given.",
+    "Swing items  list straight away, for the hours given. Unsold: list again at the price shown then.",
+    "Firewater and Dark Rune  list between 11:00 and 14:59, so they are up for the 15:00-18:00 rush.",
     "Never cancel a listing to undercut: that loses its deposit.",
 )
 
@@ -576,6 +578,7 @@ def render(plan: Plan) -> str:
     out.extend("  " + r for r in ROUTINE)
     out.append("")
     out.append("Buy prices are market values (the cheapest 15% of units); buying a whole stack line can cost more.")
+    out.append(TRIAL)
     out.append(umbral.CREDIT)
     return "\n".join(out)
 
