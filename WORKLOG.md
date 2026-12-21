@@ -13,6 +13,7 @@ work can resume from any machine.
   - Doubts: four weekends that share patches and a young economy; the weekdays were found in the same data; Christmas weekend is next.
 - **Search with fees** (a separate study of 646 items): 33 new swing items chosen on US houses made about +21% a trade on EU houses, random ones -6%, all in the same week. Two of its rules are in the plan now: 15% margin, and nothing with more than 6 days of stock. The new items are not added until they are tested on a new week.
 - **Under vendor price:** Blinding Powder (vendor 1s 25c) was on sale for less in 21 of 54 of our scans, worth 2-16 g each time since 12-19. Addon 0.8.0 reports such items right after a scan.
+- **Phone alerts:** the hub's `ahs-plan-push.timer` now runs `fetch` and `plan --alert` at 09:35 and hourly from 10:05 to 23:05 Pacific, in place of the 09:05 notice. Don't run `plan --alert` by hand: it marks that day's items as announced.
 - **PvP check:** in the newest scan, 78% of 20,266 items have exactly the feed's cheapest price for house 110; the three other US houses match 0-2%.
 - **Next:** the first real test of the weekly trade is last Saturday's list (`plan --at "2026-12-19 11:10" --gold 300`) against the prices of 12-22 to 12-24. Then the basket of 12-25/26.
 
