@@ -3,6 +3,19 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (night): weekly raid consumables, vendor-price alert, addon 0.8.0
+
+- **Weekly pattern** (daily prices of 8 houses, 11-10 to 12-21, after the 5% cut and one lost deposit per item; days are UTC, so "Saturday" is Friday 16:00 to Saturday 16:00 Pacific):
+  - All 920 liquid items: weekends are cheapest, Tuesday and Wednesday dearest. Buying on Tuesday to sell at the weekend lost 17-19%.
+  - 45 elixirs, flasks and potions, none left out for its results, bought Saturday and sold Tuesday/Wednesday: median +19% here, +18% on three other PvP houses, +14% on PvE. By week: -2%, +29%, +28%, +9%. Herbs and Waylaid Crates also gained. Ore, cloth and leather lost.
+  - A basket of the 20 most traded, bought only under the 3-day price and with at most 6 days of stock, sold Wednesday/Thursday: up in 31 of 32 house-weeks (here +11%, +83%, +50%, +4%). The plan leaves Firewater out of the basket, since the afternoon trade has it.
+  - Buying on Monday for Wednesday is close to a coin flip (+3%), on Tuesday it loses.
+  - Doubts: four weekends that share patches and a young economy; the weekdays were found in the same data; Christmas weekend is next.
+- **Search with fees** (a separate study of 646 items): 33 new swing items chosen on US houses made about +21% a trade on EU houses, random ones -6%, all in the same week. Two of its rules are in the plan now: 15% margin, and nothing with more than 6 days of stock. The new items are not added until they are tested on a new week.
+- **Under vendor price:** Blinding Powder (vendor 1s 25c) was on sale for less in 21 of 54 of our scans, worth 2-16 g each time since 12-19. Addon 0.8.0 reports such items right after a scan.
+- **PvP check:** in the newest scan, 78% of 20,266 items have exactly the feed's cheapest price for house 110; the three other US houses match 0-2%.
+- **Next:** the first real test of the weekly trade is last Saturday's list (`plan --at "2026-12-19 11:10" --gold 300`) against the prices of 12-22 to 12-24. Then the basket of 12-25/26.
+
 ## 2026-12-21 (evening): deposits counted, plan cut down
 
 - **Mistake fixed:** the entry below left the auction house deposit out of the tests and the plan. Its returns and its replay table are too high; use the figures here.

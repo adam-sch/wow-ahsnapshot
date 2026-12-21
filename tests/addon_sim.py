@@ -561,6 +561,30 @@ def repeat_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> 
     return checks
 
 
+def floor_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> list[tuple[str, bool]]:
+    """Items on sale under their vendor price are reported when the snapshot is saved."""
+    def run(extra):
+        lua, sim = new_runtime()
+        sim.epoch = epoch
+        sim.baseNames = lua.table_from({**base_names, 5530: "Blinding Powder"})
+        sim.vendor = lua.table_from({**{k: 1 for k in VENDOR}, 5530: 125})
+        rows = make_auctions(random.Random(seed), False, gear_price)
+        rows += [dict(itemID=5530, name="Blinding Powder", quality=1, count=n, buyout=p * n, band=2, key="5530",
+                      link="|cffffffff|Hitem:5530::|h[Blinding Powder]|h|r") for n, p in extra]
+        sim.auctions = to_lua(lua, rows)
+        sim.loaded = lua.table_from({13926: True, 15216: True, 12359: True})
+        sim.fire("AUCTION_HOUSE_SHOW")
+        sim.run(60)
+        return [x for x in sim.log.values() if "Under vendor price" in x], len(sim.errors)
+
+    hit, errors = run([(1000, 100), (200, 110), (50, 125), (500, 137)])
+    small, errors2 = run([(100, 100)])
+    return [("units under the vendor price are reported with their count, price and profit",
+             errors == 0 and len(hit) == 1 and "Blinding Powder, 1200 units up to 1s 10c each (vendors pay 1s 25c): "
+             "2.80g profit for 12.20g." in hit[0]),
+            ("a few silver under the vendor price is not worth a line", errors2 == 0 and not small)]
+
+
 def trade_checks(epoch: int) -> list[tuple[str, bool]]:
     """The addon records what the player buys, posts and sells, once each, from hooks and events."""
     lua, sim = new_runtime()
@@ -882,6 +906,7 @@ def main() -> None:
     checks.extend(unreadable_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(repeat_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(trade_checks(int(start.timestamp())))
+    checks.extend(floor_checks(args.seed, base_names, gear_price, int(start.timestamp())))
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

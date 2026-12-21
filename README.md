@@ -40,6 +40,8 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 
 **Your own trades** (0.7.0 and later): the addon notes what you buy and post at the auction house, and each sale when you take its money from the mail. It only watches: it never buys, posts or takes mail. `ahs.py trades` and `ahs.py plan` use the records. They are kept when you clear snapshots.
 
+**Under vendor price** (0.8.0 and later): after each scan, the addon names items on sale for less than a vendor pays, when buying them all and selling them to a vendor would bring 50 silver or more. Check the vendor price in the item's tooltip and the price in the auction house first.
+
 **Update to 0.7.0 before collecting many scans.** The game can't load an addon file with more than 262,144 different values. It then starts with an empty file and overwrites the full one. Versions before 0.7.0 reached that after about 13 to 15 scans. 0.7.0 stores each scan as a few long strings and repacks older scans at login.
 
 **What's stored per snapshot:** time, realm, your faction, which auction house it was (Alliance, Horde, or Neutral for the goblin houses in Booty Bay, Gadgetzan and Everlook), the zone and auctioneer, and for each item: number of auctions, total quantity, and unit buyout prices (min, 10th/25th/50th percentile weighted by quantity, max).
@@ -183,18 +185,19 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
 
-- **Swing items** (Pristine Black Diamond, Rumsey Rum Black Label, Heart of Fire and others): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days, and list straight away, 1% under the middle one of the last three daily highs. Buy at most 15% of a day's sales and of the units on sale.
+- **Weekly trade** (19 raid consumables: flasks, elixirs, potions): they are cheapest from Friday evening to Saturday and dearest from Tuesday evening to Thursday, when raids start again. Buy a mixed basket from Friday 16:00 to Saturday midnight, each at or under its median price of the last 3 days and only with at most 6 days of sales on the market. Keep it, and list it from Tuesday 16:00 to Thursday 16:00 at 1 copper under the cheapest, never under break even. At most 10% of the gold goes in one item.
+- **Swing items** (Pristine Black Diamond, Rumsey Rum Black Label, Heart of Fire and others): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days, skip it when more than 6 days of sales are on the market, and list straight away, 1% under the middle one of the last three daily highs. Buy at most 15% of a day's sales and of the units on sale.
 - **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:30 to midnight at or under the median night and morning price of the last 3 days. List between 11:00 and 15:00 at 1.25 times that price, or at the usual daily peak if that is lower.
 - **Parked** (`--all` shows it): smelting. Dark Iron needs the Black Forge inside a dungeon.
 
 **Deposits count everywhere.** The auction house keeps the deposit of what does not sell or is cancelled, and returns it unit by unit with a sale. Forever offers 2, 8 and 24 hours, for 5%, 20% and 60% of the vendor sell price. The 24 hour rate was read off the game; the others come from [Umbral Market's fee table](https://umbralmarket.com/forever/auction-houses). So:
 
-- The buy limit leaves 10% (5% for the afternoon spike) after the 5% cut and one failed listing.
+- The buy limit of a swing item leaves 15% (5% for the afternoon spike) after the 5% cut and one failed listing.
 - Items are listed for 24 hours when that deposit is at most 2% of the price, otherwise for 8 hours. Swing items that cost more than 2% even for 8 hours are not bought.
 - The plan shows the deposit of each listing and keeps gold back for it.
 - Break-even prices and the profit in `ahs.py trades` include deposits lost on listings that ran out unsold. These are worked out from your recorded posts and sales.
 
-The items were chosen from one week of prices on eight houses, with a replay of this plan that pays every deposit. Expect less than their figures: the choice and the test share that week, and other people may be using the same idea.
+The weekly trade rests on four weekends (11-21 to 12-12) on eight houses, with the items taken as a group, not picked for their results: a basket bought by these rules gained in 31 of 32 cases, after the cut and one lost deposit per item. The swing and spike items were chosen and tested on the same single week, so they are on trial and get at most 40% of the gold. Other people may be using the same ideas.
 
 Purchases are cut to the gold that is left after what you hold, best return first.
 
@@ -269,6 +272,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Items load late, bid-only auctions, nonexistent items, and suffix gear are handled.
 - Percentiles match an independent calculation.
 - Purchases, posts and sales are recorded once each, also when the server is slow or a mail is taken twice.
+- Items on sale under their vendor price are reported.
 - Scans saved by older versions are repacked at login into a file the game can load.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.

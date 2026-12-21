@@ -7,7 +7,8 @@ import json
 import sqlite3
 
 from . import umbral
-from .plan import CUT, TRIAL, Plan, SPIKE_PEAK_HOURS, _points, break_even, fee_text
+from .plan import (CUT, TRIAL, WEEKLY_BUY, WEEKLY_SELL, Plan, SPIKE_PEAK_HOURS, _next_slot, _points, break_even,
+                   fee_text)
 
 DAYS_SHOWN = 4
 _ORDER = {"BUY": 0, "LIST": 1, "WAIT": 2, "HOLD": 3, "SKIP": 4}
@@ -36,7 +37,7 @@ def page_data(conn: sqlite3.Connection, plan: Plan) -> dict:
     title = ("Buy " + _join(buys) + " now" if 0 < len(buys) < 4 else f"{len(buys)} things to buy now" if buys
              else "Time to list " + _join(lists) if lists else "Nothing worth buying right now")
     return {"title": title, "at": at, "through": int(plan.data_through.timestamp()) if plan.data_through else None,
-            "gold": plan.gold, "held": round(plan.held_g), "rush": [SPIKE_PEAK_HOURS[0], SPIKE_PEAK_HOURS[-1] + 1], "items": items,
+            "gold": plan.gold, "held": round(plan.held_g), "weekend": _next_slot(plan.at, WEEKLY_BUY), "sell": _next_slot(plan.at, WEEKLY_SELL), "rush": [SPIKE_PEAK_HOURS[0], SPIKE_PEAK_HOURS[-1] + 1], "items": items,
             "trial": TRIAL, "credit": umbral.CREDIT}
 
 
@@ -97,7 +98,7 @@ figure{margin:0;position:relative}svg{display:block;width:100%;height:190px;touc
 svg text{font:13px system-ui,sans-serif;fill:var(--soft)}
 .tip{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--card);font-size:14px;padding:3px 8px;border-radius:4px;white-space:nowrap;visibility:hidden}
 h3{font:600 22px/1.2 "Iowan Old Style",Palatino,Georgia,serif;color:var(--head);margin:18px 0 0}
-#watch{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.list{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 details{border-top:1px solid var(--line)}details:first-of-type{border-top:0}
 summary,.cols{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,3fr) repeat(3,minmax(0,1.3fr));gap:4px 14px;align-items:center;padding:11px 20px;font-variant-numeric:tabular-nums}
 summary{cursor:pointer;min-height:44px;list-style:none}summary::-webkit-details-marker{display:none}summary:hover{background:var(--rush)}summary:focus-visible{outline:2px solid var(--price);outline-offset:-3px}
@@ -109,7 +110,7 @@ footer{padding-block:12px 32px;color:var(--soft);font-size:15px}footer p{max-wid
 summary,.cols{grid-template-columns:repeat(3,minmax(0,1fr));padding-inline:16px}summary b{grid-column:1/3}.cols :nth-child(-n+2){display:none}.away{justify-content:flex-end}.away i{display:none}summary span,.cols span{text-align:left}.away{text-align:right!important}}
 </style></head><body>
 <header><h1 id="title"></h1><p id="when"></p><p id="trial"></p><div id="day" role="img" aria-label="Trading day, Pacific time: buy under the limits from 09:30 to midnight, list Firewater and Dark Rune between 11:00 and 15:00, raid rush 15:00 to 19:00."></div></header>
-<main><div id="items" style="display:grid;gap:14px"></div><h3>Waiting for a lower price</h3><div id="watch"><div class="cols"><span style="text-align:left">Item</span><span style="text-align:left">Above the limit</span><span>Now</span><span>Buy at</span><span>List at</span></div></div></main>
+<main><div id="items" style="display:grid;gap:14px"></div><h3 id="wh">Weekend buys</h3><p id="wp" style="margin:0"></p><div id="weekend" class="list"><div class="cols"><span style="text-align:left">Item</span><span style="text-align:left">Against the limit</span><span>Now</span><span>Buy at</span><span>Up to</span></div></div><h3>Quick trades, waiting for a lower price</h3><div id="watch" class="list"><div class="cols"><span style="text-align:left">Item</span><span style="text-align:left">Above the limit</span><span>Now</span><span>Buy at</span><span>List at</span></div></div></main>
 <footer><p>Prices are gold per unit. "Now" is the average of the cheapest 15% of units on the market. Tap a waiting item for its chart. The auction house keeps your deposit on what does not sell or is cancelled; every limit here leaves a margin after one failed listing. The shaded part of a chart is where the price is under the buy limit; grey columns are the raid rush. The limits come from the last 3 days and move with the market. A patch can break these patterns overnight.</p>
 <p>Data by <a href="https://umbralmarket.com/forever">Umbral Market</a>. For personal use.</p></footer>
 <script>{
@@ -128,23 +129,25 @@ clock();setInterval(clock,6e4);
 const charts=[];
 const chart=(i,p)=>{const fig=$("figure",p),svg=document.createElementNS("http://www.w3.org/2000/svg","svg");fig.append(svg);svg.setAttribute("role","img");
  svg.setAttribute("aria-label",`${i.name} price, last ${i.pts.length} hours`);charts.push([i,svg,$("div",fig,"tip")])};
-const watch=document.getElementById("watch"),dear=Math.max(1,...D.items.filter(i=>i.action==="WAIT"&&i.limit).map(i=>Math.min(i.now/i.limit-1,1)))||1;let waiting=0;
+const watch=document.getElementById("watch"),dear=Math.max(1,...D.items.filter(i=>i.action==="WAIT"&&i.limit).map(i=>Math.min(i.now/i.limit-1,1)))||1;let waiting=0;const weekend=document.getElementById("weekend");
+document.getElementById("wp").textContent=D.weekend==="now"?"Buy now, until Saturday midnight. Keep them and list from Tuesday 16:00 to Thursday 16:00.":`Raid consumables: buy from ${D.weekend}, when they are cheapest, and sell from Tuesday 16:00 to Thursday 16:00. Not before: the limits move until then.`;
 for(const i of D.items){
  const act=i.action==="BUY"||i.action==="LIST";
- if(!act&&!i.held&&!i.sells){waiting++;const d=$("details",watch),m=$("summary",d);$("b",m,"",i.name);const w=$("span",m,"away"),over=i.limit&&i.now?i.now/i.limit-1:null;
-  if(over>0)$("i",w).style.width=Math.max(2,Math.min(over,1)/dear*60)+"%";w.append(over==null?"no prices yet":over>0?Math.max(1,Math.round(over*100))+"% above":i.reason);
-  for(const v of[i.now,i.limit,i.list])$("span",m,"",v==null?"-":g(v));const n=$("div",d);chart(i,n);if(i.note)$("p",n,"soft","Tested "+i.note+".");continue}
+ if(!act&&!i.held&&!i.sells){const wk=i.kind==="weekly";waiting+=!wk;const d=$("details",wk?weekend:watch),m=$("summary",d);$("b",m,"",i.name);const w=$("span",m,"away"),over=i.limit&&i.now?i.now/i.limit-1:null;
+  if(over>0)$("i",w).style.width=Math.max(2,Math.min(over,1)/dear*60)+"%";w.append(over==null?"no prices yet":over>0?Math.max(1,Math.round(over*100))+"% above":wk?Math.round(-over*100)+"% under":i.reason);
+  for(const v of[i.now,i.limit])$("span",m,"",v==null?"-":g(v));$("span",m,"",wk?i.units||"-":i.list==null?"-":g(i.list));const n=$("div",d);chart(i,n);if(i.note)$("p",n,"soft","Tested "+i.note+".");continue}
  const a=$("article",document.getElementById("items"),act?"do":""),l=$("div",a);
  $("h2",l,"",i.name).dataset.do=i.action==="BUY"?"Buy now":"List now";
  const dl=$("dl",l),kv=(k,v)=>{const d=$("div",dl);$("dt",d,"",k);$("dd",d,"",v)};
  if(i.now!=null)kv("Now",g(i.now));if(i.limit!=null&&i.action==="BUY")kv("Buy at or under",g(i.limit));if(i.list!=null)kv("List at",g(i.list));
  if(i.action==="BUY")$("p",l,"",`Buy up to ${i.units}, about ${Math.round(i.units*i.now/1e4)} g.`+(i.gain?` Makes about ${Math.round(i.gain/1e4)} g if it all sells.`:""));
+ if(i.kind==="weekly"&&i.action!=="LIST")$("p",l,"","Keep them, then list from Tuesday 16:00 to Thursday 16:00 at the going price.");
  if(i.held)$("p",l,"",`You hold ${i.held}`+(i.listed?`, ${i.listed} of them listed`:"")+(i.cost?`. They cost ${g(i.cost)} each; you break even at ${g(i.even)}.`:".")+(i.gain>0&&i.action!=="BUY"?` Makes about ${Math.round(i.gain/1e4)} g if it all sells.`:""));
  if(i.sells)$("p",l,"",i.reason[0].toUpperCase()+i.reason.slice(1)+".");
- if(i.list!=null)$("p",l,"soft",(i.kind==="swing"?"List straight away":"List "+(i.nextList==="now"?"now":i.nextList))+` for ${i.hours} hours.`);
+ if(i.list!=null)$("p",l,"soft",(i.kind==="weekly"?"List now, 1 copper under the cheapest,":i.kind==="swing"?"List straight away":"List "+(i.nextList==="now"?"now":i.nextList))+` for ${i.hours} hours.`);
  if(i.fee)$("p",l,"",i.fee[0].toUpperCase()+i.fee.slice(1)+".");
  if(i.note)$("p",l,"soft","Tested "+i.note+".");chart(i,a)}
-if(!waiting)watch.hidden=true;
+if(!waiting)watch.hidden=true;if(weekend.children.length<2)weekend.hidden=document.getElementById("wh").hidden=document.getElementById("wp").hidden=true;
 const S=(p,t,o,x)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const k in o)e.setAttribute(k,o[k]);if(x!=null)e.textContent=x;p.append(e);return e};
 const draw=([i,svg,tip])=>{
  const W=svg.clientWidth,H=190,L=44,R=W-42,T=16,B=H-24,P=i.pts;svg.replaceChildren();if(!W||P.length<2)return;
