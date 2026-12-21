@@ -102,6 +102,8 @@ def cmd_import(args, conn):
                         ([Path(f).with_name(auctionator.SAVED_VAR) for f in args.file] if args.file
                          else auctionator.find_local_files()))
     _import_umbral(conn)
+    if folder:
+        _export_plan(conn, folder)
     total = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
     neutral = conn.execute("SELECT COUNT(*) FROM snapshots WHERE house_src = 'guess'").fetchone()[0]
     print(f"Database now holds {total} snapshots: {args.db}")
@@ -143,6 +145,23 @@ def _import_umbral(conn, client=None) -> None:
         _report_fetch(umbral.fetch_latest(conn, client or umbral.Client(), specs))
     except Exception as exc:  # network, API or anything else: the game data import goes on
         print(f"Warning: could not fetch Umbral Market prices ({exc}); will retry next import.")
+
+
+def _export_plan(conn, folder: Path) -> None:
+    """During import, with 'config --plan-export on': write the trading plan to
+    <shared folder>/exports/plan.txt, so any PC can open it. Never stops the import."""
+    if not sync.load_config().get("plan_export") or not umbral.counts(conn).get("ext_scans"):
+        return
+    target = folder / "exports" / "plan.txt"
+    try:
+        target.parent.mkdir(exist_ok=True)
+        tmp = target.with_name(f"plan.{socket.gethostname()}.tmp")
+        tmp.write_text(plan.render(plan.make_plan(conn)) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+    except Exception as exc:  # a plan problem must not stop the import of game data
+        print(f"Warning: trading plan not written to {target} ({exc})")
+        return
+    print(f"Trading plan written to {target}")
 
 
 def _report_fetch(results) -> None:
@@ -275,7 +294,8 @@ def cmd_plan(args, conn):
     if not umbral.counts(conn).get("ext_scans"):
         sys.exit("No Umbral Market prices in the database. Run: python ahs.py config --umbral us:A:alliance,neutral "
                  "and then python ahs.py fetch --history")
-    text = plan.render(plan.make_plan(conn, at=at, gold=args.gold))
+    p = plan.make_plan(conn, at=at, gold=args.gold)
+    text = plan.render_brief(p) if args.brief else plan.render(p)
     print(text)
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
@@ -312,6 +332,15 @@ def cmd_status(args, conn):
         print(f"  could not read status file {err}")
 
 
+def _on_off(value: str) -> bool:
+    v = value.strip().lower()
+    if v in ("on", "yes", "true", "1"):
+        return True
+    if v in ("off", "no", "false", "0", ""):
+        return False
+    raise argparse.ArgumentTypeError("use on or off")
+
+
 def cmd_config(args, conn):
     cfg = sync.load_config()
     if args.sync_dir is not None:
@@ -334,6 +363,12 @@ def cmd_config(args, conn):
             except ValueError as exc:
                 sys.exit(f"--umbral: {exc}")
         sync.save_config(cfg)
+    if args.plan_export is not None:
+        if args.plan_export:
+            cfg["plan_export"] = True
+        else:
+            cfg.pop("plan_export", None)
+        sync.save_config(cfg)
     folder = sync.sync_dir()
     print(f"Config file  : {sync.CONFIG_PATH}")
     print(f"Shared folder: {folder or '(not set)'}"
@@ -344,6 +379,8 @@ def cmd_config(args, conn):
     houses = umbral.configured_houses(cfg)
     print(f"Umbral Market: {', '.join(map(str, houses)) if houses else '(off)'}"
           + ("  [fetched by 'import' and 'fetch']" if houses else ""))
+    print(f"Plan export  : " + ("on: 'import' writes <shared folder>/exports/plan.txt" if cfg.get("plan_export")
+                                   else "(off)"))
     aliases = store.realm_aliases(conn)
     for raw, name in sorted(aliases.items()):
         print(f"Realm alias  : {raw!r} -> {name!r}  (in {args.db})")
@@ -819,6 +856,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--gold", type=float, default=600, help="gold to trade with; budgets scale with it (default 600)")
     s.add_argument("--at", help="make the plan for another time, Pacific: 'YYYY-MM-DD HH:MM' (default: now)")
     s.add_argument("--out", help="also write the plan to this text file")
+    s.add_argument("--brief", action="store_true",
+                   help="only the lines to act on (BUY and LIST), a few lines long, e.g. for a phone notice")
     s.set_defaults(func=cmd_plan)
 
     s = sub.add_parser("status", parents=[common],
@@ -837,6 +876,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="auction houses to download Umbral Market prices for, as REGION:SET:FACTION[,FACTION], "
                         "e.g. us:A:alliance,neutral (us set A = PvP); 'import' and 'fetch' then download "
                         "them ('' or off to turn it off)")
+    s.add_argument("--plan-export", type=_on_off, metavar="on|off",
+                   help="'import' also writes the trading plan to <shared folder>/exports/plan.txt")
     s.set_defaults(func=cmd_config)
 
     s = sub.add_parser("snapshots", parents=[common], help="list imported snapshots and hour-of-day coverage")

@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import plan, store, umbral  # noqa: E402
+from ahsnap import cli, plan, store, sync, umbral  # noqa: E402
 
 TZ = plan.PLAN_TZ
 HOUSE = 110
@@ -139,6 +139,29 @@ def main() -> int:
     text = plan.render(p)
     check(umbral.CREDIT in text and "Routine" in text and "[speculative]" in text,
           "rendered plan carries the credit line, the routine and the speculative flag")
+
+    print("brief and export")
+    brief = plan.render_brief(p)
+    check(brief.startswith("AH plan Sun 09:10") and "BUY Winterfall Firewater now 1.00g (max 1.00g) x30" in brief
+          and "HOLD" not in brief and len(brief.splitlines()) <= 10, "brief plan lists only what to act on")
+    check("nothing under its buy limit" in plan.render_brief(p2), "brief plan says when there is nothing to do")
+    check("run fetch" in plan.render_brief(stale), "brief plan says when prices are too old")
+    share = tmp / "share"
+    share.mkdir()
+    real_load = sync.load_config
+    try:
+        sync.load_config = lambda: {}
+        cli._export_plan(conn, share)
+        off = not (share / "exports").exists()
+        sync.load_config = lambda: {"plan_export": True}
+        cli._export_plan(conn, share)
+        written = (share / "exports" / "plan.txt").read_text(encoding="utf-8")
+        cli._export_plan(empty, tmp / "share2")
+    finally:
+        sync.load_config = real_load
+    check(off and umbral.CREDIT in written and "Routine" in written and not (tmp / "share2").exists()
+          and not list((share / "exports").glob("*.tmp")),
+          "import writes exports/plan.txt only when plan export is on and there are prices")
 
     print("cli")
     out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "a.sqlite"),

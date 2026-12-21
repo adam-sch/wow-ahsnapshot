@@ -23,8 +23,10 @@ work can resume from any machine.
   - Raid food from Monday to the weekend gained in only 2 of 5 weeks: speculative.
   - Backtest with 600 g over the week: +136 g realised when a sale counts only once the cheapest price rises above the listing. It was a rising week, so treat it as an upper bound.
 - **`ahs.py plan`** (`analyzer/ahsnap/plan.py`, `tests/plan_test.py`) turns the study into today's actions, with limits worked out again on every run and the Pacific routine (09:00, 19:00, 01:00). Replaying its spike signals over 12-16 to 12-21: 8 buys, 5 sold within 12 hours. The in-sample choice of 1.25 times the limit, capped at the daily peak, beat lower markups.
+- **Plan delivery:** with `config --plan-export on` (set on the hub), every hourly `import` writes `<share>/exports/plan.txt`. `plan --brief` gives the few lines to act on, for a daily 09:00 phone notice.
+- **Uploader rollout (12-21):** HAMBOX users Adam and Work run the new uploader; addon 0.6.0 is installed there (one game folder serves both users). The Work user had to sign in to `\\HAMHUB` once after the rename. The 0.5.0 vendor-price and replicate time-left checks passed in game.
 - **Next:**
-  - Run the setup line once for each Windows user still on the old uploader: HAMBOX and HAMPOST.
+  - Run the setup line once on HAMPOST (user ham).
   - In-game checks for 0.5.0 and 0.6.0 (see the entry below).
   - After a week of plan use, compare its signals with what sold. Re-check that the 17:00 spike survives the next patch.
 

@@ -167,6 +167,8 @@ python ahs.py fetch --history --hourly-items 150
 python ahs.py plan              # what to buy and list now
 python ahs.py plan --gold 300   # budgets scale with the gold you trade with (default 600)
 python ahs.py plan --at "2026-12-20 09:00" --out plan.txt
+python ahs.py plan --brief      # only the BUY and LIST lines, short enough for a phone notice
+python ahs.py config --plan-export on   # every 'import' also writes <shared folder>/exports/plan.txt
 ```
 
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:

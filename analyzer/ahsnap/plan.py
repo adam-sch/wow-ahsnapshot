@@ -404,6 +404,25 @@ def render(plan: Plan) -> str:
     return "\n".join(out)
 
 
+def render_brief(plan: Plan) -> str:
+    """Only what to do now, one line per item, for a phone notice."""
+    out = []
+    for tp in plan.trades:
+        for ln in tp.lines:
+            if ln.action == "BUY":
+                out.append(f"BUY {ln.name} now {_g(ln.now_price)} (max {_g(ln.buy_limit)}) x{ln.units}"
+                           + (f", list {_g(ln.list_price)}" if ln.list_price else ""))
+            elif ln.action == "LIST":
+                out.append(f"LIST {ln.name} at {_g(ln.list_price)}")
+    stale = [ln for tp in plan.trades for ln in tp.lines if ln.action == "WAIT" and "h old" in ln.reason]
+    head = f"AH plan {plan.at:%a %H:%M}"
+    if stale:
+        return f"{head}: prices are {stale[0].stale_hours:.0f} h old, run fetch"
+    if not out:
+        return f"{head}: nothing under its buy limit, nothing to list"
+    return "\n".join([head] + out)
+
+
 def keys(trades: tuple[Trade, ...] = TRADES) -> list[str]:
     """Every item the plan reads, for the hourly history backfill."""
     return [i.key for t in trades for i in t.items]
