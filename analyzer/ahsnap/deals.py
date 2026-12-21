@@ -758,7 +758,7 @@ def deals_at(index: int, snaps: list, rows: dict[str, dict[str, tuple]], names: 
             continue
         # The usual price never exceeds the highest earlier p10, except from sold listings (R8).
         if not (cfg.listings and key in m.listings) and \
-                now[1] > max(r[2] for r in rws[bisect_left(idx, lo_any, 0, a):b]) * keep_off:
+                now[1] > max((r[2] for r in rws[bisect_left(idx, lo_any, 0, a):b]), default=0) * keep_off:
             continue
         res = _judge(w, key, now, a, b, cfg)
         if isinstance(res, Deal):

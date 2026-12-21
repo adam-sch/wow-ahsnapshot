@@ -3,6 +3,56 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-20 (night): deal-finder checks against overpriced listings, addon 0.5.0, incomplete scans
+
+- **Addon 0.5.0** (pushed; no PC runs it yet):
+  - It stores each item's vendor sell price (`items[key].v`).
+  - `snapshot.listings` holds every auction (`buyout:band`) of thin single-unit items: up to 6 auctions, with at least one at 50s or more. The band is the time left from
+    `C_AuctionHouse.GetReplicateItemTimeLeft`, empty if the client lacks it.
+  - The game file grows about 0.5 MB per snapshot, to about 1.5 MB each.
+- **Incomplete scans:**
+  - Cause: after the 30 s wait for item info, the final pass saved auctions whose data had not loaded as bid-only.
+  - Affected: 12-15 21:02, 12-19 18:18 and 12-20 22:12, with 23-30% of auctions unpriced.
+  - 0.5.0 counts unloaded auctions as unreadable. It discards a scan with more than 5% unreadable or more than 5% bid-only, and records `pendingNoInfo` and `closedAfter`.
+  - These scans push up the cheapest price of thin keys: on average by +6% for keys with 3-10 auctions, and up to 2x.
+  - **Correction to the entries below:** the 12-20 22:12 "Sunday evening" figures are not reliable (Bruscitti 23.4s, Dark Iron Ore 48.7s, Turtle Stew 24.9s, Dumplings 55s). The clean 12-19 17:51 scan still shows the Saturday rise: Bruscitti 25s, Turtle Stew 26s, Mightfish 29s, Dark Iron Ore 44s.
+- **Analyzer:**
+  - New schema: `items.vendor`, the `listings` table, and `snapshots.pending_no_info` and `closed_after`. `push_database` carries them all.
+  - `store.is_broken()` flags a scan when more than 5% of auctions have no buyout. `snapshots` marks such scans, `daynight` and `hourly` leave them out (`--include-broken` keeps them), and `deals` never uses one as the next scan.
+- **Deal finder:**
+  - Stackables keep the old rule.
+  - Thin items get the new checks: random-suffix keys with 6 or fewer units, plain IDs with 3 or fewer.
+    - An unchanged repeat counts once, and the item must have 2 days of sightings.
+    - Usual price = the lower quartile of each day's cheapest price over 30 days, after trimming prices above 3x.
+    - Suffix family cap at 1.5x the other suffixes times a suffix premium (learned from 30 days; e.g. Healing ~2x, Fire Protection ~0.75x).
+    - 48 h stale check.
+    - Resale = min(0.85 x usual, next listing up).
+  - Pooled plain IDs of suffix items are skipped.
+  - Cleared listings are counted as evidence only, not counting relists at the same price within 48 h.
+  - Listing-level "sold early" evidence comes from 0.5.0 data. This is untested on real data until that data arrives.
+  - `--loose` gives the old finder; its output is identical to the old code.
+- **Scores on the 46 Alliance scans (gear):**
+
+  | Measure | Old | New |
+  |---|---|---|
+  | Deals per scan | 76.7 | 6.8 |
+  | Precision against Auctionator lows, independent days | 61% | 73% |
+  | Later cleared at >= 90% of resale | 41% | 74% |
+  | Gone by the next scan (normal listings: 19%) | 36% | 46% |
+
+  - Stackables are unchanged (63-64%).
+  - A hand audit of three clean scans put the real share of kept gear deals at 32% before and 44% after.
+  - The scorer and audit scripts live outside the repo. Method: label a deal real if its price is <= 0.7 x the median Auctionator daily low on earlier days.
+- Auctionator's own full scan (autoscan / replicate scan) is off on every PC; CLAUDE.md and the README are fixed.
+- **Next:**
+  - Install 0.5.0 on hamhub, hambox and HAMPOST.
+  - In-game checks:
+    - `/dump C_AuctionHouse.GetReplicateItemTimeLeft` should show a function.
+    - `/dump select(11, C_Item.GetItemInfo(2589))` should show a copper value.
+    - Close the AH right after "Recording…": the scan should be discarded with the reason given.
+  - After a week of listings data, re-score the sold-early evidence.
+  - Idea: feed Auctionator daily lows into thin usual prices.
+
 ## 2026-12-20 (late): repeatable price swings, and the 12-17 herb hotfix
 
 - Data: 46 Alliance scans from 11-16 to 12-20 (the newest is hambox at 22:12). Auctionator's `daily_prices`
