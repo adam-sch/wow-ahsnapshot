@@ -161,6 +161,23 @@ python ahs.py fetch --history --hourly-items 150
 - Prices are lowest buyout, market value (average of the cheapest 15% of units) and median. Sales figures come from TradeSkillMaster via the same API.
 - The data stays in your local database. Don't republish it as a price feed, and credit it wherever you show it: [Data by Umbral Market](https://umbralmarket.com/forever).
 
+### Daily trading plan
+
+```bash
+python ahs.py plan              # what to buy and list now
+python ahs.py plan --gold 300   # budgets scale with the gold you trade with (default 600)
+python ahs.py plan --at "2026-12-20 09:00" --out plan.txt
+```
+
+`plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
+
+- **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at 01:00 or 09:00 at or under the median night and morning price of the last 3 days. At 09:00, list for 12 hours at 1.25 times that price, or at the usual daily peak if that is lower. When the peak does not clear the cut with a margin, the trade is skipped for the day.
+- **Smelting** (Dark Iron, 8 ore a bar at the Black Forge; Heavy Thorium, 1 ore a bar): the ore limit is what an evening bar sells for after the cut, less a small allowance per bar, divided by the ore per bar. List the bars at 19:00, at the cheapest listing less 1 copper and never under cost.
+- **Weekend dip** (Greater Mageblood Elixir, Arthas' Tears, Sungrass): buy on Saturday and Sunday at or under 90% of the lower of the 7-day and the 3-day median daily price, and list on Sunday and Monday.
+- **Weekday buy, weekend sale** (Savory Turtle Stew) is marked speculative.
+
+Limits are worked out again on every run from the last days of prices. Amounts are capped at 30% of what sells in a day (TradeSkillMaster's figure) and at a gold budget per trade. Hours are Pacific, and a trading day runs from 04:00 to 03:59. `fetch --history` also downloads the hourly history of the plan's items. These are patterns from a few weeks of one realm's prices, not a guarantee: a patch or a hotfix can change them overnight.
+
 ## 4. Several gaming PCs
 
 WoW keeps addon data on each PC; nothing syncs it. So each gaming PC copies its snapshots to a shared folder (a network share or NAS), and the PC that runs the analysis imports from there.
@@ -230,13 +247,15 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.
 
-`tests/dist_test.py` checks what `push` publishes to `dist` (manifest contents and hashes, writes only on change, temporary names then rename, no downgrades, committed files only) the `status` reader and the update of a local game folder. Where Windows PowerShell or `pwsh` is available (also from WSL), it runs the uploader against a temporary game folder and share: addon install and self-update, refusal of corrupt manifests, mismatched files and scripts that fail to parse or fail `-SelfTest`, and the status file.
+`tests/dist_test.py` checks what `push` publishes to `dist` (manifest contents and hashes, writes only on change, temporary names then rename, no downgrades, committed files only), the `status` reader and the update of a local game folder. Where Windows PowerShell or `pwsh` is available (also from WSL), it runs the uploader against a temporary game folder and share: addon install and self-update, refusal of corrupt manifests, mismatched files and scripts that fail to parse or fail `-SelfTest`, and the status file.
 
 `tests/auctionator_test.py` builds Auctionator files in the game's format (CBOR parts inside Lua strings) and checks decoding, item keys, merging files from several PCs, realm aliases and the market index.
 
 `tests/markets_test.py` checks that old goblin auction house snapshots are recognised by size, that houses the addon recorded are kept, realm aliases, and the upgrade of a database from an older analyzer.
 
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
+
+`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the plan's limits, list prices, checkpoint hours, trading days, sales caps and the `plan` command.
 
 `tests/deals_test.py` builds a small price history with known deals, price drops, jumpy items and stale listings, and checks which ones the deal finder flags, its profit estimates, and the backtest counts.
 

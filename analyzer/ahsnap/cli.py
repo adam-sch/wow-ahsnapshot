@@ -11,7 +11,7 @@ from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, plan, store, sync, umbral
 from .analysis import format_money
 
 
@@ -187,11 +187,14 @@ def cmd_fetch(args, conn):
             else:
                 print("  daily history: " + ("unchanged since the last download" if n is None else
                                              f"{n:,} item-days written ({time.monotonic() - t:.1f} s)"))
-        if args.hourly_items > 0:
+        # the plan's items (read from the Alliance house) get an hourly history with --history too
+        extra = [k for k in plan.keys()] if args.history and r.spec.faction == "alliance" else []
+        if args.hourly_items > 0 or extra:
             t = time.monotonic()
             keys = umbral.liquid_items(conn, r.spec.region, r.house_id, args.hourly_items)
+            keys += [k for k in extra if k not in keys]
             h = umbral.backfill_hourly(conn, client, r.spec.region, r.house_id, keys)
-            print(f"  hourly history of the {len(keys)} most-listed stackable items: {h.items} downloaded, "
+            print(f"  hourly history of {len(keys)} items (most listed, and the plan's): {h.items} downloaded, "
                   f"{h.skipped} recent enough already, {h.points:,} points added ({time.monotonic() - t:.1f} s)")
             for err in h.errors[:5]:
                 print(f"  Warning: {err}")
@@ -260,6 +263,22 @@ def cmd_push(args, conn):
         print(f"  Auctionator price history copied to {copied}")
     print("All usable snapshots from this PC are in the shared folder; in game, '/ahs clear yes' "
           "is safe whenever you want to shrink the game file.")
+
+
+def cmd_plan(args, conn):
+    at = None
+    if args.at:
+        try:
+            at = datetime.strptime(args.at, "%Y-%m-%d %H:%M").replace(tzinfo=plan.PLAN_TZ)
+        except ValueError:
+            sys.exit("--at takes a Pacific time as 'YYYY-MM-DD HH:MM'")
+    if not umbral.counts(conn).get("ext_scans"):
+        sys.exit("No Umbral Market prices in the database. Run: python ahs.py config --umbral us:A:alliance,neutral "
+                 "and then python ahs.py fetch --history")
+    text = plan.render(plan.make_plan(conn, at=at, gold=args.gold))
+    print(text)
+    if args.out:
+        Path(args.out).write_text(text + "\n", encoding="utf-8")
 
 
 def cmd_status(args, conn):
@@ -794,6 +813,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "the addon in this PC's own game install (both done by default; gaming PCs "
                         "running the uploader install them from dist)")
     s.set_defaults(func=cmd_push)
+
+    s = sub.add_parser("plan", parents=[common],
+                       help="today's trades: what to buy and list now, price limits and amounts (Umbral prices)")
+    s.add_argument("--gold", type=float, default=600, help="gold to trade with; budgets scale with it (default 600)")
+    s.add_argument("--at", help="make the plan for another time, Pacific: 'YYYY-MM-DD HH:MM' (default: now)")
+    s.add_argument("--out", help="also write the plan to this text file")
+    s.set_defaults(func=cmd_plan)
 
     s = sub.add_parser("status", parents=[common],
                        help="each gaming PC's uploader: last run, addon version, up to date with dist, last error")

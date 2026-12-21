@@ -3,6 +3,31 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21: hourly prices from Umbral Market, automatic updates, daily trading plan
+
+- **Umbral Market import** (`analyzer/ahsnap/umbral.py`; credit "Data by Umbral Market"):
+  - The hub is configured with `config --umbral us:A:alliance,neutral`: Alliance house 110 and neutral Blackwater 116. House 110 matches our own scans (64% identical cheapest prices, against 4% for the PvE house).
+  - The hourly `import` timer stores each new scan. `fetch --history` loaded daily prices back to 11-10 and 7 days of hourly prices for the 200 most-listed items and the plan's items.
+- **Updates without running commands on every PC:**
+  - `push` publishes the addon and the uploader to `<share>/dist` with a SHA-256 manifest. Each uploader installs new files on its next run (every 30 minutes) and updates itself; `/reload` loads the new addon.
+  - `push` also updates the addon in the hub PC's own game folder; it went from 0.4.0 to 0.6.0 on 12-21.
+  - `ahs.py status` lists each PC and Windows user, with its version and last error.
+- **Addon 0.6.0:** it scans again every 15 minutes while the AH stays open (`/ahs repeat on|off`).
+- **Gold study** (scripts outside the repo; Umbral hourly prices for 12-14 to 12-21, daily prices for 6 weeks):
+  - Raid consumables and herbs sell out every day around 17:00 Pacific. The cheapest price jumps and listed units drop 50-85%, then refill by 19:00-22:00.
+    - Winterfall Firewater, bought at 12:00 and sold at 17:00, gained on 7 of 7 days (median +19.7%).
+    - Dark Rune, bought at 11:00 and sold at 17:00, gained on 7 of 7 days (median +16.3%).
+  - Across all items, prices barely move by hour. Weekday patterns in the daily data are not above chance overall (496 pairs against 453 when shuffled). Saturday to Monday still gained in 6 of 6 weeks for Greater Mageblood Elixir, Arthas' Tears and Sungrass.
+  - Dark Iron smelting (8 ore a bar) paid in 87% of hours (median +0.21 g a bar); Heavy Thorium (1:1) in 93% (+0.05 g).
+  - Buying at Blackwater to sell at Alliance never paid on 5 or more of 7 days. One guide gives Blackwater a 15% cut.
+  - Raid food from Monday to the weekend gained in only 2 of 5 weeks: speculative.
+  - Backtest with 600 g over the week: +136 g realised when a sale counts only once the cheapest price rises above the listing. It was a rising week, so treat it as an upper bound.
+- **`ahs.py plan`** (`analyzer/ahsnap/plan.py`, `tests/plan_test.py`) turns the study into today's actions, with limits worked out again on every run and the Pacific routine (09:00, 19:00, 01:00). Replaying its spike signals over 12-16 to 12-21: 8 buys, 5 sold within 12 hours. The in-sample choice of 1.25 times the limit, capped at the daily peak, beat lower markups.
+- **Next:**
+  - Run the setup line once for each Windows user still on the old uploader: HAMBOX and HAMPOST.
+  - In-game checks for 0.5.0 and 0.6.0 (see the entry below).
+  - After a week of plan use, compare its signals with what sold. Re-check that the 17:00 spike survives the next patch.
+
 ## 2026-12-20 (night): deal-finder checks against overpriced listings, addon 0.5.0, incomplete scans
 
 - **Addon 0.5.0** (pushed; no PC runs it yet):
