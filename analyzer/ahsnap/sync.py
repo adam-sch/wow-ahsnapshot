@@ -125,8 +125,9 @@ def push_database(conn: sqlite3.Connection, dest: Path, machine: str | None = No
     (the addon keeps only its newest snapshots). Snapshot ids match the original push,
     so snapshots already in the folder are left alone.
     """
-    names = {r["key"]: {"n": r["name"], "q": r["quality"]}
-             for r in conn.execute("SELECT key, name, quality FROM items WHERE name IS NOT NULL")}
+    names = {r["key"]: {"n": r["name"], "q": r["quality"], "v": r["vendor"]}
+             for r in conn.execute("SELECT key, name, quality, vendor FROM items "
+                                   "WHERE name IS NOT NULL OR vendor IS NOT NULL")}
     snapshots = []
     for s in conn.execute("SELECT * FROM snapshots ORDER BY ts"):
         realm_raw, faction = s["id"].rsplit("|", 2)[:2]
@@ -134,8 +135,21 @@ def push_database(conn: sqlite3.Connection, dest: Path, machine: str | None = No
                 "auctions": s["auctions"], "noBuyout": s["no_buyout"]}
         if s["house_src"] == "addon":
             snap["house"] = s["house"]
+        cols = s.keys()
+        if "pending_no_info" in cols and s["pending_no_info"] is not None:
+            snap["pendingNoInfo"] = s["pending_no_info"]
+        if "closed_after" in cols and s["closed_after"] is not None:
+            snap["closedAfter"] = s["closed_after"]
         snap["items"] = {r["key"]: ",".join(str(r[f]) for f in store.PRICE_FIELDS) for r in conn.execute(
             "SELECT * FROM prices WHERE snapshot_id = ?", (s["id"],))}
+        listings: dict[str, list[str]] = {}
+        # through prices: listings is indexed by (key, snapshot_id), prices by (snapshot_id, key)
+        for r in conn.execute("SELECT l.key, l.price, l.band FROM prices p JOIN listings l"
+                              " ON l.key = p.key AND l.snapshot_id = p.snapshot_id"
+                              " WHERE p.snapshot_id = ? ORDER BY l.key, l.rowid", (s["id"],)):
+            listings.setdefault(r["key"], []).append(f"{r['price']}:{'' if r['band'] is None else r['band']}")
+        if listings:
+            snap["listings"] = {k: ",".join(v) for k, v in listings.items()}
         snapshots.append(snap)
     return _push(snapshots, names, dest, PushResult(Path(str(conn.execute("PRAGMA database_list").fetchone()[2]))),
                  machine or socket.gethostname(), "database")

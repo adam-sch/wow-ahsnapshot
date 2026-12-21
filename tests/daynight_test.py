@@ -10,14 +10,17 @@ Run: python tests/daynight_test.py
 
 from __future__ import annotations
 
+import contextlib
+import io
 import math
+import sqlite3
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analyzer"))
-from ahsnap import daynight, store  # noqa: E402
+from ahsnap import analysis, cli, daynight, store  # noqa: E402
 from ahsnap.analysis import parse_hours  # noqa: E402
 
 UTC = timezone.utc
@@ -50,8 +53,8 @@ def build(conn, days: int) -> None:
                 continue
             ts = int(when.timestamp())
             sid = f"Realm|Alliance|{ts}"
-            conn.execute("INSERT INTO snapshots(id, ts, tz_offset, realm, faction, auctions, no_buyout, items, source)"
-                         " VALUES (?, ?, 0, 'Realm', 'Alliance', 0, 0, 0, 'test')", (sid, ts))
+            conn.execute("INSERT INTO snapshots(id, ts, tz_offset, realm, faction, auctions, no_buyout, items, source,"
+                         " house) VALUES (?, ?, 0, 'Realm', 'Alliance', 0, 0, 0, 'test', 'Alliance')", (sid, ts))
             night = when.hour >= 22 or when.hour < 6
             elapsed = (when - START).total_seconds() / 86400
             for key, (base, night_factor, qty, night_qty) in ITEMS.items():
@@ -62,6 +65,111 @@ def build(conn, days: int) -> None:
     for key in ITEMS:
         conn.execute("INSERT INTO items(key, item_id, name) VALUES (?, ?, ?)", (key, int(key), f"Item {key}"))
     conn.commit()
+
+
+def add_broken(conn, when: datetime, factor: float) -> None:
+    """An incomplete scan: 30% of auctions recorded without a buyout, and every price `factor`
+    times its normal level because the cheap listings are missing."""
+    ts = int(when.timestamp())
+    sid = f"Realm|Alliance|{ts}"
+    conn.execute("INSERT INTO snapshots(id, ts, tz_offset, realm, faction, auctions, no_buyout, items, source,"
+                 " house) VALUES (?, ?, 0, 'Realm', 'Alliance', 1000, 300, 0, 'test', 'Alliance')", (sid, ts))
+    elapsed = (when - START).total_seconds() / 86400
+    night = when.hour >= 22 or when.hour < 6
+    for key, (base, night_factor, qty, night_qty) in ITEMS.items():
+        price = round(base * TREND ** elapsed * (night_factor if night else 1) * factor)
+        q = round(qty * (night_qty if night else 1))
+        conn.execute("INSERT INTO prices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (sid, key, q, q, price, price, price, price, price))
+    conn.commit()
+
+
+def run_cli(argv: list[str]) -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cli.main(argv)
+    return out.getvalue()
+
+
+def broken_scans() -> None:
+    print("Incomplete scans")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        db = Path(tmp) / "t.sqlite"
+        conn = store.connect(db)
+        build(conn, DAYS)
+        # two incomplete scans on the night after day 1, at 23:30 and 00:30: prices look 2x
+        night1 = START + timedelta(days=1)
+        add_broken(conn, night1 + timedelta(hours=23, minutes=30), 2.0)
+        add_broken(conn, night1 + timedelta(hours=24, minutes=30), 2.0)
+
+        rep = daynight.analyze(conn, settings())
+        by = {r.key: r for r in rep.items}
+        check(rep.broken_left_out == 2, f"daynight leaves out the 2 incomplete scans (got {rep.broken_left_out})")
+        check("3" in by and abs(by["3"].effect) < 0.005 and by["3"].higher == 0,
+              "item 3: still no night effect, no night pricier")
+        rep = daynight.analyze(conn, settings(include_broken=True))
+        by = {r.key: r for r in rep.items}
+        check(rep.broken_left_out == 0 and "3" in by and by["3"].higher == 1,
+              "with include_broken the inflated night shows up as one pricier night")
+
+        hours = {r.hour: r for r in analysis.hourly_profile(conn, "3", tz=UTC)}
+        check(hours[0].n == 0 and hours[23].n == DAYS,
+              f"hourly profile leaves them out (00:00 obs {hours[0].n}, 23:00 obs {hours[23].n})")
+        hours = {r.hour: r for r in analysis.hourly_profile(conn, "3", tz=UTC, include_broken=True)}
+        check(hours[0].n == 1 and hours[23].n == DAYS + 1, "... and uses them with include_broken")
+        check(analysis.broken_count(conn, "3") == 2 and analysis.broken_count(conn, "999") == 0,
+              "broken_count: 2 incomplete scans list item 3, none list item 999")
+        conn.execute("UPDATE snapshots SET pending_no_info = 12, closed_after = 40 WHERE ts = ?",
+                     (int((night1 + timedelta(hours=10)).timestamp()),))
+        conn.commit()
+        conn.close()
+
+        out = run_cli(["daynight", "--db", str(db), "--tz", "UTC"])
+        check("Left out 2 incomplete scans" in out, "daynight prints a note naming the 2 left out")
+        out = run_cli(["daynight", "--db", str(db), "--tz", "UTC", "--include-broken"])
+        check("Left out" not in out, "... and none with --include-broken")
+        out = run_cli(["hourly", "3", "--db", str(db), "--tz", "UTC"])
+        check("Left out 2 incomplete scans" in out, "hourly prints the same note")
+
+        out = run_cli(["snapshots", "--db", str(db), "--tz", "UTC"])
+        lines = out.splitlines()
+        marked = [ln for ln in lines if "incomplete: 30% no buyout" in ln]
+        check(len(marked) == 2 and all(":30" in ln for ln in marked),
+              f"snapshots marks the 2 incomplete scans with their no-buyout share (got {len(marked)})")
+        check(any("12 not loaded; AH closed after 40 s" in ln for ln in lines),
+              "snapshots shows pending_no_info and closed_after when present")
+        check(any(ln.startswith("2 incomplete scans") for ln in lines), "snapshots footer counts them")
+
+
+def import_fields() -> None:
+    print("Scan-health fields on import")
+    base = {"kv": 3, "realm": "Realm", "faction": "Alliance", "house": "Alliance", "tz": 0, "auctions": 100,
+            "noBuyout": 1, "items": {"3": "1,5,100,100,100,100,100"}}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        conn = store.connect(Path(tmp) / "t.sqlite")
+        store.import_snapshot(conn, dict(base, t=1000), "old")
+        store.import_snapshot(conn, dict(base, t=2000, pendingNoInfo=7, closedAfter=12), "new")
+        store.import_snapshot(conn, dict(base, t=3000, pendingNoInfo=0), "open")
+        store.import_snapshot(conn, dict(base, t=4000, pendingNoInfo="x", closedAfter=True), "odd")
+        conn.commit()
+        got = [tuple(r) for r in conn.execute("SELECT source, pending_no_info, closed_after FROM snapshots ORDER BY ts")]
+        check(got == [("old", None, None), ("new", 7, 12), ("open", 0, None), ("odd", None, 0)],
+              f"pendingNoInfo/closedAfter stored; absent or invalid -> NULL (got {got})")
+        conn.close()
+
+        # a database from before these columns gets them added, empty
+        old = Path(tmp) / "old.sqlite"
+        raw = sqlite3.connect(old)
+        raw.executescript(store.SCHEMA)
+        raw.execute("INSERT INTO snapshots(id, ts, realm, auctions, no_buyout, items) VALUES ('a', 1, 'R', 10, 0, 0)")
+        raw.commit()
+        raw.close()
+        conn = store.connect(old)
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(snapshots)")}
+        row = conn.execute("SELECT pending_no_info, closed_after FROM snapshots").fetchone()
+        check({"pending_no_info", "closed_after"} <= cols and tuple(row) == (None, None),
+              "connect() adds the columns to an older database")
+        conn.close()
 
 
 def settings(**kw) -> daynight.Settings:
@@ -106,6 +214,9 @@ def main() -> None:
         rep = daynight.analyze(conn, settings())
         check(len(rep.nights) == 1 and not rep.items, "with 2 days: 1 night measurable, no item reaches 3 nights")
         conn.close()
+
+    broken_scans()
+    import_fields()
 
     print("\nAll checks passed." if not failures else f"\n{failures} check(s) FAILED.")
     sys.exit(1 if failures else 0)

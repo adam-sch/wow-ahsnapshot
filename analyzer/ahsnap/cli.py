@@ -183,14 +183,35 @@ def cmd_config(args, conn):
         print(f"Realm alias  : {raw!r} -> {name!r}  (in {args.db})")
 
 
+def _scan_notes(r) -> str:
+    """Scan-health notes for one snapshots row: incomplete scans, unloaded auctions, early close."""
+    notes = []
+    share = store.no_buyout_share(r["no_buyout"], r["auctions"])
+    if store.is_broken(share):
+        notes.append(f"incomplete: {share:.0%} no buyout")
+    keys = r.keys()
+    pending = r["pending_no_info"] if "pending_no_info" in keys else None
+    closed = r["closed_after"] if "closed_after" in keys else None
+    if pending:
+        notes.append(f"{pending:,} not loaded")
+    if closed is not None:
+        notes.append(f"AH closed after {closed} s")
+    return "; ".join(notes)
+
+
 def cmd_snapshots(args, conn):
     where, params = analysis._filters(args.realm, args.faction, _since(args.days))
     rows = conn.execute(f"SELECT * FROM snapshots s WHERE 1=1 {where} ORDER BY ts", params).fetchall()
     tz = _tz(args.tz)
-    _table(["when (local)", "realm", "auction house", "auctions", "items"],
+    _table(["when (local)", "realm", "auction house", "auctions", "items", "notes"],
            [[analysis.local_dt(r["ts"], tz).strftime("%a %Y-%m-%d %H:%M"), r["realm"],
-             r["house"] + (" (guessed)" if r["house_src"] == "guess" else ""),
-             f"{r['auctions'] or 0:,}", f"{r['items']:,}"] for r in rows], "lllrr")
+             (r["house"] or "?") + (" (guessed)" if r["house_src"] == "guess" else ""),
+             f"{r['auctions'] or 0:,}", f"{r['items']:,}", _scan_notes(r)] for r in rows], "lllrrl")
+    broken = sum(store.is_broken(store.no_buyout_share(r["no_buyout"], r["auctions"])) for r in rows)
+    if broken:
+        print(f"\n{broken} incomplete scan{'s' if broken != 1 else ''} (over "
+              f"{store.MAX_NO_BUYOUT_SHARE:.0%} of auctions without a buyout, so cheap listings are missing): "
+              "hourly and daynight leave them out unless given --include-broken.")
     if rows:
         hours = [0] * 24
         for r in rows:
@@ -214,7 +235,7 @@ def cmd_daynight(args, conn):
     cfg = daynight.Settings(
         day_hours=day, night_hours=night, metric=args.metric, min_nights=args.min_nights,
         min_qty=args.min_qty, min_price=int(args.min_price * 10000), agree=args.agree / 100,
-        min_effect=args.min_effect / 100, tz=_tz(args.tz))
+        min_effect=args.min_effect / 100, tz=_tz(args.tz), include_broken=args.include_broken)
     rep = daynight.analyze(conn, cfg, realm=args.realm, faction=args.faction, since=_since(args.days))
     listed = rep.listed(cfg)
 
@@ -235,6 +256,7 @@ def cmd_daynight(args, conn):
           f"the day before and the day after, so a steady price trend cancels out.")
     print(f"Nights with a day on both sides: {len(rep.nights)}"
           + (f" ({', '.join(rep.nights)})" if rep.nights else ""))
+    _broken_note(rep.broken_left_out)
     if len(rep.nights) < args.min_nights:
         print(f"\nNot enough yet: an item needs {args.min_nights} such nights (--min-nights). Each one needs a "
               "snapshot in the day window, then the night window, then the next day window. "
@@ -283,10 +305,31 @@ def cmd_daynight(args, conn):
 
 
 def _deal_settings(args) -> deals.Settings:
-    return deals.Settings(
+    def on(x):      # 0 (or less) turns a threshold off
+        return x if x > 0 else None
+
+    cfg = deals.Settings(
         discount=args.discount / 100, min_seen=args.min_seen, min_profit=int(args.min_profit * 10000),
         min_usual=int(args.min_price * 10000), max_spread=None if args.max_spread < 0 else args.max_spread,
-        history_seconds=int(args.history * 86400), include_stale=args.all)
+        history_seconds=int(args.history * 86400), include_stale=args.all,
+        skip_pooled=not args.keep_pooled, collapse_repeats=not args.no_collapse, per_day=not args.no_per_day,
+        min_days=args.min_days, thin_history_seconds=on(int(args.thin_history * 86400)),
+        trim_ratio=on(args.trim), thin_qty=args.thin, thin_qty_suffix=args.thin_suffix,
+        thin_quantile=on(args.thin_quantile / 100), thin_stale_seconds=on(int(args.thin_stale * 3600)),
+        max_no_buyout=on(args.broken / 100), max_clear_gap=on(int(args.clear_gap * 3600)),
+        require_cleared=args.require_cleared and not args.unproven, cap_cleared=args.cap_cleared,
+        family_ratio=on(args.family), premium_min_items=args.premium_items, vendor=not args.no_vendor,
+        listings=not args.no_listings, next_max=not args.no_other_listing, thin_resale=args.thin_resale)
+    return deals.loose(cfg) if args.loose else cfg
+
+
+def _broken_warning(conn, args) -> None:
+    """One line per market whose newest snapshot looks incomplete."""
+    if args.broken <= 0:
+        return
+    for realm, house, share in deals.broken_scans(conn, args.broken / 100, realm=args.realm, faction=args.faction):
+        print(f"Warning: {share:.0%} of the auctions in the newest {realm}-{house} snapshot have no buyout, so the "
+              "scan is probably incomplete (some items are missing from it).")
 
 
 def _ago(seconds: float) -> str:
@@ -299,13 +342,18 @@ def _ago(seconds: float) -> str:
 
 def cmd_deals(args, conn):
     cfg = _deal_settings(args)
+    tally = None if args.loose else deals.Tally()
     if args.backtest:
-        bt = deals.backtest(conn, cfg, realm=args.realm, faction=args.faction, since=_since(args.days))
+        bt = deals.backtest(conn, cfg, realm=args.realm, faction=args.faction, since=_since(args.days),
+                            tally=tally)
         if not bt.deals:
             print("No deals to check: need snapshots with another one taken within 3 hours after them.")
+            if tally and tally.line():
+                print(tally.line())
             return
         pct = lambda n: f"{n / bt.deals:.0%}"  # noqa: E731
-        print(f"Replayed {bt.snapshots} snapshots that had a next snapshot within 3 hours.")
+        print(f"Replayed {bt.snapshots} snapshots that had a next snapshot within 3 hours"
+              + (" (incomplete scans looked past)." if cfg.max_no_buyout else "."))
         print(f"  {bt.deals} deals flagged ({bt.deals / bt.snapshots:.1f} per snapshot)")
         print(f"  gone by the next snapshot : {bt.gone} ({pct(bt.gone)}), "
               f"worth ~{format_money(bt.profit_gone)} estimated profit")
@@ -314,24 +362,36 @@ def cmd_deals(args, conn):
         if bt.normal:
             print(f"  for comparison, a normally priced cheapest listing was gone "
                   f"{bt.normal_gone / bt.normal:.0%} of the time")
+        if tally and tally.line():
+            print(f"  {tally.line()}")
         print("'Gone' means bought, cancelled or expired; a snapshot can't tell which. The further the deal rate "
               "is above the normal rate, the more other players are treating these as real deals.")
         return
 
-    found = deals.find_deals(conn, cfg, realm=args.realm, faction=args.faction)
+    found = deals.find_deals(conn, cfg, realm=args.realm, faction=args.faction, tally=tally)
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["realm", "auction_house", "key", "name", "price_copper", "usual_copper", "discount_pct",
                         "units", "buy_at_copper", "est_profit_copper", "quantity", "usual_quantity",
-                        "seen", "history", "spread", "dip_rate", "cheap_for_snapshots"])
+                        "seen", "history", "spread", "dip_rate", "cheap_for_snapshots",
+                        "observations", "days", "usual_method", "trimmed", "thin", "cleared",
+                        "family_ref_copper", "sold_early", "sell_rate", "vendor_copper", "vendor_safe", "evidence"])
             for d in found:
                 w.writerow([d.realm, d.faction, d.key, d.name, d.price, round(d.usual), round(d.discount_pct, 1),
                             d.units, d.buy_at, round(d.profit), d.quantity, d.usual_qty, d.seen, d.history,
-                            round(d.spread, 3), round(d.dip_rate, 3), d.cheap_for])
+                            round(d.spread, 3), round(d.dip_rate, 3), d.cheap_for,
+                            d.observations, d.days, d.method, d.trimmed, int(d.thin),
+                            "" if d.cleared is None else d.cleared,
+                            "" if d.family_ref is None else round(d.family_ref), d.sold_early,
+                            "" if d.sell_rate is None else round(d.sell_rate, 3),
+                            "" if d.vendor is None else d.vendor, int(d.vendor_safe), d.evidence])
         print(f"Wrote {len(found)} deals to {args.csv}")
     if not found:
+        _broken_warning(conn, args)
         print("No deals in the newest snapshot with these settings. Try --discount 20 or --min-profit 0.5.")
+        if tally and tally.line():
+            print(tally.line())
         return
 
     import time
@@ -340,30 +400,45 @@ def cmd_deals(args, conn):
           f"judged against the previous {args.history:g} days."
           + ("" if args.all else " Only listings that are new since the previous snapshot (--all shows every one).")
           + "\n")
+    _broken_warning(conn, args)
     multi = len({(d.realm, d.faction) for d in found}) > 1
     headers = (["realm"] if multi else []) + [
         "item", "now", "usual", "off", "buy", "resell at", "est. profit", "qty now/usual", "jumpy",
-        "this low before"] + (["cheap for"] if args.all else [])
+        "this low before"] + (["cheap for"] if args.all else []) + ["evidence"]
     _table(headers, [
         ([f"{d.realm}-{d.faction}"] if multi else []) + [
             d.name[:38], format_money(d.price), format_money(d.usual), f"-{d.discount_pct:.0f}%",
             f"{d.units} at <= {format_money(d.buy_at)}" if d.units > 1 else "1",
             format_money(d.resale), format_money(d.profit), f"{d.quantity}/{d.usual_qty:g}", f"{d.spread:.2f}",
             f"{d.dip_rate:.0%} of {d.seen}"]
-        + (["new" if d.cheap_for == 0 else f"{d.cheap_for} snaps"] if args.all else [])
-        for d in found[:args.top]], ("l" if multi else "") + "l" + "r" * (len(headers) - 1 - multi))
+        + (["new" if d.cheap_for == 0 else f"{d.cheap_for} snaps"] if args.all else []) + [d.evidence]
+        for d in found[:args.top]], ("l" if multi else "") + "l" + "r" * (len(headers) - 2 - multi) + "l")
     print(f"\n{len(found)} deals, top {min(len(found), args.top)} by estimated profit.")
+    if tally and tally.line():
+        print(tally.line())
     print("  usual: typical price of the cheapest listings in earlier snapshots.")
     print("  buy: at least this many units are listed at or below that price.")
-    print("  resell at: the usual price, or the next listing up if that's cheaper. Profit = buying those units "
-          "and relisting there, minus the 5% AH cut. Deposits aren't counted.")
+    print("  resell at: the usual price, or the next listing up if that's cheaper (with 1-2 units listed, the "
+          f"other listing); for thin items ({args.thin:g} units listed or fewer, {args.thin_suffix:g} for "
+          f"random-suffix gear) {args.thin_resale:.0%} of the usual price, since they sell slowly and often "
+          "below the asking price, or the next listing up if that's cheaper. Profit = buying those units and "
+          "relisting there, minus the 5% AH cut. Deposits aren't counted.")
     print("  jumpy: how much the usual price swings (0 = steady; 0.5 = the middle half spans 50% of it).")
     print("  this low before: how often earlier snapshots had a price this low. High = it's often this cheap.")
     if args.all:
         print("  cheap for: snapshots in a row it's already been this cheap. A cheap listing nobody buys "
               "for hours is usually a price drop, not a deal.")
+    print("  evidence: N obs = earlier snapshots the item was listed in (stackables, and everything with "
+          "--loose); Nd = thin item: days with a distinct listing in the last "
+          f"{args.thin_history:g} days; -N high = far too high prices left out; low = usual price from the cheaper "
+          f"days' cheapest listing; fam = capped at {args.family:g}x the item's other suffixes, allowing for "
+          "this suffix's usual premium; N clr = earlier cheapest listings "
+          "that sold (gone, or fewer auctions and the price up, and not relisted at that price within 48 h); "
+          "sold N (R%) = listings that vanished before they could expire; vendor = a vendor pays at least the "
+          "buy price, so it can't lose money.")
     print("These are asking prices, not sales: a snapshot can't see what actually sells. "
-          "'deals --backtest' shows how often flagged deals disappear soon after.")
+          "'deals --backtest' shows how often flagged deals disappear soon after; --loose turns off the "
+          "checks against overpriced listings, for comparison.")
 
 
 def cmd_daily(args, conn):
@@ -400,12 +475,26 @@ def cmd_daily(args, conn):
           "item's older days whenever it sees that item again.")
 
 
+_INCLUDE_BROKEN_HELP = (f"also use incomplete scans (over {store.MAX_NO_BUYOUT_SHARE * 100:g}%% of auctions "
+                        "without a buyout); left out by default because they miss cheap listings")
+
+
+def _broken_note(n: int) -> None:
+    """One line naming how many incomplete scans an analysis left out."""
+    if n:
+        print(f"Left out {n} incomplete scan{'s' if n != 1 else ''} (over {store.MAX_NO_BUYOUT_SHARE:.0%} "
+              "of auctions without a buyout, so cheap listings are missing); --include-broken uses them.")
+
+
 def cmd_hourly(args, conn):
     key = _resolve_item(conn, args.item)
     tz = _tz(args.tz)
+    since = _since(args.days)
     rows = analysis.hourly_profile(conn, key, metric=args.metric, tz=tz, realm=args.realm,
-                                   faction=args.faction, since=_since(args.days))
+                                   faction=args.faction, since=since, include_broken=args.include_broken)
     print(f"{analysis.item_label(conn, key)} [{key}] - {args.metric} unit buyout by local hour\n")
+    if not args.include_broken:
+        _broken_note(analysis.broken_count(conn, key, realm=args.realm, faction=args.faction, since=since))
     prices = [r.med_price for r in rows if r.med_price is not None]
     if not prices:
         print("No data for this item.")
@@ -518,6 +607,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="%% of nights that must point the same way (default: %(default)s)")
     s.add_argument("--top", type=int, default=20, help="rows per list (default: %(default)s)")
     s.add_argument("--csv", help="also write every measured item to this CSV")
+    s.add_argument("--include-broken", action="store_true", help=_INCLUDE_BROKEN_HELP)
     s.set_defaults(func=cmd_daynight)
 
     s = sub.add_parser("deals", parents=[common],
@@ -529,17 +619,74 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--min-price", type=float, default=0,
                    help="ignore items usually cheaper than this many gold (default: %(default)s)")
     s.add_argument("--min-seen", type=int, default=6,
-                   help="earlier snapshots the item must appear in (default: %(default)s)")
+                   help="earlier snapshots the item must appear in, identical ones in a row counted once "
+                        "(default: %(default)s)")
     s.add_argument("--max-spread", type=float, default=0.5,
                    help="skip items whose usual price is jumpier than this; -1 = no limit (default: %(default)s)")
     s.add_argument("--history", type=float, default=14,
                    help="days of earlier snapshots that set the usual price (default: %(default)s)")
     s.add_argument("--all", action="store_true",
-                   help="also show listings that were already this cheap in the previous snapshot")
+                   help="also show listings that were already this cheap in the previous snapshot "
+                        "(thin items: in the last --thin-stale hours)")
     s.add_argument("--top", type=int, default=30, help="rows to show (default: %(default)s)")
     s.add_argument("--csv", help="also write all deals to this CSV")
     s.add_argument("--backtest", action="store_true",
                    help="replay past snapshots: how many flagged deals were gone by the next snapshot?")
+    r = s.add_argument_group("checks against overpriced listings (on by default unless noted; stackables keep "
+                             "the plain usual price)")
+    r.add_argument("--loose", action="store_true",
+                   help="turn every check below off: the original deal finder, for comparison")
+    r.add_argument("--keep-pooled", action="store_true",
+                   help="keep plain item IDs of random-suffix items (they pool suffixes whose names hadn't loaded)")
+    r.add_argument("--broken", type=float, default=store.MAX_NO_BUYOUT_SHARE * 100,
+                   help="a scan with more than this %% of auctions without a buyout is incomplete and never "
+                        "used as the next scan; 0 = off (default: %(default)s)")
+    r.add_argument("--thin", type=float, default=3,
+                   help="plain items with a median of this many units listed or fewer are thin, and get the "
+                        "checks below (default: %(default)s)")
+    r.add_argument("--thin-suffix", type=float, default=6,
+                   help="the same for random-suffix gear (\"of the Bear\"); 6 matches the most auctions the "
+                        "addon records listings for (default: %(default)s)")
+    r.add_argument("--thin-history", type=float, default=30,
+                   help="days of earlier snapshots thin items take their usual price from; 0 = --history "
+                        "(default: %(default)s)")
+    r.add_argument("--no-collapse", action="store_true",
+                   help="count an unchanged listing again in every scan it sits in")
+    r.add_argument("--no-per-day", action="store_true",
+                   help="usual price from every earlier scan, not a median of per-day values")
+    r.add_argument("--min-days", type=int, default=2,
+                   help="local days a thin item must have been seen on (default: %(default)s)")
+    r.add_argument("--trim", type=float, default=3,
+                   help="leave out earlier prices above this times the median; 0 = off (default: %(default)s)")
+    r.add_argument("--thin-quantile", type=float, default=25,
+                   help="usual price = this percentile of each day's cheapest price; "
+                        "0 = median p10 (default: %(default)s)")
+    r.add_argument("--clear-gap", type=float, default=12,
+                   help="an earlier cheapest listing counts as sold if the next good scan within this many "
+                        "hours shows it gone (shown as N clr); 0 = off (default: %(default)s)")
+    r.add_argument("--require-cleared", action="store_true",
+                   help="off by default: skip thin items with no earlier listing sold near the resale price")
+    r.add_argument("--unproven", action="store_true", help="undo --require-cleared")
+    r.add_argument("--cap-cleared", action="store_true",
+                   help="off by default: cap the resale price at the median price of earlier listings that sold")
+    r.add_argument("--family", type=float, default=1.5,
+                   help="random-suffix items: unless sales back it, cap the usual price at this times the other "
+                        "suffixes' cheapest price, adjusted for how much dearer this suffix usually is; 0 = off "
+                        "(default: %(default)s)")
+    r.add_argument("--premium-items", type=int, default=5,
+                   help="a suffix needs to be seen on this many items to get its own premium for --family; "
+                        "otherwise 1 (default: %(default)s)")
+    r.add_argument("--thin-stale", type=float, default=48,
+                   help="thin items: no deal if the price was this cheap in a complete scan within this many "
+                        "hours; 0 = off, as does --all (default: %(default)s)")
+    r.add_argument("--no-other-listing", action="store_true",
+                   help="with 1-2 units listed, don't cap the resale price at the other listing")
+    r.add_argument("--thin-resale", type=float, default=0.85,
+                   help="relist thin items at this share of the usual price, or at the next listing up if "
+                        "that's lower; 1 = off (default: %(default)s)")
+    r.add_argument("--no-vendor", action="store_true", help="don't look up vendor sell prices")
+    r.add_argument("--no-listings", action="store_true",
+                   help="ignore recorded individual listings (sell-through of thin items)")
     s.set_defaults(func=cmd_deals)
 
     s = sub.add_parser("daily", parents=[common],
@@ -550,6 +697,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("hourly", parents=[common], help="one item's price profile by hour of day")
     s.add_argument("item", help="item name (or part of it), item ID, or key like 12345:678")
     s.add_argument("--metric", choices=store.METRICS, default="p10")
+    s.add_argument("--include-broken", action="store_true", help=_INCLUDE_BROKEN_HELP)
     s.set_defaults(func=cmd_hourly)
 
     s = sub.add_parser("history", parents=[common], help="one item's prices in every snapshot")

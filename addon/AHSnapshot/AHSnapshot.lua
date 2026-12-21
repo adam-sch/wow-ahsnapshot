@@ -13,16 +13,38 @@
 --   version   = 3,
 --   settings  = { autoScan = true, maxSnapshots = 30 },
 --   lastReplicate = <epoch of our last ReplicateItems() call>,
---   items     = { [itemKey] = { n = "Name", q = quality } },
+--   items     = { [itemKey] = { n = "Name", q = quality, v = <vendor sell price> } },
 --   snapshots = {
 --     { t = <server epoch>, tz = <local UTC offset secs>, realm = "...", realmID = N,
 --       faction = <player faction>, house = "Alliance" | "Horde" | "Neutral" (which auction house),
 --       zone = "...", subzone = "...", map = <uiMapID>, npc = <auctioneer NPC ID>,
 --       auctions = N, noBuyout = N, seconds = <processing time>,
---       items = { [itemKey] = "auctions,quantity,min,p10,p25,p50,max" } },  -- prices = copper per unit
+--       pendingNoInfo = N, closedAfter = <seconds>,                       -- since 0.5.0
+--       items = { [itemKey] = "auctions,quantity,min,p10,p25,p50,max" },  -- prices = copper per unit
+--       listings = { [itemKey] = "price:band,price:band,..." } },        -- since 0.5.0
 --   },
 -- }
 -- itemKey is "itemID", or "itemID:<suffix>" for random-suffix gear, e.g. "15216:of the Bear".
+--
+-- auctions counts the auctions read, with or without a buyout; noBuyout counts the bid-only
+-- ones among them. pendingNoInfo (since 0.5.0) counts auctions whose data (stack size and
+-- prices) still had not arrived when the wait for item info ran out; they are in neither count.
+-- closedAfter (since 0.5.0) is how many seconds into processing the auction house window was
+-- closed; absent when it stayed open. A snapshot is discarded instead of saved when more than
+-- MAX_MISSING_RATIO of the auctions are unreadable or more than MAX_NO_BUYOUT_RATIO are bid-only.
+--
+-- items[key].v (since 0.5.0) is the vendor sell price of one unit in copper, from the 11th
+-- value of GetItemInfo. It belongs to the item ID, so every suffix of an item gets the same
+-- value. 0 means vendors pay nothing for it; the field is absent while it is unknown.
+--
+-- snapshot.listings (since 0.5.0) holds every auction of a thin single-unit item: an item key
+-- whose auctions with a buyout all have quantity 1, number at most LISTING_MAX_AUCTIONS (6),
+-- and include at least one at LISTING_MIN_BUYOUT (50 silver) or more, so a key stays listed
+-- when a cheap auction appears next to dearer ones. Each auction is "buyout:band", buyout
+-- in copper, cheapest first. band is the auction's time left (Enum.AuctionHouseTimeLeftBand):
+-- 0 under 30 min, 1 30 min-2 h, 2 2-12 h, 3 over 12 h; empty when the client did not report
+-- it. Bid-only auctions are left out, so a key's listing count equals the auctions field of
+-- its items entry. Example: listings = { ["13965"] = "1180000:2,1250000:3,1400000:" }
 
 local ADDON_NAME = ...
 
@@ -33,11 +55,20 @@ local BATCH_SIZE         = 500     -- auctions read per frame
 local SUMMARY_BATCH      = 300     -- items summarized per frame
 local RETRY_INTERVAL     = 0.5     -- seconds between retries for items whose data isn't cached yet
 local ITEM_WAIT          = 30      -- seconds to wait for item info, then record the rest by item ID only
+                                   -- (auctions that still have no price by then are counted as pendingNoInfo)
 local REREQUEST_EVERY    = 4       -- re-ask the server for item data every N retries
 local REQUEST_TIMEOUT    = 90
 local SCAN_TIMEOUT       = 180     -- give up on a snapshot that hasn't finished in this many seconds
 local DUPLICATE_WINDOW   = 10 * 60 -- ignore repeated replicate events for the same scan
 local MAX_MISSING_RATIO  = 0.05    -- discard the snapshot if more than 5% of auctions were unreadable
+local MAX_NO_BUYOUT_RATIO = 0.05   -- or bid-only (normal scans have a few dozen in 270,000 auctions)
+-- Individual listings are recorded for item keys whose auctions all hold one unit, number at most
+-- LISTING_MAX_AUCTIONS, and have a most expensive buyout of at least LISTING_MIN_BUYOUT copper.
+local LISTING_MAX_AUCTIONS = 6
+local LISTING_MIN_BUYOUT   = 5000  -- 50 silver
+
+-- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
+local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
 
 local DEFAULTS = { autoScan = true, maxSnapshots = 30 }
 
@@ -181,17 +212,30 @@ local function RealmName()
     or NonEmpty(GetNormalizedRealmName and GetNormalizedRealmName())
 end
 
+local vendorPrices = {}
+
 local function BaseName(itemID)
   local base = baseNames[itemID]
   if base == nil then
+    local sellPrice, _
+    -- the vendor sell price is GetItemInfo's 11th value
     if C_Item and C_Item.GetItemInfo then
-      base = C_Item.GetItemInfo(itemID)
+      base, _, _, _, _, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(itemID)
     elseif GetItemInfo then
-      base = GetItemInfo(itemID)
+      base, _, _, _, _, _, _, _, _, _, sellPrice = GetItemInfo(itemID)
     end
-    if base then baseNames[itemID] = base end
+    if base then
+      baseNames[itemID] = base
+      if type(sellPrice) == "number" and sellPrice >= 0 then vendorPrices[itemID] = sellPrice end
+    end
   end
   return base
+end
+
+-- Vendor sell price of one unit in copper (0 = vendors pay nothing), or nil while unknown.
+local function VendorPrice(itemID)
+  BaseName(itemID)
+  return vendorPrices[itemID]
 end
 
 local function ItemKey(itemID, fullName)
@@ -208,20 +252,49 @@ end
 -- Snapshot processing
 ---------------------------------------------------------------------------
 
-local function Record(info, link)
+-- Time-left band of one replicate auction as stored in a listing ("" when unknown).
+-- The function may not exist on every client; if it errors, it is not called again this scan.
+local function TimeLeftBand(state, index)
+  local fn = state.timeLeft
+  if not fn then return "" end
+  local ok, band = pcall(fn, index)
+  if not ok then
+    state.timeLeft = nil
+    return ""
+  end
+  return BAND_TEXT[band] or ""
+end
+
+local function Record(info, link, index)
   local name, count, quality, buyout, itemID = info[1], info[3], info[4], info[10], info[17]
+  if not count or count <= 0 then
+    -- every auction holds at least one unit: this entry's data never arrived
+    scan.noInfo = scan.noInfo + 1
+    return
+  end
   local fullName = (link and link:match("|h%[(.-)%]|h")) or name
   if fullName == "" then fullName = nil end
   local key = ItemKey(itemID, fullName)
 
   -- Only name a plain itemID key once we know the name *is* the base name, so a
   -- suffixed name never ends up labelling the base item.
-  if not db.items[key] and fullName and (key ~= tostring(itemID) or fullName == BaseName(itemID)) then
-    db.items[key] = { n = fullName, q = quality }
+  local entry = db.items[key]
+  if not (entry and entry.n) and fullName and (key ~= tostring(itemID) or fullName == BaseName(itemID)) then
+    entry = entry or {}
+    entry.n, entry.q = fullName, quality
+    db.items[key] = entry
+  end
+  if not (entry and entry.v) then
+    local vendor = VendorPrice(itemID)
+    if vendor then
+      entry = entry or {}
+      entry.v = vendor
+      db.items[key] = entry
+    end
   end
 
   scan.auctions = scan.auctions + 1
-  if not count or count <= 0 or not buyout or buyout <= 0 then
+  if not buyout or buyout <= 0 then
     scan.noBuyout = scan.noBuyout + 1 -- bid-only auction: no buyout price to record
     return
   end
@@ -235,6 +308,21 @@ local function Record(info, link)
   -- flat pairs: unit price, quantity
   bucket[#bucket + 1] = buyout / count
   bucket[#bucket + 1] = count
+
+  -- Time-left bands, kept only while the key can still qualify for a listings record
+  -- (false once it can't, which also frees the list).
+  local bands = scan.bands[key]
+  if bands ~= false then
+    if count ~= 1 or #bucket > 2 * LISTING_MAX_AUCTIONS then
+      scan.bands[key] = false
+    else
+      if not bands then
+        bands = {}
+        scan.bands[key] = bands
+      end
+      bands[#bands + 1] = TimeLeftBand(scan, index)
+    end
+  end
 end
 
 local PERCENTILES = { 0.10, 0.25, 0.50 }
@@ -270,6 +358,30 @@ local function Summarize(bucket)
     Round(bucket[2 * order[1] - 1]),
     Round(result[1]), Round(result[2]), Round(result[3]),
     Round(bucket[2 * order[n] - 1]))
+end
+
+-- Every auction of a thin single-unit item as "buyout:band,..." (cheapest first), or nil if the
+-- key doesn't qualify. bucket holds (unit price, 1) pairs in the same order as bands.
+-- The price floor applies to the most expensive auction, so a cheap deal never hides the key.
+local function EncodeListings(bucket, bands)
+  if not bands then return nil end
+  local n = #bands
+  local order, highest = {}, 0
+  for i = 1, n do
+    if bucket[2 * i - 1] > highest then highest = bucket[2 * i - 1] end
+    order[i] = i
+  end
+  if highest < LISTING_MIN_BUYOUT then return nil end
+  table.sort(order, function(a, b)
+    local pa, pb = bucket[2 * a - 1], bucket[2 * b - 1]
+    if pa ~= pb then return pa < pb end
+    return bands[a] < bands[b]
+  end)
+  local parts = {}
+  for j, i in ipairs(order) do
+    parts[j] = format("%.0f:%s", bucket[2 * i - 1], bands[i])
+  end
+  return table.concat(parts, ",")
 end
 
 local function ScanProgressText(state)
@@ -319,24 +431,41 @@ local function Finish(snapshot, message)
   UpdateButton()
 end
 
+-- Why a snapshot came back incomplete, for the discard message.
+local function IncompleteReason(state)
+  if state.closedAt then
+    return format("The auction house was closed %ds into the scan; keep it open until the snapshot is saved.",
+      Round(state.closedAt - state.startedAt))
+  end
+  return "The server may be busy; try again in 15 minutes."
+end
+
 local function Finalize(state)
   if scan ~= state then return end
 
-  if state.missing > state.total * MAX_MISSING_RATIO then
-    Finish(nil, format("Discarded this snapshot: %d of %d auctions could not be read (was the AH closed mid-scan?).",
-      state.missing, state.total))
+  local unreadable = state.missing + state.noInfo
+  if unreadable > state.total * MAX_MISSING_RATIO then
+    Finish(nil, format("Discarded this snapshot: %d of %d auctions could not be read (%d had no data after %ds). %s",
+      unreadable, state.total, state.noInfo, ITEM_WAIT, IncompleteReason(state)))
+    return
+  end
+  if state.noBuyout > state.total * MAX_NO_BUYOUT_RATIO then
+    Finish(nil, format("Discarded this snapshot: %d of %d auctions came without a buyout price. %s",
+      state.noBuyout, state.total, IncompleteReason(state)))
     return
   end
 
   state.phase = "saving"
   UpdateButton()
-  local out, count, index = {}, 0, 1
+  local out, listings, count, index = {}, {}, 0, 1
   local function Step()
     if scan ~= state then return end
     local last = math.min(index + SUMMARY_BATCH - 1, #state.keys)
     for i = index, last do
       local key = state.keys[i]
-      out[key] = Summarize(state.buckets[key])
+      local bucket = state.buckets[key]
+      out[key] = Summarize(bucket)
+      listings[key] = EncodeListings(bucket, state.bands[key])
       count = count + 1
     end
     index = last + 1
@@ -362,8 +491,11 @@ local function Finalize(state)
       npc      = loc.npc,
       auctions = state.auctions,
       noBuyout = state.noBuyout,
+      pendingNoInfo = state.noInfo,
+      closedAfter = state.closedAt and Round(state.closedAt - state.startedAt) or nil,
       seconds  = Round(GetTime() - state.startedAt),
       items    = out,
+      listings = listings,
     }
     Finish(snapshot, format("Saved snapshot #%d: %d auctions, %d items. Stored on logout or /reload.",
       #db.snapshots + 1, state.auctions, count))
@@ -372,8 +504,10 @@ local function Finalize(state)
 end
 
 -- Re-check auctions whose item data wasn't cached yet, a batch per frame.
--- After ITEM_WAIT seconds, record whatever is left using just the item ID
--- (prices are still right; only the name and random suffix may be missing).
+-- After ITEM_WAIT seconds, record whatever is left that has a price using just the
+-- item ID (prices are still right; only the name and random suffix may be missing).
+-- An auction that still has neither its data nor a buyout by then is unreadable, not
+-- bid-only: it is counted in noInfo and kept out of the auction and price counts.
 local function RetryPending(state, attempt)
   if scan ~= state then return end
   local final = GetTime() - state.loadingSince >= ITEM_WAIT
@@ -390,8 +524,14 @@ local function RetryPending(state, attempt)
       local itemID = info[17]
       if not itemID then
         state.missing = state.missing + 1
-      elseif (info[18] and BaseName(itemID)) or final then
-        Record(info, C_AuctionHouse.GetReplicateItemLink(index))
+      elseif info[18] and BaseName(itemID) then
+        Record(info, C_AuctionHouse.GetReplicateItemLink(index), index)
+      elseif final then
+        if info[18] or (info[10] or 0) > 0 then
+          Record(info, C_AuctionHouse.GetReplicateItemLink(index), index)
+        else
+          state.noInfo = state.noInfo + 1
+        end
       else
         stillPending[#stillPending + 1] = index
         if rerequest and not requested[itemID] then
@@ -430,7 +570,7 @@ local function ProcessBatch(state)
     elseif info[18] and BaseName(itemID) then
       -- hasAllInfo, and the base item's name is cached too (needed to split off
       -- the random suffix; the first lookup of an item often isn't)
-      Record(info, C_AuctionHouse.GetReplicateItemLink(index))
+      Record(info, C_AuctionHouse.GetReplicateItemLink(index), index)
     else
       state.pending[#state.pending + 1] = index
       if not state.requested[itemID] then
@@ -473,11 +613,15 @@ local function OnReplicateData()
     nextIndex  = 0, -- replicate indices are 0-based
     buckets    = {},
     keys       = {},
+    bands      = {},  -- key -> time-left bands of its auctions, or false once it can't be a listings record
+    timeLeft   = C_AuctionHouse.GetReplicateItemTimeLeft,
     pending    = {},
     requested  = {},
     auctions   = 0,
     noBuyout   = 0,
-    missing    = 0,
+    missing    = 0,   -- entries without even an item ID
+    noInfo     = 0,   -- entries whose data never arrived (no stack size, or no buyout after ITEM_WAIT)
+    closedAt   = nil, -- GetTime() when the auction house window was closed mid-scan
     startedAt  = GetTime(),
     serverTime = GetServerTime(),
     location   = ahLocation or AuctionHouseLocation(),
@@ -598,6 +742,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     ahOpen = false
     if scan then
+      scan.closedAt = scan.closedAt or GetTime()
       Print("Auction house closed while recording; finishing with what is still readable.")
     end
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then

@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS prices (
     PRIMARY KEY (snapshot_id, key)
 );
 CREATE INDEX IF NOT EXISTS prices_by_key ON prices(key);
+CREATE TABLE IF NOT EXISTS listings (
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(id),
+    key         TEXT NOT NULL,
+    price       INTEGER NOT NULL,    -- buyout in copper of one single-unit auction
+    band        INTEGER              -- time left: 0 <30m, 1 30m-2h, 2 2-12h, 3 >12h; NULL = unknown
+);
+CREATE INDEX IF NOT EXISTS listings_key ON listings(key, snapshot_id);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -90,6 +97,42 @@ def find_saved_variables() -> list[Path]:
 #   house_src: "addon" (recorded in game), "faction" (assumed from the player's faction) or
 #              "guess" (judged Neutral from its size, see infer_houses)
 _ADDED_COLUMNS = (("realm_raw", "TEXT"), ("house", "TEXT"), ("house_src", "TEXT"))
+# Columns added to items after the first release:
+#   vendor: vendor sell price per unit, copper; NULL = unknown (0 = vendors pay nothing)
+_ADDED_ITEM_COLUMNS = (("vendor", "INTEGER"),)
+# Scan-health columns, recorded by addon 0.5.0 and later; NULL for older files:
+#   pending_no_info: auctions recorded before their item data loaded
+#   closed_after:    seconds into processing when the auction house window closed mid-scan;
+#                    NULL when it stayed open
+_ADDED_SCAN_COLUMNS = (("pending_no_info", "INTEGER"), ("closed_after", "INTEGER"))
+
+
+# --------------------------------------------------------------------------- broken scans
+
+# A scan in which more than this share of auctions has no buyout is incomplete: when item
+# data timed out, the auctions that never loaded were recorded without a buyout, and the
+# cheap listings among them went missing. Such scans overstate the cheapest prices, so
+# analysis leaves them out by default.
+MAX_NO_BUYOUT_SHARE = 0.05
+
+
+def no_buyout_share(no_buyout, auctions) -> float | None:
+    """Share of a scan's auctions recorded without a buyout; None when unknown."""
+    if no_buyout is None or not auctions:
+        return None
+    return no_buyout / auctions
+
+
+def is_broken(share: float | None, threshold: float | None = MAX_NO_BUYOUT_SHARE) -> bool:
+    """True when a scan is incomplete: its no-buyout share (see no_buyout_share) is above
+    `threshold`. An unknown share, or a threshold of None, never counts as broken."""
+    return threshold is not None and share is not None and share > threshold
+
+
+def broken_sql(alias: str = "s") -> str:
+    """SQL condition, true for incomplete scans; bind the threshold share as its parameter."""
+    a = f"{alias}." if alias else ""
+    return f"({a}no_buyout IS NOT NULL AND {a}auctions > 0 AND {a}no_buyout > ? * {a}auctions)"
 
 
 def connect(db_path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
@@ -105,6 +148,18 @@ def connect(db_path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
             conn.execute("UPDATE snapshots SET realm_raw = realm WHERE realm_raw IS NULL")
             conn.execute("UPDATE snapshots SET house = faction, house_src = 'faction' WHERE house IS NULL")
         refresh_markets(conn)
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(snapshots)")}
+    added = [c for c in _ADDED_SCAN_COLUMNS if c[0] not in have]
+    if added:
+        with conn:
+            for name, kind in added:
+                conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {kind}")
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(items)")}
+    added = [c for c in _ADDED_ITEM_COLUMNS if c[0] not in have]
+    if added:
+        with conn:
+            for name, kind in added:
+                conn.execute(f"ALTER TABLE items ADD COLUMN {name} {kind}")
     return conn
 
 
@@ -211,6 +266,27 @@ def snapshot_id(snap: dict) -> str:
     return f"{snap.get('realm') or '?'}|{snap.get('faction') or ''}|{int(snap['t'])}"
 
 
+def _vendor_price(value) -> int | None:
+    """An item's vendor sell price (copper) from the addon's `v` field; None if absent or invalid."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 2 ** 62:
+        return None
+    return int(value)
+
+
+def _scan_count(value) -> int | None:
+    """A non-negative whole number from a snapshot's scan-health fields; None if absent or invalid."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 2 ** 62:
+        return None
+    return int(round(value))
+
+
+def _closed_after(value) -> int | None:
+    """closedAfter: seconds into processing when the auction house closed; a bare true counts as 0."""
+    if value is True:
+        return 0
+    return _scan_count(value)
+
+
 def upsert_names(conn: sqlite3.Connection, names: dict) -> None:
     for key, info in names.items():
         key = str(key)
@@ -220,12 +296,32 @@ def upsert_names(conn: sqlite3.Connection, names: dict) -> None:
             continue
         info = info if isinstance(info, dict) else {}
         conn.execute(
-            """INSERT INTO items(key, item_id, suffix, name, quality) VALUES (?,?,?,?,?)
+            """INSERT INTO items(key, item_id, suffix, name, quality, vendor) VALUES (?,?,?,?,?,?)
                ON CONFLICT(key) DO UPDATE SET
                  name = COALESCE(excluded.name, items.name),
-                 quality = COALESCE(excluded.quality, items.quality)""",
-            (key, item_id, suffix, info.get("n"), info.get("q")),
+                 quality = COALESCE(excluded.quality, items.quality),
+                 vendor = COALESCE(excluded.vendor, items.vendor)""",
+            (key, item_id, suffix, info.get("n"), info.get("q"), _vendor_price(info.get("v"))),
         )
+
+
+def parse_listings(encoded) -> list[tuple[int, int | None]] | None:
+    """Decode one key's listings, "price:band,price:band,...", into (price, band) pairs.
+
+    band is None when the addon couldn't read it. Returns None if the text is malformed, so a
+    key is either imported with every listing or not at all.
+    """
+    if not isinstance(encoded, str) or not encoded:
+        return None
+    out = []
+    for part in encoded.split(","):
+        price, sep, band = part.partition(":")
+        if not sep or not (price.isascii() and price.isdigit()) or band not in ("", "0", "1", "2", "3"):
+            return None
+        if not 0 < int(price) < 2 ** 62:  # SQLite integers are 64-bit
+            return None
+        out.append((int(price), int(band) if band else None))
+    return out
 
 
 def import_snapshot(conn: sqlite3.Connection, snap: dict, source: str) -> tuple[str, int]:
@@ -261,13 +357,27 @@ def import_snapshot(conn: sqlite3.Connection, snap: dict, source: str) -> tuple[
     house, house_src = (snap["house"], "addon") if snap.get("house") else (faction, "faction")
     conn.execute(
         "INSERT INTO snapshots(id, ts, tz_offset, realm, faction, auctions, no_buyout, items, source,"
-        " realm_raw, house, house_src) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        " realm_raw, house, house_src, pending_no_info, closed_after)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (snap_id, int(snap["t"]), snap.get("tz"), realm_aliases(conn).get(realm, realm), faction,
-         snap.get("auctions"), snap.get("noBuyout"), len(rows), source, realm, house, house_src),
+         snap.get("auctions"), snap.get("noBuyout"), len(rows), source, realm, house, house_src,
+         _scan_count(snap.get("pendingNoInfo")), _closed_after(snap.get("closedAfter"))),
     )
     conn.executemany(
         "INSERT INTO prices(snapshot_id, key, auctions, quantity, min, p10, p25, p50, max)"
         " VALUES (?,?,?,?,?,?,?,?,?)", rows)
+
+    # Individual listings of thin single-unit items (addon 0.5.0+), only for keys with a price row.
+    listings = snap.get("listings")
+    if isinstance(listings, dict) and listings:
+        priced = {r[1] for r in rows}
+        listing_rows = []
+        for key, encoded in listings.items():
+            key = str(key)
+            pairs = parse_listings(encoded) if key in priced else None
+            if pairs:
+                listing_rows.extend((snap_id, key, price, band) for price, band in pairs)
+        conn.executemany("INSERT INTO listings(snapshot_id, key, price, band) VALUES (?,?,?,?)", listing_rows)
     return "imported", len(rows)
 
 

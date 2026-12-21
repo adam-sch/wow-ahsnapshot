@@ -32,6 +32,12 @@ def table(conn: sqlite3.Connection, sql: str):
     return sorted(tuple(r) for r in conn.execute(sql))
 
 
+# listings in stored order (cheapest first within a key), and every known vendor price
+LISTINGS = "SELECT snapshot_id, key, group_concat(price || ':' || IFNULL(band, ''), ',') FROM " \
+           "(SELECT * FROM listings ORDER BY rowid) GROUP BY snapshot_id, key"
+VENDOR = "SELECT key, vendor FROM items WHERE vendor IS NOT NULL"
+
+
 def main() -> None:
     checks = []
     tmp = Path(tempfile.mkdtemp(prefix="ahs-sync-"))
@@ -83,6 +89,12 @@ def main() -> None:
             table(direct, "SELECT key, item_id, suffix, name, quality FROM items")
         checks.append(("folder import == direct import (prices)", same_prices))
         checks.append(("folder import == direct import (item names)", same_items))
+        n_listings = conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
+        n_vendor = conn.execute("SELECT COUNT(*) FROM items WHERE vendor IS NOT NULL").fetchone()[0]
+        checks.append((f"folder import == direct import (listings: {n_listings}, vendor prices: {n_vendor})",
+                       n_listings > 0 and n_vendor > 0
+                       and table(conn, LISTINGS) == table(direct, LISTINGS)
+                       and table(conn, VENDOR) == table(direct, VENDOR)))
         checks.append(("source records which PC sent it",
                        conn.execute("SELECT COUNT(*) FROM snapshots WHERE source LIKE 'PC-B:%'").fetchone()[0]
                        == n_b - overlap))
@@ -109,12 +121,22 @@ def main() -> None:
         # A database's whole history can be pushed back out and re-imported unchanged.
         share3 = tmp / "share3"
         share3.mkdir()
+        conn.execute("UPDATE snapshots SET pending_no_info = 3, closed_after = 12"
+                     " WHERE id = (SELECT id FROM snapshots ORDER BY ts LIMIT 1)")
+        conn.commit()
         r = sync.push_database(conn, share3, machine="OLD-PC")
         checks.append(("database push writes every snapshot", r.written == total))
         rebuilt = store.connect(tmp / "rebuilt.sqlite")
         sync.import_folder(rebuilt, share3)
         checks.append(("database push round-trips prices", table(rebuilt, "SELECT * FROM prices")
                        == table(conn, "SELECT * FROM prices")))
+        checks.append(("database push round-trips listings and vendor prices",
+                       table(rebuilt, LISTINGS) == table(conn, LISTINGS)
+                       and table(rebuilt, VENDOR) == table(conn, VENDOR)))
+        health = "SELECT id, pending_no_info, closed_after FROM snapshots ORDER BY id"
+        checks.append(("database push round-trips scan-health fields (not loaded, AH closed)",
+                       table(rebuilt, health) == table(conn, health)
+                       and conn.execute("SELECT COUNT(*) FROM snapshots WHERE closed_after = 12").fetchone()[0] == 1))
         checks.append(("database push round-trips snapshot ids and names",
                        table(rebuilt, "SELECT id FROM snapshots") == table(conn, "SELECT id FROM snapshots")
                        and table(rebuilt, "SELECT key, name FROM items WHERE name IS NOT NULL")

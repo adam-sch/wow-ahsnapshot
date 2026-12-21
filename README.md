@@ -21,9 +21,9 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 
 - **Open the auction house.** After about 2 seconds the addon requests a full scan and records it. Chat shows `Saved snapshot #N: … auctions, … items`.
 - **The server allows one full scan per account every 15 minutes.** If you reopen the AH sooner, the addon tells you when the next one is allowed.
-- **Auctionator compatibility.** Auctionator also does a full scan on AH open. AHSnapshot sees Auctionator's scan and records that data too, instead of competing for the cooldown. You get a snapshot either way.
+- **Auctionator compatibility.** If Auctionator's own full scan on AH open is turned on, AHSnapshot sees that scan and records it too, instead of competing for the cooldown. You get a snapshot either way.
 - **The "Snapshot" button** below the AH window starts a scan manually. Hover over it for status.
-- **Keep the AH open** for a few seconds until the "Saved snapshot" message appears.
+- **Keep the AH open** for a few seconds until the "Saved snapshot" message appears. If more than 5% of the auctions can't be read (item data never loaded, or the AH was closed mid-scan), the addon discards the snapshot and says why, rather than saving one with prices missing.
 - **Data is written to disk only when you log out or `/reload`.**
 
 | Command | |
@@ -32,14 +32,18 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 | `/ahs scan` | scan now (if the cooldown allows) |
 | `/ahs cancel` | abandon the snapshot being recorded |
 | `/ahs auto on\|off` | toggle the automatic scan on AH open |
-| `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1 MB there, so move them out with `import`/`push`) |
+| `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1.5 MB there, so move them out with `import`/`push`) |
 | `/ahs clear yes` | delete stored snapshots (import them first!) |
 
 **What's stored per snapshot:** time, realm, your faction, which auction house it was (Alliance, Horde, or Neutral for the goblin houses in Booty Bay, Gadgetzan and Everlook), the zone and auctioneer, and for each item: number of auctions, total quantity, and unit buyout prices (min, 10th/25th/50th percentile weighted by quantity, max).
 - Random-suffix gear ("of the Bear" / "of the Monkey") is tracked separately, keyed as `itemID:<suffix>` (e.g. `15216:of the Bear`). The suffix comes from the item's name, because Forever item links don't carry a suffix ID.
 - Snapshots recorded by addon version 0.1 merged all suffixes of an item together; the analyzer skips them on import.
 - **Goblin auction houses are a separate market.** Versions before 0.4 recorded only your faction, so a Booty Bay scan was stored as an Alliance or Horde one. The analyzer spots those by size: a snapshot with under 40% of the auctions of the faction snapshots around it (within a week) is treated as Neutral. `snapshots` marks them `(guessed)`. Every analysis keeps each realm and auction house apart; `--house Neutral` (or `--faction`) picks one.
-- A snapshot is roughly 30 bytes per item, so a few hundred KB.
+- Since 0.5.0, also stored:
+  - each item's **vendor sell price** (once per item, not per snapshot);
+  - **individual listings** of thin single-unit items (gear): every auction's buyout and time left, for items with at most 6 auctions where at least one is 50 silver or more. Comparing two scans then shows which listings went before they could have expired, i.e. sold or were cancelled, rather than sat unsold;
+  - per snapshot, how many auctions never loaded and whether the AH was closed mid-scan.
+- A snapshot takes roughly 1.5 MB in the game file, about a third of it individual listings.
 - The analyzer's database keeps the long-term history. Import regularly and you can keep the in-game file small.
 
 ## 3. Analyze
@@ -56,7 +60,7 @@ This auto-finds `…\_forever_\WTF\Account\*\SavedVariables\AHSnapshot.lua` and 
 python ahs.py snapshots
 ```
 
-Lists snapshots and shows how many you have at each hour of the day. Day/night comparisons need visits at both times.
+Lists snapshots and shows how many you have at each hour of the day. Day/night comparisons need visits at both times. Incomplete scans are marked, with the share of auctions recorded without a buyout: older addon versions saved some scans with up to 30% of the prices missing. Those scans are left out of `daynight` and `hourly` (`--include-broken` uses them), and `deals` never uses one to judge what sold.
 
 ```bash
 python ahs.py daynight
@@ -87,11 +91,21 @@ Deal finder: listings in your newest snapshot that are well below the item's usu
 - `--discount 30` (default) sets how far under the usual price counts as a deal. `--csv deals.csv` writes every deal.
 - These are asking prices, not sales. A snapshot can't see what actually sells.
 
+**Checks against overpriced listings.** For gear, the "usual price" is often only what one seller asks: a listing that never sells sits in scan after scan and makes a normal price look 80% off. So *thin* items get stricter treatment: random-suffix gear with a median of 6 units listed or fewer (`--thin-suffix`), and other items with 3 or fewer (`--thin`). Stackables keep the plain usual price.
+- An unchanged listing counts once, not once per scan it sits in, and the item must have been seen on at least 2 days (`--min-days`).
+- The usual price is the lower quartile of each day's cheapest price over 30 days (`--thin-quantile`, `--thin-history`), after leaving out prices over 3 times the median (`--trim`).
+- Random-suffix gear is capped at 1.5 times the item's other suffixes, allowing for suffixes that are usually worth more or less (`--family`).
+- A deal is dropped if the item was already that cheap in any scan in the last 48 hours (`--thin-stale`).
+- Resale is 85% of the usual price (`--thin-resale`), or just under the next listing up if that's lower.
+- Plain item IDs of random-suffix items are skipped: they pool listings whose suffix hadn't loaded yet (`--keep-pooled` keeps them).
+
+The **evidence** column says what backs each deal: days seen, cheapest listings that went by the next scan without reappearing at the same price (`N clr`), listings that went before they could have expired (`sold N`, from addon 0.5.0 data), and `vendor` when a vendor pays at least the buy price. A line under the table counts what each check cast out. `--loose` turns every check off, which gives the original deal finder for comparison.
+
 ```bash
 python ahs.py deals --backtest
 ```
 
-Replays every past snapshot that has another one within 3 hours after it. It shows how many flagged deals were gone by then, next to how often an ordinary, normally priced cheapest listing disappears. "Gone" can mean bought, cancelled or expired. The further the deal rate is above the normal rate, the more other players are treating them as real deals. Use it to check whether settings like `--discount` or `--all` pick better deals.
+Replays every past snapshot that has another one within 3 hours after it (incomplete scans are skipped as the next scan). It shows how many flagged deals were gone by then, next to how often an ordinary, normally priced cheapest listing disappears. "Gone" can mean bought, cancelled or expired. The further the deal rate is above the normal rate, the more other players are treating them as real deals. Use it to check whether settings like `--discount` or `--all` pick better deals.
 
 ```bash
 python ahs.py daily

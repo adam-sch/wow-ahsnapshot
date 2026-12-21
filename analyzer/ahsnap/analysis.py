@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 
-from .store import METRICS
+from .store import MAX_NO_BUYOUT_SHARE, METRICS, broken_sql
 
 
 # --------------------------------------------------------------------------- helpers
@@ -66,6 +66,18 @@ def _filters(realm: str | None, faction: str | None, since: int | None):
     return (" AND " + " AND ".join(clauses)) if clauses else "", params
 
 
+def broken_count(conn, key: str | None = None, *, realm=None, faction=None, since=None) -> int:
+    """Incomplete scans (see store.MAX_NO_BUYOUT_SHARE) matching the filters; with `key`, only
+    those in which that item was listed."""
+    where, params = _filters(realm, faction, since)
+    sql = f"SELECT COUNT(*) FROM snapshots s WHERE {broken_sql('s')} {where}"
+    args = [MAX_NO_BUYOUT_SHARE, *params]
+    if key is not None:
+        sql += " AND EXISTS (SELECT 1 FROM prices p WHERE p.snapshot_id = s.id AND p.key = ?)"
+        args.append(key)
+    return conn.execute(sql, args).fetchone()[0]
+
+
 # --------------------------------------------------------------------------- lookups
 
 def find_items(conn: sqlite3.Connection, query: str, limit: int = 20) -> list[sqlite3.Row]:
@@ -100,8 +112,13 @@ class HourRow:
 
 
 def hourly_profile(conn, key: str, *, metric: str = "p10", tz=None, realm=None, faction=None,
-                   since=None) -> list[HourRow]:
+                   since=None, include_broken: bool = False) -> list[HourRow]:
+    """Price by local hour of day. Incomplete scans miss cheap listings, so they are left out
+    unless `include_broken` is set."""
     where, params = _filters(realm, faction, since)
+    if not include_broken:
+        where += f" AND NOT {broken_sql('s')}"
+        params.append(MAX_NO_BUYOUT_SHARE)
     rows = conn.execute(
         f"SELECT s.ts, p.{metric} AS price, p.quantity FROM prices p JOIN snapshots s ON s.id = p.snapshot_id"
         f" WHERE p.key = ? {where}", [key, *params]).fetchall()

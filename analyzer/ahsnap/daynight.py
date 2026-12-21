@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, tzinfo
 
 from .analysis import _filters, local_dt
-from .store import METRICS
+from .store import MAX_NO_BUYOUT_SHARE, METRICS, is_broken, no_buyout_share
 
 TIE = 0.02    # nightly changes within +/-2% count as "no difference"
 
@@ -37,6 +37,7 @@ class Settings:
     agree: float = 0.8          # share of measured nights that must point the same way
     min_effect: float = 0.05    # |median nightly change| needed to be listed
     tz: tzinfo | None = None
+    include_broken: bool = False    # also use incomplete scans (see store.MAX_NO_BUYOUT_SHARE)
 
 
 @dataclass
@@ -72,6 +73,7 @@ class Report:
     share_higher: float = 0.0
     trend_per_day: float | None = None      # median day-to-next-day price change
     chance_listed: float | None = None      # items expected to pass the filters by chance alone
+    broken_left_out: int = 0                # incomplete scans left out (Settings.include_broken off)
 
     def listed(self, cfg: Settings) -> list[ItemResult]:
         return [r for r in self.items if _passes(r.nightly, cfg)]
@@ -111,7 +113,13 @@ def analyze(conn: sqlite3.Connection, cfg: Settings, *, realm=None, faction=None
         raise ValueError(f"metric must be one of {METRICS}")
     where, params = _filters(realm, faction, since)
     sessions: dict[str, tuple] = {}
-    for s in conn.execute(f"SELECT id, ts FROM snapshots s WHERE 1=1 {where}", params):
+    broken = 0
+    for s in conn.execute(f"SELECT id, ts, no_buyout, auctions FROM snapshots s WHERE 1=1 {where}", params):
+        # Incomplete scans miss cheap listings, which would read as a price change.
+        if not cfg.include_broken and is_broken(no_buyout_share(s["no_buyout"], s["auctions"]),
+                                                MAX_NO_BUYOUT_SHARE):
+            broken += 1
+            continue
         sess = _session(local_dt(s["ts"], cfg.tz), cfg)
         if sess:
             sessions[s["id"]] = sess
@@ -178,7 +186,7 @@ def analyze(conn: sqlite3.Connection, cfg: Settings, *, realm=None, faction=None
             night_price=statistics.median(np_), day_qty=statistics.median(dq), night_qty=statistics.median(nq_),
             nightly=nightly))
 
-    rep = Report(labels, items)
+    rep = Report(labels, items, broken_left_out=broken)
     if all_price:
         rep.market_price = statistics.median(all_price)
         rep.market_qty = statistics.median(all_qty)

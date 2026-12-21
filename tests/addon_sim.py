@@ -114,13 +114,19 @@ function SIM.run(maxSeconds)
 end
 
 C_Item = {}
-SIM.baseNames = {}
+SIM.baseNames, SIM.vendor = {}, {}
 function C_Item.DoesItemExistByID(id) return id ~= 999999 end
 -- Like the real client: the base item's info is cached separately from an auction's
 -- item; the first lookup returns nothing and starts loading it.
 SIM.baseLoaded, SIM.baseLoading = {}, {}
 function C_Item.GetItemInfo(id)
-  if SIM.baseLoaded[id] then return SIM.baseNames[id] end
+  if SIM.baseLoaded[id] then
+    local name = SIM.baseNames[id]
+    if name == nil then return end
+    -- name, link, quality, itemLevel, minLevel, type, subType, stackCount, equipLoc, texture, sellPrice
+    return name, "|Hitem:" .. id .. "|h[" .. name .. "]|h", 2, 60, 55, "Armor", "Plate", 20, "INVTYPE_FEET",
+           134400, SIM.vendor[id]
+  end
   if not SIM.baseLoading[id] then
     SIM.baseLoading[id] = true
     C_Timer.After(0.3, function() SIM.baseLoaded[id] = true end)
@@ -148,6 +154,12 @@ function C_AuctionHouse.GetReplicateItemLink(i)
   if not a or not SIM.loaded[a.itemID] then return nil end
   return a.link
 end
+SIM.timeLeftCalls = 0
+function C_AuctionHouse.GetReplicateItemTimeLeft(i)
+  SIM.timeLeftCalls = SIM.timeLeftCalls + 1
+  local a = SIM.auctions[i + 1]
+  return a and a.band
+end
 """
 
 # itemID, name, quality, base unit price (copper), night price factor, stack sizes, suffix names
@@ -158,6 +170,24 @@ ITEMS = [
     (13926, "Golden Pearl", 2, 8_0000, 1.00, [1], None),                 # flat
     (15216, "Ornate Mithril Boots", 2, 30_0000, 1.00, [1], {1017: "of the Bear", 1205: "of the Monkey"}),
 ]
+
+# Thin items for the per-listing record: itemID, name, quality, (stack size, buyout) of each auction.
+# Listings are kept for items whose auctions with a buyout all hold 1 unit, number at most 6, and
+# include at least one at 50 silver (5000 copper) or more.
+THIN_ITEMS = [
+    (13965, "Blackhand's Breadth", 3, [(1, 125_0000), (1, 118_0000), (1, 0), (1, 140_0000)]),  # one bid-only
+    (12793, "Mixologist's Tunic", 3, [(1, 15_0000 + i * 1000) for i in range(6)]),             # exactly 6
+    (13340, "Cape of the Black Baron", 3, [(1, 40_0000 + i * 1000) for i in range(7)]),        # 7: too many
+    (14344, "Large Brilliant Shard", 3, [(1, 3_0000), (2, 6_0000), (1, 3_1000)]),               # one stack of 2
+    (7909, "Aquamarine", 2, [(1, 4999), (1, 6000)]),                                            # a deal under the floor
+    (12361, "Blue Sapphire", 2, [(1, 4999), (1, 2500)]),                                        # all under the floor
+    (7910, "Star Ruby", 2, [(1, 5000), (1, 5000)]),                                             # at the floor
+]
+LISTING_MAX_AUCTIONS, LISTING_MIN_BUYOUT = 6, 5000
+
+# Vendor sell prices (GetItemInfo's 11th value). Golden Pearl returns none; the shard sells for 0.
+VENDOR = {13468: 1000, 12359: 600, 14047: 400, 15216: 1_2345, 13965: 2_5000, 12793: 9000, 13340: 1_3000,
+          14344: 0, 7909: 1000, 7910: 1500, 12361: 1500}
 
 
 def make_auctions(rng: random.Random, night: bool, gear_suffix_price: dict[int, float]) -> list[dict]:
@@ -175,14 +205,36 @@ def make_auctions(rng: random.Random, night: bool, gear_suffix_price: dict[int, 
                 unit *= gear_suffix_price[suffix]
             link = (f"|cff1eff00|Hitem:{item_id}::::::{suffix}:0:60:::::::::|h[{full_name}]|h|r")
             buyout = round(unit * count)
-            if rng.random() < 0.05:
-                buyout = 0  # bid-only auction
+            if rng.random() < 0.01:
+                buyout = 0  # bid-only auction (rare: live scans have a few dozen in 270,000)
+            key = f"{item_id}:{suffixes[suffix]}" if suffixes else str(item_id)
             auctions.append(dict(itemID=item_id, name=name, quality=quality, count=count,
-                                 buyout=buyout, link=link))
+                                 buyout=buyout, link=link, band=rng.randint(0, 3), key=key))
+    for item_id, name, quality, sales in THIN_ITEMS:
+        for count, buyout in sales:
+            auctions.append(dict(itemID=item_id, name=name, quality=quality, count=count, buyout=buyout,
+                                 link=f"|cffa335ee|Hitem:{item_id}::::::::60:::::::::|h[{name}]|h|r",
+                                 band=rng.randint(0, 3), key=str(item_id)))
     # Blizzard glitch: an entry for an item that doesn't exist
-    auctions.append(dict(itemID=999999, name="Ghost", quality=0, count=1, buyout=100, link=None))
+    auctions.append(dict(itemID=999999, name="Ghost", quality=0, count=1, buyout=100, link=None,
+                         band=3, key="999999"))
     rng.shuffle(auctions)
     return auctions
+
+
+def expected_listings(auctions: list[dict], unknown_band: bool = False) -> dict[str, str]:
+    """The listings the addon should record, computed independently from the auctions."""
+    by_key: dict[str, list[dict]] = {}
+    for a in auctions:
+        if a["itemID"] != 999999 and a["buyout"] > 0 and a["count"] > 0:
+            by_key.setdefault(a["key"], []).append(a)
+    out = {}
+    for key, group in by_key.items():
+        if (len(group) <= LISTING_MAX_AUCTIONS and all(a["count"] == 1 for a in group)
+                and max(a["buyout"] for a in group) >= LISTING_MIN_BUYOUT):
+            pairs = sorted((a["buyout"], "" if unknown_band else str(a["band"])) for a in group)
+            out[key] = ",".join(f"{price}:{band}" for price, band in pairs)
+    return out
 
 
 def to_lua(lua, value):
@@ -244,7 +296,7 @@ function SIM.buildAuctions(n, distinct, cachedFraction, seed)
     if math.random(2000) == 1 then unit = 99999990000 end            -- 9,999,999g troll listing
     local suffix = (id % 7 == 0) and (1000 + math.random(30)) or 0
     auctions[i] = { itemID = id, name = "Item " .. id, quality = 2, count = count,
-                    buyout = math.random(20) == 1 and 0 or unit * count,
+                    buyout = math.random(1000) == 1 and 0 or unit * count, band = math.random(0, 3),
                     link = "|cff1eff00|Hitem:" .. id .. "::::::" .. suffix .. ":0:60:::::::::|h[Item " .. id .. "]|h|r" }
     loaded[id] = (id % 100) < cachedFraction * 100
     SIM.baseNames[id] = "Item " .. id
@@ -283,6 +335,93 @@ def stress(n: int, distinct: int, cached: float, spacing: float) -> None:
         items = snaps[1]["items"]
         bad = [v for v in items.values() if "-" in v]
         print(f"  items saved         : {len(list(items.keys())):,}  (negative values: {len(bad)})")
+        listings = snaps[1]["listings"]
+        keys = len(list(listings.keys()))
+        count = sum(v.count(",") + 1 for v in listings.values())
+        size, total = len(serialize(listings)), len(serialize(snaps[1]))
+        print(f"  listings saved      : {count:,} on {keys:,} items, {size / 1024:.0f} KB of {total / 1024:.0f} KB "
+              f"({(size - keys * 14) / max(count, 1):.1f} B per listing + 14 B + key per item)")
+
+
+ITEM_ID_ONLY_MOCK = r"""
+-- Like the live client: an entry whose item data has not arrived reports only its item ID, and so
+-- does every entry once the replicate data has gone stale (SIM.stale). SIM.neverLoads lists items
+-- the server never sends data for.
+SIM.neverLoads = {}
+local fullInfo = C_AuctionHouse.GetReplicateItemInfo
+function C_AuctionHouse.GetReplicateItemInfo(i)
+  local a = SIM.auctions[i + 1]
+  if a and (SIM.stale or not SIM.loaded[a.itemID]) then
+    return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, a.itemID, false
+  end
+  return fullInfo(i)
+end
+local request = C_Item.RequestLoadItemDataByID
+function C_Item.RequestLoadItemDataByID(id)
+  if not SIM.neverLoads[id] then request(id) end
+end
+"""
+
+
+def unreadable_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> list[tuple[str, bool]]:
+    """Auctions whose data never arrives must not be counted as bid-only (broken evening scans of
+    2026-12-15, 12-19 and 12-20 recorded 23-30% of all auctions as bid-only)."""
+    def run(setup, never_loads=(), close_after=None):
+        lua, sim = new_runtime()
+        lua.execute(ITEM_ID_ONLY_MOCK)
+        sim.epoch = epoch
+        sim.baseNames = lua.table_from(base_names)
+        sim.vendor = lua.table_from(VENDOR)
+        auctions = make_auctions(random.Random(seed), False, gear_price)
+        setup(auctions)
+        sim.auctions = to_lua(lua, auctions)
+        sim.loaded = lua.table_from({13926: True, 15216: True, 12359: True})
+        sim.neverLoads = lua.table_from({i: True for i in never_loads})
+        sim.fire("AUCTION_HOUSE_SHOW")
+        if close_after is not None:
+            # The window closes while the addon waits for item info; what was not read yet goes stale.
+            sim.run(2 + sim.replicateDelay + close_after)
+            sim.stale = True
+            sim.fire("AUCTION_HOUSE_CLOSED")
+        sim.run(60)
+        snaps = lua.globals().AHSnapshotDB.snapshots
+        log = [line.replace("|cff33ff99", "").replace("|r", "").replace("|cffff5555", "")
+               for line in sim.log.values()]
+        return (snaps[1] if len(snaps) else None), log, auctions, len(sim.errors)
+
+    def discarded(log, *words):
+        return any("Discarded this snapshot" in line and all(w in line for w in words) for line in log)
+
+    checks = []
+    # Black Lotus and Runecloth (about a quarter of the auctions) never get their data.
+    snap, log, auctions, errors = run(lambda a: None, never_loads=(13468, 14047))
+    checks.append(("auctions that never get their data are not counted as bid-only; the snapshot is discarded",
+                   snap is None and errors == 0 and discarded(log, "had no data after 30s", "server may be busy")))
+
+    # The window closes right after the scan starts, before the item info has arrived.
+    snap, log, auctions, errors = run(lambda a: None, close_after=0.1)
+    checks.append(("auction house closed mid-scan: unreadable auctions discard the snapshot and say why",
+                   snap is None and errors == 0 and discarded(log, "auction house was closed 0s into the scan")))
+
+    # One thin item (2 auctions, about 2%) never loads: the snapshot is kept, those auctions are
+    # counted as pendingNoInfo, and noBuyout holds only the real bid-only auctions.
+    snap, log, auctions, errors = run(lambda a: None, never_loads=(7910,))
+    readable = [a for a in auctions if a["itemID"] not in (999999, 7910)]
+    checks.append(("a few unreadable auctions are counted as pendingNoInfo, not as bid-only",
+                   snap is not None and errors == 0 and snap["pendingNoInfo"] == 2
+                   and snap["noBuyout"] == sum(a["buyout"] == 0 for a in readable)
+                   and snap["auctions"] == len(readable) and "7910" not in list(snap["items"].keys())
+                   and snap["closedAfter"] is None))
+
+    # The client reports a third of the auctions as bid-only: too many to be real.
+    def strip_buyouts(auctions):
+        for i, a in enumerate(auctions):
+            if i % 3 == 0:
+                a["buyout"] = 0
+    snap, log, auctions, errors = run(strip_buyouts)
+    checks.append(("a snapshot with implausibly many bid-only auctions is discarded",
+                   snap is None and errors == 0 and discarded(log, "without a buyout price")))
+    return checks
 
 
 def main() -> None:
@@ -320,7 +459,11 @@ def main() -> None:
     lua.globals().SlashCmdList.AHSNAPSHOT("max 500")  # keep every simulated visit
 
     gear_price = {1017: 1.0, 1205: 1.6}  # "of the Monkey" sells for more
-    sim.baseNames = lua.table_from({item_id: name for item_id, name, *_ in ITEMS})
+    base_names = {item_id: name for item_id, name, *_ in ITEMS + THIN_ITEMS}
+    sim.baseNames = lua.table_from(base_names)
+    sim.vendor = lua.table_from(VENDOR)
+    # an item saved by addon 0.4 (no vendor price yet)
+    lua.execute('AHSnapshotDB.items["12359"] = { n = "Thorium Bar", q = 1 }')
     start = datetime.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=args.days)
     visits = []
     t = start
@@ -403,6 +546,64 @@ def main() -> None:
     checks.append(("late-loading items recorded", "13468" in list(last["items"].keys())))
     checks.append(("ghost item skipped", "999999" not in list(last["items"].keys())))
 
+    # Vendor sell prices (GetItemInfo's 11th value), stored per item key.
+    items = db["items"]
+    checks.append(("vendor price recorded from GetItemInfo's 11th value",
+                   items["13468"]["v"] == 1000 and items["14047"]["v"] == 400))
+    checks.append(("every suffix of an item gets the item's vendor price",
+                   items["15216:of the Bear"]["v"] == 1_2345 and items["15216:of the Monkey"]["v"] == 1_2345))
+    checks.append(("vendor price 0 kept as 0", items["14344"]["v"] == 0))
+    checks.append(("unknown vendor price left out", items["13926"]["v"] is None and items["13926"]["n"] == "Golden Pearl"))
+    checks.append(("vendor price added to an item saved by an older version",
+                   items["12359"]["v"] == 600 and items["12359"]["n"] == "Thorium Bar"))
+
+    # Individual listings of thin single-unit items.
+    listings = {k: v for k, v in last["listings"].items()}
+    expected = expected_listings(auctions)
+    checks.append(("listings match an independent computation", listings == expected))
+    checks.append(("thin item listed with each buyout and time-left band, bid-only left out",
+                   listings.get("13965", "").count(",") == 2
+                   and [p.split(":")[0] for p in listings.get("13965", "").split(",")] == ["1180000", "1250000", "1400000"]
+                   and all(p.split(":")[1] in "0123" and p.split(":")[1] for p in listings.get("13965", ":").split(","))))
+    checks.append(("item with exactly 6 auctions listed", listings.get("12793", "").count(",") == 5))
+    checks.append(("item over the 6-auction limit not listed", "13340" not in listings))
+    checks.append(("item with a stack among its auctions not listed", "14344" not in listings))
+    checks.append(("item with every auction under the 50 silver floor not listed", "12361" not in listings))
+    checks.append(("cheap deal under the floor keeps its item listed, cheapest first",
+                   [p.split(":")[0] for p in listings.get("7909", "").split(",")] == ["4999", "6000"]))
+    checks.append(("item at the 50 silver floor listed", listings.get("7910", "").startswith("5000:")))
+    checks.append(("summary format unchanged for listed items",
+                   last["items"]["13965"] == "3,3,1180000,1180000,1180000,1250000,1400000"
+                   and all(len(v.split(",")) == 7 for v in last["items"].values())))
+    checks.append(("every snapshot carries listings", all(s["listings"] is not None for s in db.snapshots.values())))
+
+    # Clients without GetReplicateItemTimeLeft, or where it fails: bands recorded as unknown.
+    for label, setup in [("missing", "C_AuctionHouse.GetReplicateItemTimeLeft = nil"),
+                         ("failing", "function C_AuctionHouse.GetReplicateItemTimeLeft() "
+                                     "SIM.timeLeftCalls = SIM.timeLeftCalls + 1; error('not available') end")]:
+        alt, alt_sim = new_runtime()
+        alt.execute(setup)
+        alt_sim.epoch = int(start.timestamp())
+        alt_sim.baseNames = alt.table_from(base_names)
+        alt_sim.vendor = alt.table_from(VENDOR)
+        alt_auctions = make_auctions(random.Random(args.seed), False, gear_price)
+        alt_sim.auctions = to_lua(alt, alt_auctions)
+        alt_sim.loaded = alt.table_from({13926: True, 15216: True, 12359: True})
+        alt_sim.fire("AUCTION_HOUSE_SHOW")
+        alt_sim.run(60)
+        snaps = alt.globals().AHSnapshotDB.snapshots
+        got = {k: v for k, v in snaps[1]["listings"].items()} if len(snaps) else None
+        checks.append((f"time left recorded as unknown when GetReplicateItemTimeLeft is {label}",
+                       len(alt_sim.errors) == 0 and got == expected_listings(alt_auctions, unknown_band=True)
+                       and got.get("13965", "").endswith(":")))
+        if label == "failing":
+            checks.append(("a failing GetReplicateItemTimeLeft is called only once per scan",
+                           alt_sim.timeLeftCalls == 1))
+
+    checks.append(("normal snapshots have no unreadable auctions and no close time",
+                   all(s["pendingNoInfo"] == 0 and s["closedAfter"] is None for s in db.snapshots.values())))
+    checks.extend(unreadable_checks(args.seed, base_names, gear_price, int(start.timestamp())))
+
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\nAHSnapshotDB = " + serialize(db) + "\n", encoding="utf-8")
@@ -412,6 +613,9 @@ def main() -> None:
     for line in log[:12]:
         print("  ", line.replace("|cff33ff99", "").replace("|r", ""))
     print(f"\n{len(visits)} visits simulated, {len(db.snapshots)} snapshots saved -> {out}")
+    listing_bytes = len(serialize(last["listings"]))
+    print(f"Last snapshot: {len(serialize(last)):,} bytes, of which listings {listing_bytes:,} "
+          f"({sum(v.count(',') + 1 for v in listings.values())} listings on {len(listings)} items)")
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"  [{'ok' if ok else 'FAIL'}] {name}")
