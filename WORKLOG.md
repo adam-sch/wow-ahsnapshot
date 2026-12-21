@@ -19,6 +19,14 @@ work can resume from any machine.
   30g -> 16-19g). This matches the WoW: Forever hotfix of 2026-12-17, which doubled normal herbs per node and
   added a Black Lotus chance to high-level herb nodes. Do not read 12-17 against 12-18 as a dip.
   Rising trends: Heavy Thorium Ore 23s -> 37s and Fel Leather 9s -> 32-38s over two weeks.
+- Raid stat foods (+20 primary stat, Cooking 275): on weekend evenings the cheap tier sells out (quantity drops,
+  `min` jumps), which shows real buying. Bear Bruscitti spiked on 3 of 5 weekends (11-23, 12-19, 12-20),
+  Savory Turtle Stew (13.7s -> 25-30s) and Mightfish Steak (14s -> 29-30s on Saturday 12-19) on 2 of 5, and
+  Lobster Stew on 4 of 5 (small, +3s). No weekend pattern: Steaming Stag Steak (16-19s), Flank au Poivre
+  (13.5-19s), Swiftstrike Steak (28-41s, rising), Wicked Smoothie (13-15.5s). Smoked Desert Dumplings and
+  Bat Hachee are erratic. On weekdays most foods sell below the auction cost of their ingredients, so buying
+  beats cooking. Never listed in 46 scans: Soaring Pamplona and the Holy Salts recipes (Prowler Steak,
+  Filet o' Flank, Sunrise Omelette).
 - Gear "deals" measure against asking prices, which some sellers inflate. Possible fixes: record each item's vendor
   sell price in the addon (a guaranteed floor), and estimate sell-through from listings that disappear before
   they expire. Neither is built yet.
