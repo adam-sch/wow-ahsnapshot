@@ -190,8 +190,8 @@ const c=L.length?chart(L[0],id("big")):null;
 const typical=i=>{const box=id("typical");box.replaceChildren();const m=Object.fromEntries(i.d.map((d,n)=>[d,i.dp[n]])),sum=WD.map(()=>[0,0]),day=(d,n)=>new Date(Date.parse(d)+n*864e5).toISOString().slice(0,10),end=i.d.at(-1);
  for(const d of i.d){const w=[-3,-2,-1,0,1,2,3].map(n=>m[day(d,n)]);if(w.some(v=>v==null))continue;const a=w.reduce((x,y)=>x+y)/7,k=.5**((Date.parse(end)-Date.parse(d))/6048e5),q=sum[(new Date(d).getUTCDay()+6)%7];q[0]+=k*(m[d]/a-1);q[1]+=k}
  const r=sum.map(q=>q[1]?q[0]/q[1]:null),mx=Math.max(.05,...r.map(v=>Math.abs(v||0)));
- id("typnote").textContent=r.every(v=>v==null)?"Not enough days of prices yet.":"Each day (16:00 to 16:00) against that week's average, over six weeks. Recent weeks count more. Purple is dearer, green is cheaper.";
- if(r.some(v=>v!=null))r.forEach((v,n)=>{const e=$("div",box,v<0?"dn":"");const b=$("i",e);b.style.height=Math.abs(v||0)/mx*100+"%";const t=$("em",e,"",WD[n]+" ");$("small",t,"",v==null?"–":(v>=0?"+":"−")+Math.abs(v*100).toFixed(0)+"%")})};
+ id("typnote").textContent=r.every(v=>v==null)?"Not enough days of prices yet.":"Each bar runs from 16:00 one day to 16:00 the next (Mo–Tu is Monday evening to Tuesday afternoon), against that week's average, over six weeks. Recent weeks count more. Purple is dearer, green is cheaper.";
+ if(r.some(v=>v!=null))r.forEach((v,n)=>{const e=$("div",box,v<0?"dn":"");const b=$("i",e);b.style.height=Math.abs(v||0)/mx*100+"%";const t=$("em",e,"",WD[(n+6)%7].slice(0,2)+"–"+WD[n].slice(0,2)+" ");$("small",t,"",v==null?"–":(v>=0?"+":"−")+Math.abs(v*100).toFixed(0)+"%")})};
 const go=k=>{const i=by[k];if(!i||!c)return;pick.value=k;c[0]=i;c[1].setAttribute("aria-label",i.name+": price history");draw(c);typical(i);store.set("item",k)};
 pick.onchange=()=>go(pick.value);if(c){const s=store.get("item");go(L.some(i=>i.key===s)?s:(D.holdings[0]?.key&&L.some(i=>i.key===D.holdings[0].key)?D.holdings[0].key:L[0].key))}else id("explore").hidden=true}
 
