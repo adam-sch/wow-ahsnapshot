@@ -768,6 +768,20 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     sim.fire("BAG_UPDATE_DELAYED")
     sim.run(1)
     checks.append(("what you just bought comes off the buys", "  25 Winterfall Firewater | 1g 38s each or less" in sim.overview()))
+    # /reload: the game writes the saved table, loads the addon again and reads it back
+    saved = "AHSnapshotDB = " + serialize(lua.globals().AHSnapshotDB)
+    lua2, sim2 = lupa.LuaRuntime(unpack_returned_tuples=True), None
+    lua2.execute(MOCK)
+    lua2.execute(saved)
+    sim2 = lua2.globals().SIM
+    sim2.epoch, sim2.clock, sim2.faction = sim.epoch, sim.clock + 20, "Alliance"
+    sim2.baseNames, sim2.vendor, sim2.bags = lua2.table_from({**base_names, **names}), lua2.table_from({RUM: 50}), to_lua(lua2, bags)
+    lua2.execute(base.replace("NOW", str(epoch)).replace(f"made = {epoch} - 3600", f"made = {epoch} + 7000"))
+    lua2.execute(ADDON.read_text(encoding="utf-8").replace("local ADDON_NAME = ...", 'local ADDON_NAME = "AHSnapshot"'))
+    sim2.fire("ADDON_LOADED", "AHSnapshot")
+    sim2.fire("AUCTION_HOUSE_SHOW")
+    checks.append(("after a /reload the overview still knows the last scan, its buys and your purchases",
+                   "LIST NOW" in sim2.overview() and "  25 Winterfall Firewater | 1g 38s each or less" in sim2.overview() and len(sim2.errors) == 0))
     # a new visit two hours later: no prices to list at until the scan is in
     sim.fire("AUCTION_HOUSE_CLOSED")
     sim.run(2 * 3600)

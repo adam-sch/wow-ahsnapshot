@@ -6,6 +6,7 @@ folder, and the analysis PC imports from it.
 
 from __future__ import annotations
 
+import os
 import gzip
 import shutil
 import sqlite3
@@ -115,7 +116,14 @@ def main() -> None:
         checks.append(("truncated raw file reported, not recorded", len(r.errors) == 1))
         r = sync.split_raw_files(raw_db, share2)
         checks.append(("unchanged raw file not read again", r.changed == 1 and r.written == 0))
+        checks.append(("just split out: snapshots to import are something new", sync.has_new(raw_db, share2)))
         sync.import_folder(raw_db, share2)
+        checks.append(("all read, one file unreadable: nothing new, so the check every minute stays idle", not sync.has_new(raw_db, share2)))
+        first = next(p for p in sorted((share2 / "raw").glob("*.lua")) if raw_db.execute(
+            "SELECT status FROM synced_files WHERE name = ?", (f"raw/{p.name}",)).fetchone()[0][0].isdigit())
+        os.utime(first, (1, 1))
+        checks.append(("a game file sent again is new", sync.has_new(raw_db, share2)))
+        sync.split_raw_files(raw_db, share2)
         store.import_trades(raw_db, ["3|1797820000|B|12359|1|15000|"])
         checks.append(("trades in a raw game file reach the database; a sale's item name becomes its key",
                        table(raw_db, "SELECT kind, key, qty, amount, extra FROM trades WHERE ts < 1797815000")

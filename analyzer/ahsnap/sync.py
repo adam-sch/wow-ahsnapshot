@@ -29,6 +29,7 @@ import re
 import socket
 import sqlite3
 import subprocess
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +39,7 @@ from . import store
 FORMAT = 1
 SUFFIX = ".json.gz"
 RAW_DIR = "raw"
+FAILED = "unreadable "            # before the stamp of a raw file that could not be read
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "ahs_config.json"
 
 
@@ -175,6 +177,19 @@ class RawResult:
     errors: list[str] = field(default_factory=list)
 
 
+def has_new(conn: sqlite3.Connection, folder: Path) -> bool:
+    """Has a game file or a snapshot arrived that has not been read yet? Reads no file's contents. A file that
+    could not be read counts as old here, or every check would start an import; the hourly import retries it."""
+    conn.executescript(SYNC_SCHEMA)
+    seen = dict(conn.execute("SELECT name, status FROM synced_files"))
+    for path in (folder / RAW_DIR).glob("*.lua"):
+        st = path.stat()
+        stamp = f"{st.st_size}:{int(st.st_mtime)}"
+        if seen.get(f"{RAW_DIR}/{path.name}") not in (stamp, FAILED + stamp):
+            return True
+    return any(path.name not in seen and path.stat().st_mtime > time.time() - 600 for path in folder.glob("*" + SUFFIX))
+
+
 def split_raw_files(conn: sqlite3.Connection, folder: Path) -> RawResult:
     """Turn new or changed game files in <folder>/raw into per-snapshot files in <folder>."""
     conn.executescript(SYNC_SCHEMA)
@@ -196,6 +211,8 @@ def split_raw_files(conn: sqlite3.Connection, folder: Path) -> RawResult:
             r = push_file(path, folder, machine=machine or path.stem, account=account or "?")
         except (OSError, ValueError) as exc:  # half-copied or unreadable: retried next time
             result.errors.append(f"{name}: {exc}")
+            with conn:
+                conn.execute("INSERT OR REPLACE INTO synced_files(name, status) VALUES (?, ?)", (name, FAILED + stamp))
             continue
         result.written += r.written
         result.trades += store.import_trades(conn, r.trades)

@@ -758,7 +758,9 @@ local function Finalize(state)
     }
     Finish(snapshot, format("Saved snapshot #%d: %d auctions, %d items. Stored on logout or /reload.",
       #db.snapshots + 1, state.auctions, count))
-    if loc.house == "Alliance" then db.live = { t = state.serverTime, house = loc.house, going = going, cheap = cheap } end
+    local buys = {}          -- kept for after a /reload, when the next scan may be a quarter of an hour away
+    for itemKey, offer in pairs(offers) do buys[itemKey] = { offer.units, offer.cheapest, offer.broken } end
+    if loc.house == "Alliance" then db.live = { buys = buys, t = state.serverTime, house = loc.house, going = going, cheap = cheap } end
     local shown, problem = pcall(ShowBuys, offers)   -- the scan is saved already; never undo that
     if not shown then Print("Could not show the buy list: " .. tostring(problem)) end
   end
@@ -1462,6 +1464,15 @@ do
         end
       end
 
+      if not Overview.offers and fresh and type(live.buys) == "table" then      -- after a /reload, against the new limits
+        Overview.offers = {}
+        for key, buy in pairs(live.buys) do
+          local plan = PlanFor(tonumber(key))
+          if plan and tonumber(plan.limit) and buy[2] <= plan.limit and not (plan.from and now < plan.from) and not (plan.to and now >= plan.to) then
+            Overview.offers[key] = { key = key, units = buy[1], cheapest = buy[2], broken = buy[3], plan = plan }
+          end
+        end
+      end
       -- shared out again each time, so what you just bought comes off
       local known = not db.settings.buyList or Overview.offers ~= nil
       local offers = fresh and db.settings.buyList and Overview.offers and ShareGold(Overview.offers) or {}

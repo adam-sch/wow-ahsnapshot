@@ -269,7 +269,11 @@ python analyzer/ahs.py import
 powershell -ExecutionPolicy Bypass -File "\\YOUR-NAS\share\AHSnapshot\dist\ahs-upload.ps1" -ShareDir "\\YOUR-NAS\share\AHSnapshot" -Install
 ```
 
-That runs the copy the analysis PC publishes in `dist` (below). Before the first publish, use the repo's copy instead: `-File tools\windows\ahs-upload.ps1`. `-Install` copies the script to `$HOME\ahs-upload.ps1` and adds a scheduled task for that Windows user that runs it every 30 minutes without opening a window; running it again just refreshes the task, and `-Uninstall` removes it. The script also copies Auctionator's `Auctionator.lua`, if there is one, to `<shared folder>\auctionator\<PC>_<account>_<date>.lua`. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on the gaming PC, not the whole repo or Python.
+That runs the copy the analysis PC publishes in `dist` (below). Before the first publish, use the repo's copy instead: `-File tools\windows\ahs-upload.ps1`. `-Install` copies the script to `$HOME\ahs-upload.ps1` and adds a scheduled task for that Windows user that keeps it running without a window; running it again just refreshes the task, and `-Uninstall` removes it.
+
+**Nothing to run by hand after that.** The game writes its file only on `/reload` or logout. The uploader watches for that and sends the file about 5 seconds later (and does a full run every 30 minutes anyway). On the analysis PC, run `python analyzer/ahs.py import --if-new` every minute: it does nothing unless something has arrived. The new prices and limits are then back on the PC about a minute and a half after the save, and the next `/reload` shows them. A task set up by an older version changes itself to this within an hour or so.
+
+The script also copies Auctionator's `Auctionator.lua`, if there is one, to `<shared folder>\auctionator\<PC>_<account>_<date>.lua`. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on the gaming PC, not the whole repo or Python.
 
 **Automatic updates:** `push` also publishes the addon and the uploader script to `<shared folder>\dist`, with a `manifest.json` that lists each file's SHA-256 hash and the addon version. In a git checkout it publishes the last commit, not uncommitted edits, and it never replaces a newer published version with an older one (`--no-dist` turns publishing off for that run). If the analysis PC has the game installed too, `push` also brings the addon in its own game folder up to the same commit, where the addon is already installed and never to an older version (`WOW_DIR`, when set, names the one game folder to update; `--no-dist` skips this as well). Running `push` hourly on the analysis PC keeps `dist` current. On every run, each gaming PC's uploader compares `dist` with what is installed:
 
@@ -280,7 +284,7 @@ That runs the copy the analysis PC publishes in `dist` (below). Before the first
 
 On the analysis PC, `python analyzer/ahs.py status` lists each PC and Windows user: when its uploader last ran, its addon version, whether it is up to date with `dist`, and its last error. PCs that upload game files but report no status are still on an older uploader and need the setup line once.
 
-So after the one-time setup line, a committed change reaches every gaming PC within about 30 minutes of the next `push`, and takes effect in game on `/reload`. The WoW folder, and so the addon, is shared by all Windows users on a PC, so one user's task is enough to update it; each user still needs their own task to upload their own game data.
+So after the one-time setup line, a committed change reaches every gaming PC that is on within a minute of the next `push`, and takes effect in game on `/reload`. The WoW folder, and so the addon, is shared by all Windows users on a PC, so one user's task is enough to update it; each user still needs their own task to upload their own game data.
 
 **Moving an old database's history:** the addon keeps only its newest snapshots, so history that has rolled off a PC's game file lives only in that PC's database. `python analyzer/ahs.py push --from-db` copies every snapshot in the database to the shared folder (snapshots already there are skipped).
 

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -255,6 +256,43 @@ def uploader_checks(ps, checks: list) -> None:
         before = stamps(wow)
         code, out = run()
         checks.append(("second run changes nothing", code == 0 and "updated" not in out and stamps(wow) == before))
+
+        # -Watch: a save is sent within seconds, news from dist arrives without a save, a new script ends it
+        code, _ = run("-Watch", "-WatchSeconds", "1")
+        checks.append(("-Watch does a full run first and can be limited in time", code == 0))
+        watcher = subprocess.Popen(cmd + ["-File", conv(me), "-ShareDir", conv(share), "-WowDir", conv(wow), "-InstallPath", conv(me),
+                                          "-Watch", "-WatchSeconds", "120"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+        def within(seconds, test) -> float | None:
+            began = time.time()
+            while time.time() - began < seconds:
+                if test():
+                    return time.time() - began
+                time.sleep(0.5)
+            return None
+        raw_file = next((share / "raw").glob("*_ACCT.lua"))
+        try:
+            time.sleep(12)
+            (sv / "AHSnapshot.lua").write_bytes(b"AHSnapshotDB = { saved = 1 }\n")
+            took = within(40, lambda: raw_file.read_bytes() == b"AHSnapshotDB = { saved = 1 }\n")
+            checks.append((f"-Watch sends the game file {took:.0f} s after a save" if took else "-Watch sends the game file after a save", took is not None))
+            make_source(tmp / "src", lua=b"-- addon newer\n")
+            sync.publish_dist(share, root=tmp / "src", use_git=False, machine="HUB")
+            took = within(60, lambda: addon_is(b"-- addon newer\n"))
+            checks.append(("-Watch fetches what the hub publishes, without a save", took is not None))
+            me.write_bytes(old_script)
+            try:
+                ended = watcher.wait(40) == 0
+            except subprocess.TimeoutExpired:
+                ended = False
+            checks.append(("-Watch ends when its script has been replaced, so the task starts the new one", ended))
+        finally:
+            if watcher.poll() is None:
+                watcher.kill()
+            watcher.communicate()
+        make_source(tmp / "src", lua=b"-- addon new\n")
+        sync.publish_dist(share, root=tmp / "src", use_git=False, machine="HUB")
+        run()
 
         # publish in progress: a file that does not match the manifest is not installed
         (dist / "AHSnapshot" / "AHSnapshot.lua").write_bytes(b"-- half published\n")

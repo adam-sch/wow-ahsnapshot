@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import csv
 import sys
@@ -70,7 +71,34 @@ def _game_files(args) -> list[Path]:
     return [Path(p) for p in args.file] if args.file else store.find_saved_variables()
 
 
+@contextlib.contextmanager
+def _one_at_a_time(db: str, wait: bool):
+    """Only one import at a time: yields False when another one runs and `wait` is off."""
+    try:
+        import fcntl
+    except ImportError:                      # Windows: imports there are started by hand
+        yield True
+        return
+    with open(f"{db}.lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
 def cmd_import(args, conn):
+    if args.if_new:
+        folder = sync.sync_dir(args.from_dir)
+        if not folder or sync.folder_problem(folder) or not sync.has_new(conn, folder):
+            return
+    with _one_at_a_time(args.db, wait=not args.if_new) as mine:
+        if mine:
+            _import(args, conn)
+
+
+def _import(args, conn):
     folder = None if args.local_only else sync.sync_dir(args.from_dir)
     paths = [] if args.sync_only else _game_files(args)
     if not paths and not folder:
@@ -968,6 +996,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--from", dest="from_dir", help="shared folder to read (default: configured one)")
     g = s.add_mutually_exclusive_group()
     g.add_argument("--local-only", action="store_true", help="only this PC's game files")
+    s.add_argument("--if-new", action="store_true",
+                   help="do nothing unless a PC has sent something new; for a check every minute")
     g.add_argument("--sync-only", action="store_true", help="only the shared folder")
     s.set_defaults(func=cmd_import)
 

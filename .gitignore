@@ -4,3 +4,4 @@ __pycache__/
 sim/
 *.sqlite
 analyzer/ahs_config.json
+*.lock

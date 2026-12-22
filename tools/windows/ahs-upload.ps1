@@ -32,9 +32,14 @@
   never stops the run.
 
   -Install copies this script to -InstallPath (default $HOME\ahs-upload.ps1) and registers a
-  scheduled task for the current Windows user that runs it every 30 minutes without opening
-  a window. No administrator rights are needed; running it again just refreshes the task.
+  scheduled task for the current Windows user that keeps it running without a window (-Watch).
+  No administrator rights are needed; running it again just refreshes the task.
   -Uninstall removes the task. Run -Install once per Windows user that plays WoW on this PC.
+
+  -Watch copies the game file a few seconds after the game writes it (on /reload and logout: the
+  game never writes it at another time), fetches new prices as soon as they are published, and
+  does a full run every -Minutes anyway. It ends when this script has been updated; the task
+  starts it again within 5 minutes. A task set up by an older version is changed to this one.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File "\\YOUR-NAS\share\AHSnapshot\dist\ahs-upload.ps1" -ShareDir "\\YOUR-NAS\share\AHSnapshot" -Install
@@ -56,6 +61,8 @@ param(
   [string]$InstallPath = (Join-Path $HOME "ahs-upload.ps1"),
   [switch]$NoUpdate,
   [switch]$SelfTest,
+  [switch]$Watch,
+  [int]$WatchSeconds = 0,          # with -Watch: end after this long; 0 = no limit
   [switch]$Install,
   [switch]$Uninstall
 )
@@ -63,6 +70,7 @@ param(
 $ErrorActionPreference = "Stop"
 $TaskName = "AHSnapshot upload ($env:USERNAME)"
 $SelfTestSeconds = 60
+$TaskVersion = "sends the game file as soon as it is saved"     # in the task's description: tells a new task from an old one
 # what this run did, for the status file
 $Run = @{ Found = 0; Copied = 0; Updates = @(); Errors = @(); Manifest = $null }
 
@@ -343,15 +351,108 @@ function Write-Status {
   }
 }
 
+# --------------------------------------------------------------------------- scheduled task
+
+function New-UploadTask {
+  $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+  $wow = ($WowDir | ForEach-Object { & $q $_ }) -join ","
+  $command = "& $(& $q $InstallPath) -ShareDir $(& $q $ShareDir) -WowDir $wow -InstallPath $(& $q $InstallPath) -Watch"
+  if ($NoUpdate) { $command += " -NoUpdate" }
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+  $ps = Join-Path $PSHOME "powershell.exe"
+  # conhost --headless runs PowerShell with no window at all, so a full-screen game keeps focus
+  $action = New-ScheduledTaskAction -Execute "conhost.exe" `
+    -Argument "--headless `"$ps`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
+  # it keeps running; the repetition only starts it again when it has ended
+  $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 7
+  $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+  New-ScheduledTask -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
+    -Description "AHSnapshot: $TaskVersion to $ShareDir\raw, and updates the addon from $ShareDir\dist."
+}
+
+function Update-Task {
+  # a task set up before -Watch existed runs the script every 30 minutes: replace it, once
+  if ($Watch -or -not $PSCommandPath -or [IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($InstallPath)) { return }
+  if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) { return }
+  $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  if (-not $task -or ([string]$task.Description).Contains($TaskVersion)) { return }
+  try {
+    Register-ScheduledTask -TaskName $TaskName -InputObject (New-UploadTask) -Force | Out-Null
+    Write-Output "updated    scheduled task '$TaskName': it now $TaskVersion"
+    $Run.Updates += "scheduled task now $TaskVersion"
+  } catch {
+    Write-Output "update     scheduled task not changed: $($_.Exception.Message)"
+    $Run.Errors += "scheduled task not changed (run -Install once): $($_.Exception.Message)"
+  }
+}
+
+# --------------------------------------------------------------------------- a run, and watching
+
+function Invoke-Run {
+  # one full run: copy, update, status. Returns the copy's error, if any
+  $Run.Found = 0; $Run.Copied = 0; $Run.Updates = @(); $Run.Errors = @(); $Run.Manifest = $null
+  $script:CopyFailure = $null
+  try { Copy-GameFiles } catch {
+    $script:CopyFailure = $_
+    $Run.Errors += "copy: $($_.Exception.Message)"
+  }
+  Update-FromShare
+  Update-Task
+  Write-Status
+}
+
+function Get-GameStamp {
+  # changes whenever the game has written one of the files
+  $all = foreach ($root in $WowDir) {
+    if (Test-Path -LiteralPath $root) {
+      Get-ChildItem -Path (Join-Path $root "*\WTF\Account\*\SavedVariables\AHSnapshot.lua") -ErrorAction SilentlyContinue |
+        ForEach-Object { "{0}|{1}|{2}" -f $_.FullName, $_.Length, $_.LastWriteTimeUtc.Ticks }
+    }
+  }
+  @($all) -join ";"
+}
+
+function Get-DistStamp {
+  try { (Get-Item -LiteralPath (Join-Path $ShareDir "dist\manifest.json")).LastWriteTimeUtc.Ticks } catch { 0 }
+}
+
+function Watch-GameFiles {
+  $mine = if ($PSCommandPath) { Get-Sha256 $PSCommandPath }
+  $began = Get-Date
+  $done = Get-GameStamp; $dist = Get-DistStamp
+  Invoke-Run
+  $before = $done; $nextRun = (Get-Date).AddMinutes($Minutes); $tick = 0; $retry = $false
+  while (-not $WatchSeconds -or ((Get-Date) - $began).TotalSeconds -lt $WatchSeconds) {
+    if ($mine -and (Test-Path -LiteralPath $PSCommandPath) -and (Get-Sha256 $PSCommandPath) -ne $mine) { return }
+    Start-Sleep -Seconds 3
+    $tick++
+    $now = Get-GameStamp
+    $saved = $now -ne $done -and $now -eq $before      # changed, and no longer being written
+    $before = $now
+    $news = $false
+    if ($tick % 5 -eq 0) { $d = Get-DistStamp; $news = $d -ne 0 -and $d -ne $dist }
+    if ($saved -or $news -or (Get-Date) -ge $nextRun -or ($retry -and $tick % 20 -eq 0)) {
+      $dist = Get-DistStamp
+      Invoke-Run
+      $retry = $null -ne $script:CopyFailure           # the share was away: once a minute until it is back
+      if (-not $retry) { $done = $now }
+      $nextRun = (Get-Date).AddMinutes($Minutes)
+    }
+  }
+}
+
 # --------------------------------------------------------------------------- self-test
 
 if ($SelfTest) {
   # load everything above, check the parameters, copy nothing
-  foreach ($f in "Copy-GameFiles", "Read-Manifest", "Update-FromShare", "Write-Status", "Test-Candidate") {
+  foreach ($f in "Watch-GameFiles", "Invoke-Run", "Copy-GameFiles", "Read-Manifest", "Update-FromShare", "Write-Status", "Test-Candidate") {
     if (-not (Get-Command $f -CommandType Function -ErrorAction SilentlyContinue)) { throw "self-test: $f is missing" }
   }
   if ($Minutes -lt 1) { throw "self-test: -Minutes must be at least 1" }
   if (-not $InstallPath -or @($WowDir).Count -eq 0) { throw "self-test: -InstallPath and -WowDir must not be empty" }
+  if ($PSVersionTable.PSEdition -ne "Core") { $null = New-UploadTask }     # built, not registered
   Write-Output "self-test ok"
   exit 0
 }
@@ -367,30 +468,10 @@ if ($Install) {
     Copy-Item -LiteralPath $script -Destination $InstallPath -Force
     Write-Output "Copied this script to $InstallPath"
   }
-  $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
-  $wow = ($WowDir | ForEach-Object { & $q $_ }) -join ","
-  $command = "& $(& $q $InstallPath) -ShareDir $(& $q $ShareDir) -WowDir $wow -InstallPath $(& $q $InstallPath)"
-  if ($NoUpdate) { $command += " -NoUpdate" }
-  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-  $ps = Join-Path $PSHOME "powershell.exe"
-  # conhost --headless runs PowerShell with no window at all, so a full-screen game keeps focus
-  $action = New-ScheduledTaskAction -Execute "conhost.exe" `
-    -Argument "--headless `"$ps`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
-  $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $Minutes)
-  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
-  $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
   # -Force replaces an existing task of the same name, so -Install can be run again safely
-  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
-    -Principal $principal -Description "Copies AHSnapshot.lua to $ShareDir\raw every $Minutes minutes and updates the addon from $ShareDir\dist." -Force | Out-Null
-  Write-Output "Scheduled task '$TaskName' runs $InstallPath every $Minutes minutes. Running once now:"
+  Register-ScheduledTask -TaskName $TaskName -InputObject (New-UploadTask) -Force | Out-Null
+  Write-Output "Scheduled task '$TaskName' $TaskVersion. Running once now:"
 }
 
-$failure = $null
-try { Copy-GameFiles } catch {
-  $failure = $_
-  $Run.Errors += "copy: $($_.Exception.Message)"
-}
-Update-FromShare
-Write-Status
-if ($failure) { throw $failure }
+if ($Watch) { Watch-GameFiles } else { Invoke-Run }
+if ($script:CopyFailure -and -not $Watch) { throw $script:CopyFailure }
