@@ -3,6 +3,13 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (18:30): vendor-price alert withdrawn, addon 0.9.1
+
+- **The alert was wrong and cost about 20 g.** It called Blinding Powder a sure profit because its item data has a vendor price of 1s 25c, but no vendor buys it. The value from `GetItemInfo` is not proof that an item can be sold to a vendor.
+- Removed from the addon (0.9.1). The deal finder's vendor rule, which let such deals skip other checks, is off unless `--vendor` is given.
+- The vendor price is still used for auction deposits, where it matched the game on Dark Iron Ore (5s). Blinding Powder's own deposit should be read off the Sell tab before listing.
+- Rule from now on: nothing is called risk-free until one unit has been tried in the game.
+
 ## 2026-12-21 (late): dashboard, in-game buy list, addon 0.9.0
 
 - **Dashboard** (`analyzer/ahsnap/dashboard.html` and `plan_html.py`): upload commands to copy, the trading week, what to do now, holdings, price history of every plan item (8 days by the hour, 6 weeks by the day, usual week), the weekend basket, latest trades and each PC's last upload. Prices are written as in the game (10s 66c), limits rounded down.
@@ -25,7 +32,7 @@ work can resume from any machine.
   - The quick trades were tested only on 12-17 to 12-21, right after the hotfix: one more reason to keep them on trial.
   - Bear Bruscitti differs: lowest Saturday and Sunday on average, dearest Sunday 16:00 to Monday 16:00, with spikes of a few hours on weekend evenings.
 - **Search with fees** (a separate study of 646 items): 33 new swing items chosen on US houses made about +21% a trade on EU houses, random ones -6%, all in the same week. Two of its rules are in the plan now: 15% margin, and nothing with more than 6 days of stock. The new items are not added until they are tested on a new week.
-- **Under vendor price:** Blinding Powder (vendor 1s 25c) was on sale for less in 21 of 54 of our scans, worth 2-16 g each time since 12-19. Addon 0.8.0 reports such items right after a scan.
+- **Under vendor price (wrong, see 18:30 above: vendors don't buy it):** Blinding Powder (vendor 1s 25c) was on sale for less in 21 of 54 of our scans, worth 2-16 g each time since 12-19. Addon 0.8.0 reports such items right after a scan.
 - **Phone alerts:** the hub's `ahs-plan-push.timer` now runs `fetch` and `plan --alert` at 09:35 and hourly from 10:05 to 23:05 Pacific, in place of the 09:05 notice. Don't run `plan --alert` by hand: it marks that day's items as announced.
 - **PvP check:** in the newest scan, 78% of 20,266 items have exactly the feed's cheapest price for house 110; the three other US houses match 0-2%.
 - **Next:** the first real test of the weekly trade is last Saturday's list (`plan --at "2026-12-19 11:10" --gold 300`) against the prices of 12-22 to 12-24. Then the basket of 12-25/26.

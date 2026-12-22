@@ -349,7 +349,9 @@ def part3(tmp: Path) -> None:
         check(d.usual == 48.75 * G, "R4: usual = lower quartile of the per-day cheapest prices (48, 49, 50, 51g -> 48.75g)")
         check(d.resale == 48.75 * G * HAIRCUT and abs(d.profit - (48.75 * G * HAIRCUT * 0.95 - 15 * G)) < 1,
               "haircut: thin items relist at 85% of the usual price, and profit follows")
-        check(d.vendor == 1 * G and not d.vendor_safe, "R7: vendor price below the buy price is not vendor-safe")
+    marked = {d.key: d for d in deals.find_deals(conn, deals.Settings(vendor=True))}
+    check(marked["103"].vendor == 1 * G and not marked["103"].vendor_safe,
+          "R7: vendor price below the buy price is not vendor-safe")
     full = {d.key: d for d in deals.find_deals(conn, deals.Settings(thin_resale=1.0))}
     check(full.get("103") is not None and full["103"].resale == 48.75 * G, "--thin-resale 1 turns the haircut off")
 
@@ -371,10 +373,11 @@ def part3(tmp: Path) -> None:
     short = {d.key: d for d in deals.find_deals(conn, deals.Settings(thin_history_seconds=None))}
     check("110" in short and short["110"].usual == 81 * G, "R9: with 14 days only, the 81g asks set the usual price")
 
-    d = found.get("106")
+    d = marked.get("106")
     check(d is not None and d.vendor == 50 * S and d.vendor_safe and d.evidence.endswith("vendor"),
           f"R7: deal at or below the vendor price is vendor-safe (got {d and d.evidence!r})")
-    check(deals.find_deals(conn, deals.Settings(vendor=False))[0].vendor is None, "R7: --no-vendor leaves it out")
+    check(all(d.vendor is None and "vendor" not in d.evidence for d in found.values()),
+          "R7: off by default, since a vendor price in the data does not mean a vendor buys the item")
 
     d = found.get("107")
     check(d is not None and d.method == "sold" and d.sold_early == 16 and d.sell_rate == 0.5,

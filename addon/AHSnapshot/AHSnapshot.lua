@@ -59,7 +59,8 @@
 -- MAX_MISSING_RATIO of the auctions are unreadable or more than MAX_NO_BUYOUT_RATIO are bid-only.
 --
 -- items[key].v (since 0.5.0) is the vendor sell price of one unit in copper, from the 11th
--- value of GetItemInfo. It belongs to the item ID, so every suffix of an item gets the same
+-- value of GetItemInfo. It is only a number in the item's data: some items have one although no
+-- vendor buys them (Blinding Powder does), so never treat it as money you can get. It belongs to the item ID, so every suffix of an item gets the same
 -- value. 0 means vendors pay nothing for it; the field is absent while it is unknown.
 --
 -- snapshot.listings (since 0.5.0) holds every auction of a thin single-unit item: an item key
@@ -103,7 +104,6 @@ local MAX_NO_BUYOUT_RATIO = 0.05   -- or bid-only (normal scans have a few dozen
 local LISTING_MAX_AUCTIONS = 6
 local LISTING_MIN_BUYOUT   = 5000  -- 50 silver
 
-local FLOOR_MIN_PROFIT = 5000      -- report items on sale under their vendor price from 50 silver in all
 local PACK_CHUNK = 50000           -- characters per string of a packed table, see PACKED above
 local MAX_TRADES = 2000            -- own trades kept in the game file
 
@@ -436,24 +436,6 @@ local function Summarize(bucket)
     Round(bucket[2 * order[n] - 1]))
 end
 
--- What buying every unit priced under the vendor's price and selling it to a vendor would bring:
--- { key, units, cost, vendor, dearest, profit } in copper, or nil when it is under FLOOR_MIN_PROFIT.
-local function BelowVendor(key, bucket)
-  local vendor = VendorPrice(tonumber(key:match("^%d+")))
-  if not vendor or vendor <= 0 then return nil end
-  local units, cost, dearest = 0, 0, 0
-  for i = 1, #bucket, 2 do
-    if bucket[i] < vendor then
-      units = units + bucket[i + 1]
-      cost = cost + bucket[i] * bucket[i + 1]
-      dearest = max(dearest, bucket[i])
-    end
-  end
-  local profit = units * vendor - cost
-  if profit < FLOOR_MIN_PROFIT then return nil end
-  return { key = key, units = units, cost = cost, vendor = vendor, dearest = dearest, profit = profit }
-end
-
 ---------------------------------------------------------------------------
 -- Buy list
 ---------------------------------------------------------------------------
@@ -628,7 +610,6 @@ local function Finalize(state)
   state.phase = "saving"
   UpdateButton()
   local out, listings, count, index = {}, {}, 0, 1
-  local floors = {}
   local offers = {}
   local function Step()
     if scan ~= state then return end
@@ -638,7 +619,6 @@ local function Finalize(state)
       local bucket = state.buckets[key]
       out[key] = Summarize(bucket)
       listings[key] = EncodeListings(bucket, state.bands[key])
-      floors[#floors + 1] = BelowVendor(key, bucket)
       local fine, offer = pcall(PlanOffer, key, bucket)      -- a damaged plan file must not cost the scan
       if fine then offers[key] = offer end
       count = count + 1
@@ -674,16 +654,8 @@ local function Finalize(state)
     }
     Finish(snapshot, format("Saved snapshot #%d: %d auctions, %d items. Stored on logout or /reload.",
       #db.snapshots + 1, state.auctions, count))
-    table.sort(floors, function(a, b) return a.profit > b.profit end)
-    local shown, problem = pcall(ShowBuys, offers, floors)   -- the scan is saved already; never undo that
+    local shown, problem = pcall(ShowBuys, offers)   -- the scan is saved already; never undo that
     if not shown then Print("Could not show the buy list: " .. tostring(problem)) end
-    for i = 1, math.min(3, #floors) do
-      local f = floors[i]
-      local entry = db.items[f.key]
-      Print(format("|cffffd100Under vendor price:|r %s, %d units up to %s each (vendors pay %s): %.2fg profit for %.2fg.",
-        entry and entry.n or ("item " .. f.key), f.units, Silver(f.dearest), Silver(f.vendor),
-        f.profit / 10000, f.cost / 10000))
-    end
   end
   Step()
 end
@@ -1121,7 +1093,7 @@ local function ItemName(key)
 end
 
 -- Report what is worth buying after a scan: in chat, and in the panel while the window is open.
-function ShowBuys(offers, floors)
+function ShowBuys(offers)
   if not db.settings.buyList then
     if buyFrame then buyFrame:Hide() end
     return
@@ -1139,11 +1111,6 @@ function ShowBuys(offers, floors)
       ItemName(offer.key), offer.wanted, Silver(plan.limit), tail) }
   end
   if #list > 5 then Print(format("...and %d more on the list next to the auction house.", #list - 5)) end
-  for i = 1, math.min(3, #floors) do
-    local f = floors[i]
-    lines[#lines + 1] = { name = ItemName(f.key), text = format("|cffffd100%s|r\nunder vendor price: %d at %s or less, %.2fg profit",
-      ItemName(f.key), f.units, Silver(f.dearest), f.profit / 10000) }
-  end
   if not ahOpen or not EnsureBuyFrame() then return end
   if #lines == 0 then
     buyFrame:Hide()

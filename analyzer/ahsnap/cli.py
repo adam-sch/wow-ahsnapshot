@@ -614,7 +614,7 @@ def _deal_settings(args) -> deals.Settings:
         thin_quantile=on(args.thin_quantile / 100), thin_stale_seconds=on(int(args.thin_stale * 3600)),
         max_no_buyout=on(args.broken / 100), max_clear_gap=on(int(args.clear_gap * 3600)),
         require_cleared=args.require_cleared and not args.unproven, cap_cleared=args.cap_cleared,
-        family_ratio=on(args.family), premium_min_items=args.premium_items, vendor=not args.no_vendor,
+        family_ratio=on(args.family), premium_min_items=args.premium_items, vendor=args.vendor and not args.no_vendor,
         listings=not args.no_listings, next_max=not args.no_other_listing, thin_resale=args.thin_resale)
     return deals.loose(cfg) if args.loose else cfg
 
@@ -1085,7 +1085,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--thin-resale", type=float, default=0.85,
                    help="relist thin items at this share of the usual price, or at the next listing up if "
                         "that's lower; 1 = off (default: %(default)s)")
-    r.add_argument("--no-vendor", action="store_true", help="don't look up vendor sell prices")
+    r.add_argument("--vendor", action="store_true",
+                   help="mark deals at or under the vendor price in the item's data; some of those items can't be "
+                        "sold to a vendor at all, so check in the game first")
+    r.add_argument("--no-vendor", action="store_true", help=argparse.SUPPRESS)
     r.add_argument("--no-listings", action="store_true",
                    help="ignore recorded individual listings (sell-through of thin items)")
     s.set_defaults(func=cmd_deals)

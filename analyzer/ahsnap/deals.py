@@ -38,8 +38,9 @@ Settings field; `loose()` turns them all off and gives the original finder:
                median, over items, of that suffix's cheapest price divided by its item's median
                over all suffixes (1.0 for suffixes seen on fewer than `premium_min_items`
                items). Both come from the good scans in the thin look-back window.
-  R7 vendor    Deals whose buy price is at or below the vendor sell price are vendor-safe:
-               selling to a vendor takes no cut, so they can't lose money.
+  R7 vendor    Off unless asked for. Marks deals whose buy price is at or below the vendor price
+               in the item's data. That is no guarantee: some items have a vendor price although
+               no vendor buys them (Blinding Powder), so check in the game first.
   R8 listings  Where individual listings were recorded, a listing that vanished before it could
                have expired sold early. A thin item with at least `min_sold_early` such sales
                uses their median as its usual price, in place of R4 to R6.
@@ -113,7 +114,7 @@ class Deal:
 
     @property
     def vendor_safe(self) -> bool:
-        """Every unit to buy costs no more than a vendor pays for it."""
+        """Every unit to buy costs no more than the vendor price in the item's data (see R7: not proof)."""
         return self.vendor is not None and self.buy_at <= self.vendor
 
     @property
@@ -166,7 +167,7 @@ class Settings:
     family_ratio: float | None = 1.5            # R6: cap at this times the family reference
     family_min: int = 2                         # R6: other suffixes with enough history needed for a reference
     premium_min_items: int = 5                  # R6: items a suffix must be seen on for its own premium
-    vendor: bool = True                         # R7
+    vendor: bool = False                        # R7
     listings: bool = True                       # R8
     min_sold_early: int = 2                     # R8
     # R8: (time-left band, seconds): a listing in that band can't expire sooner than this.

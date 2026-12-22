@@ -41,8 +41,6 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 
 **Your own trades** (0.7.0 and later): the addon notes what you buy and post at the auction house, and each sale when you take its money from the mail. It only watches: it never buys, posts or takes mail. `ahs.py trades` and `ahs.py plan` use the records. They are kept when you clear snapshots.
 
-**Under vendor price** (0.8.0 and later): after each scan, the addon names items on sale for less than a vendor pays, when buying them all and selling them to a vendor would bring 50 silver or more. Check the vendor price in the item's tooltip and the price in the auction house first.
-
 **Update to 0.7.0 before collecting many scans.** The game can't load an addon file with more than 262,144 different values. It then starts with an empty file and overwrites the full one. Versions before 0.7.0 reached that after about 13 to 15 scans. 0.7.0 stores each scan as a few long strings and repacks older scans at login.
 
 **What's stored per snapshot:** time, realm, your faction, which auction house it was (Alliance, Horde, or Neutral for the goblin houses in Booty Bay, Gadgetzan and Everlook), the zone and auctioneer, and for each item: number of auctions, total quantity, and unit buyout prices (min, 10th/25th/50th percentile weighted by quantity, max).
@@ -109,7 +107,7 @@ Deal finder: listings in your newest snapshot that are well below the item's usu
 - Resale is 85% of the usual price (`--thin-resale`), or just under the next listing up if that's lower.
 - Plain item IDs of random-suffix items are skipped: they pool listings whose suffix hadn't loaded yet (`--keep-pooled` keeps them).
 
-The **evidence** column says what backs each deal: days seen, cheapest listings that went by the next scan without reappearing at the same price (`N clr`), listings that went before they could have expired (`sold N`, from addon 0.5.0 data), and `vendor` when a vendor pays at least the buy price. A line under the table counts what each check cast out. `--loose` turns every check off, which gives the original deal finder for comparison.
+The **evidence** column says what backs each deal: days seen, cheapest listings that went by the next scan without reappearing at the same price (`N clr`), listings that went before they could have expired (`sold N`, from addon 0.5.0 data), and, with `--vendor`, `vendor` when the vendor price in the item's data is at least the buy price (some such items can't be sold to a vendor at all, so check first). A line under the table counts what each check cast out. `--loose` turns every check off, which gives the original deal finder for comparison.
 
 ```bash
 python ahs.py deals --backtest
@@ -277,7 +275,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Items load late, bid-only auctions, nonexistent items, and suffix gear are handled.
 - Percentiles match an independent calculation.
 - Purchases, posts and sales are recorded once each, also when the server is slow or a mail is taken twice.
-- Items on sale under their vendor price, or at or under the plan's limits, are reported.
+- Items on sale at or under the plan's limits are reported.
 - Scans saved by older versions are repacked at login into a file the game can load.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.
