@@ -346,11 +346,25 @@ def main() -> int:
     data = plan_html.page_data(conn, p)
     first = data["items"][0]
     check(data["title"] == "Buy Winterfall Firewater now" and first["action"] == "BUY"
-          and first["limit"] == 10000 and first["pts"][-1][0] <= data["at"] and len(first["pts"]) > 90,
+          and first["limit"] == 10000 and first["t"][-1] <= data["at"] and len(first["t"]) == len(first["p"]),
           "page: the title says what to buy, buys come first, prices up to the plan's time")
+    check(first["t"][0] <= int(start.timestamp()) and len({datetime.fromtimestamp(t, TZ).weekday() for t in first["t"]}) == 7,
+          "page: a full week of hourly prices, every weekday in it")
     check(page.startswith("<!DOCTYPE html>") and "__DATA__" not in page and "umbralmarket.com/forever" in page
-          and "http" not in page.split("<script>")[1].replace("http://www.w3.org/2000/svg", "").replace(umbral.CREDIT, ""),
-          "page: exported next to plan.txt, credited, and loads nothing from outside")
+          and "http" not in page.split("<script>")[1].replace("http://www.w3.org/2000/svg", "").replace(umbral.CREDIT, "")
+          .replace("https:", ""), "page: exported next to plan.txt, credited, and loads nothing from outside")
+    store.import_trades(conn, [f"1|{int(at.timestamp()) - 7200}|B|13934|10|15000|",
+                               f"2|{int(at.timestamp()) - 3600}|P|13934|4|2000|3"])
+    conn.execute("INSERT OR REPLACE INTO items(key, item_id, name) VALUES ('13934', 13934, 'Steak </script>')")
+    conn.execute("INSERT INTO ext_hourly VALUES ('umbral','us',?,'13934',?,1800,1900,1900,50)", (HOUSE, int(at.timestamp()) - 1800))
+    own_data = plan_html.page_data(conn, plan.make_plan(conn, at=at), {"commands": [{"name": "x", "how": "y", "text": "z"}]})
+    h = own_data["holdings"][0]
+    check(h["key"] == "13934" and h["units"] == 10 and h["listed"] == 4 and round(h["gain"]) == round((1800 * 0.95 - 1500) * 10)
+          and own_data["trades"][0]["kind"] == "P" and own_data["commands"][0]["text"] == "z",
+          "page: holdings outside the plan are shown at the cheapest price less the cut")
+    check("Steak </script>" not in plan_html.render(conn, plan.make_plan(conn, at=at)), "page: names cannot break out of the script")
+    conn.execute("DELETE FROM trades")
+    conn.commit()
 
     print("cli")
     out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "a.sqlite"),

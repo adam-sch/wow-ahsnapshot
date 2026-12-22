@@ -158,7 +158,7 @@ def _export_plan(conn, folder: Path) -> None:
     try:
         target.parent.mkdir(exist_ok=True)
         p = plan.make_plan(conn, gold=_plan_gold())
-        for path, text in ((target, plan.render(p) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, p))):
+        for path, text in ((target, plan.render(p) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, p, _page_extras(folder)))):
             tmp = path.with_name(f"{path.name}.{socket.gethostname()}.tmp")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, path)
@@ -211,7 +211,8 @@ def cmd_fetch(args, conn):
                 print("  daily history: " + ("unchanged since the last download" if n is None else
                                              f"{n:,} item-days written ({time.monotonic() - t:.1f} s)"))
         # the plan's items (read from the Alliance house) get an hourly history with --history too
-        extra = [k for k in plan.keys()] if args.history and r.spec.faction == "alliance" else []
+        extra = (list(dict.fromkeys(plan.keys() + plan_html.held_keys(conn, int(time.time()))))
+                 if args.history and r.spec.faction == "alliance" else [])
         if args.hourly_items > 0 or extra:
             t = time.monotonic()
             keys = umbral.liquid_items(conn, r.spec.region, r.house_id, args.hourly_items)
@@ -288,6 +289,30 @@ def cmd_push(args, conn):
           "is safe whenever you want to shrink the game file.")
 
 
+def _page_extras(folder: Path | None) -> dict:
+    """What the dashboard shows besides prices: the upload commands and each PC's last upload."""
+    extras: dict = {}
+    share = sync.load_config().get("share_windows")
+    if share:
+        run = f'powershell -ExecutionPolicy Bypass -File "{share}\\dist\\ahs-upload.ps1" -ShareDir "{share}"'
+        extras["commands"] = [
+            {"name": "Send my scans", "text": run,
+             "how": "In game, type /reload. Then paste this in PowerShell (a normal window, not as administrator)."},
+            {"name": "First time on a PC or Windows user", "text": run + " -Install",
+             "how": "Once for each Windows user. It uploads every 30 minutes from then on and keeps the addon up to date."},
+            {"name": "Reload the game", "text": "/reload", "how": "Paste in the game's chat, so it writes your scans and trades to disk."}]
+    if folder and not sync.folder_problem(folder):
+        try:
+            r = sync.read_pc_status(folder)
+        except OSError:
+            return extras
+        extras["pcs"] = [{"name": f"{p.computer} · {p.user}", "last": int(p.last_run.timestamp()) if p.last_run else None,
+                          "addon": p.addon_version, "ok": bool(p.addon_version) and p.addon_version == r.dist_version}
+                         for p in sorted(r.pcs, key=lambda p: (p.computer, p.user))]
+        extras["pcs"] += [{"name": name, "last": None, "addon": None, "ok": False} for name in r.no_status]
+    return extras
+
+
 def _plan_gold(asked: float | None = None) -> float:
     return asked if asked is not None else float(sync.load_config().get("plan_gold") or 600)
 
@@ -313,7 +338,7 @@ def cmd_plan(args, conn):
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     if args.html:
-        Path(args.html).write_text(plan_html.render(conn, p), encoding="utf-8")
+        Path(args.html).write_text(plan_html.render(conn, p, _page_extras(sync.sync_dir())), encoding="utf-8")
 
 
 def cmd_trades(args, conn):
@@ -410,6 +435,12 @@ def cmd_config(args, conn):
             cfg["plan_export"] = True
         else:
             cfg.pop("plan_export", None)
+        sync.save_config(cfg)
+    if args.share_windows is not None:
+        if args.share_windows:
+            cfg["share_windows"] = args.share_windows.rstrip("\\")
+        else:
+            cfg.pop("share_windows", None)
         sync.save_config(cfg)
     if args.plan_gold is not None:
         if args.plan_gold > 0:
@@ -936,6 +967,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "them ('' or off to turn it off)")
     s.add_argument("--plan-export", type=_on_off, metavar="on|off",
                    help="'import' also writes the trading plan to <shared folder>/exports/plan.txt")
+    s.add_argument("--share-windows", metavar="PATH",
+                   help=r"the shared folder as Windows PCs see it, e.g. \\nas\share\AHSnapshot: the dashboard "
+                        "then shows the upload commands to copy ('' to unset)")
     s.add_argument("--plan-gold", type=float, metavar="G",
                    help="gold the plan may use in all, stock included (0 to unset; default 600)")
     s.set_defaults(func=cmd_config)
