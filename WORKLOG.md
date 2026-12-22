@@ -12,6 +12,7 @@ work can resume from any machine.
   - Buying on Monday for Wednesday is close to a coin flip (+3%), on Tuesday it loses.
   - Doubts: four weekends that share patches and a young economy; the weekdays were found in the same data; Christmas weekend is next.
   - Hotfix check: the 12-17 hotfix halved consumable prices (-48% on 12-21 against 12-01 to 12-14). The weekday pattern is there without that week too (this house, before 12-17: Sat -13%, Tue +4%, Wed +7%). The four basket weekends were bought before it. Two of them (11-28, 12-05) fell in a price boom; the calmer two gave about 0-20% on most houses, so expect that.
+  - Recent weeks count more: the economy was new in November and is settling. The latest full weekend (12-12) made +6% to +21% over the 8 houses when sold on Tuesday or Wednesday, +13% and +6% on this one. Weight later studies by recency, for example a half-life of one week.
   - The quick trades were tested only on 12-17 to 12-21, right after the hotfix: one more reason to keep them on trial.
   - Bear Bruscitti differs: lowest Saturday and Sunday on average, dearest Sunday 16:00 to Monday 16:00, with spikes of a few hours on weekend evenings.
 - **Search with fees** (a separate study of 646 items): 33 new swing items chosen on US houses made about +21% a trade on EU houses, random ones -6%, all in the same week. Two of its rules are in the plan now: 15% margin, and nothing with more than 6 days of stock. The new items are not added until they are tested on a new week.

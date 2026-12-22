@@ -48,7 +48,7 @@ CUT = 0.05                         # faction auction house cut on a sale
 SALES_SHARE = 0.30                 # never plan to sell more than this share of a day's sales
 STALE_AFTER = 3 * 3600             # a price older than this is reported as stale
 TRADING_HOURS = tuple(range(9, 24))     # the hours the player can buy and post (from 09:30 to midnight)
-TRIAL = ("The weekly trade rests on four weekends of prices. The quick trades are on trial: their items were "
+TRIAL = ("The weekly trade rests on four weekends of prices, two of them in the early boom: count on the latest one. The quick trades are on trial: their items were "
          "chosen and tested on the same week. Keep amounts small.")
 MIN_ALERT_G = 5                    # don't send an alert for a purchase smaller than this
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -146,7 +146,7 @@ TRADES: tuple[Trade, ...] = (
           note="smelting paid in 93% of hours, by about 0.05 g a bar"),
 ) + tuple(
     Trade(f"weekly_{key}", "weekly", name, (Item(key, name, 10 ** 6),), 0, (), (),
-          note="raid consumables, bought at the weekend and sold midweek: a mixed basket gained in 31 of 32 tests")
+          note="raid consumables, weekend to midweek: the latest tested weekend (12-12) made +6% to +21% on 8 houses")
     for key, name in WEEKLY) + tuple(
     Trade(f"swing_{key}", "swing", name, (Item(key, name, 10 ** 6),), SWING_BUDGET_G, TRADING_HOURS, TRADING_HOURS,
           note=f"on 7 other houses: {buys} buys, {sold}% sold within 36 h, {gain:+d}% on average after fees")
