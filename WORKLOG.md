@@ -3,6 +3,14 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (19:00): the weekly trade was not what it looked like; checks before buying
+
+- **Hotfix notes read for the first time.** Raids opened about 12-09. On 12-11 stat elixirs went from 30 minutes to 1 hour and most raid consumables got cheaper recipes; on 12-17 herb nodes began to give twice as much. The 19 weekend items stood at 0.52 of their 12-08 price on 11-28, 1.13 on 12-10, 0.71 on 12-12 and 0.44 on 12-19.
+- **So "31 of 32" baskets does not show a weekly rhythm:** three weekends lie in the climb to the raid opening, one in the rebound after a hotfix. The trade is on trial, and the plan buys only after a weekend that would have paid (3% or more after fees). First verdict: Thursday 12-24, 16:00, on the basket of 12-18/19.
+- **New checks:** no buying under 70% of the 3-day median, nor within a week of a hotfix that names the item; `ahs.py hotfixes`, read during `import`, on the dashboard and as a phone alert. The addon is 0.9.2.
+- A review found that a crash after the last import could still show as a BUY in the game: the addon now compares each offer with the 3-day price itself and prints CHECK FIRST. An edit had also broken the dashboard's script unnoticed, so `tests/page_test.py` now opens it in a real browser.
+- **`docs/GAME-FACTS.md`** lists what the plan assumes about the game and how each fact is known. Proven: the 5% cut (7 sales), the 24 hour deposit (one item), the PvP price feed. Still to be read in the game: the 8 hour deposit, a deposit without vendor price (Firewater), what Smelt Dark Iron requires, when a recorded listing really ends.
+
 ## 2026-12-21 (18:30): vendor-price alert withdrawn, addon 0.9.1
 
 - **The alert was wrong and cost about 20 g.** It called Blinding Powder a sure profit because its item data has a vendor price of 1s 25c, but no vendor buys it. The value from `GetItemInfo` is not proof that an item can be sold to a vendor.

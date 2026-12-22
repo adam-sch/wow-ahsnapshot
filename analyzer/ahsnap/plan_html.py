@@ -10,9 +10,9 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import ledger, umbral
+from . import hotfixes, ledger, umbral
 from .plan import (ACTIVE, CUT, TRIAL, WEEKLY_BUY, WEEKLY_SELL, Line, Plan, SPIKE_PEAK_HOURS, _next_slot, _points,
-                   break_even, to_list)
+                   break_even, to_list, weekend_text)
 
 HOURLY_DAYS = 8                    # a full week of hourly prices, however late in the day it is
 DAILY_DAYS = 45
@@ -35,7 +35,7 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
                 "key": ln.key, "name": ln.name, "action": ln.action, "now": ln.now_price,
                 "limit": None if sells else ln.buy_limit,
                 "list": None if tp.trade.kind == "smelt" and not sells else ln.list_price,
-                "units": ln.units, "held": ln.held, "listed": ln.listed, "cost": ln.unit_cost, "even": break_even(ln),
+                "units": ln.units, "blocked": ln.blocked, "held": ln.held, "listed": ln.listed, "cost": ln.unit_cost, "even": break_even(ln),
                 "hours": ln.hours, "deposit": to_list(ln) * ln.deposit, "toList": to_list(ln), "gain": _gain(ln), "reason": ln.reason,
                 "kind": tp.trade.kind, "nextList": tp.next_list, "note": tp.trade.note if ln.action != "SKIP" else ""}
     held = _holdings(conn, at, items)
@@ -57,6 +57,9 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
             "buySlots": {d: [h.start, h.stop] for d, h in WEEKLY_BUY.items()},
             "sellSlots": {d: [h.start, h.stop] for d, h in WEEKLY_SELL.items()},
             "rush": [SPIKE_PEAK_HOURS[0], SPIKE_PEAK_HOURS[-1] + 1],
+            "notesOld": plan.notes_old, "weekendTest": weekend_text(plan.weekend), "weekendOk": bool(plan.weekend and plan.weekend.passed),
+            "hotfixes": [{k: n[k] for k in ("day", "line", "named")} for n in sorted(hotfixes.touching(
+                conn, [i["name"] for i in order], plan.at.date()), key=lambda n: (n["day"], n["named"]), reverse=True)[:12]],
             "items": order, "holdings": held, "trades": _trades(conn, at), "credit": umbral.CREDIT,
             "commands": [], "pcs": []} | (extras or {})
 

@@ -588,7 +588,7 @@ def buy_list_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -
         frame = lua.globals().AHSnapshotBuyList
         return ([x for x in sim.log.values() if "BUY|r" in x], frame if frame and frame.visible else None, lua, sim)
 
-    plan = ("AHSnapshotPlanData = { made = NOW - 3600, seen = NOW - 90000, free = { weekly = 2000000, quick = 1000000 }, "
+    plan = ("AHSnapshotPlanData = { made = NOW - 3600, seen = NOW - 90000, free = { all = 3000000, weekly = 2000000, quick = 1000000 }, "
             'items = { [12820] = { limit = 13800, units = 50, pot = "quick", list = 16500, hours = 24%s } } }')
     buys, frame, lua, sim = run(plan % "")
     checks = [("units at or under the limit are reported, up to the plan's number, with what to list at",
@@ -607,6 +607,15 @@ def buy_list_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -
     _, _, _, sim = run("AHSnapshotPlanData = nil", setup="SIM.vendor[12820] = 99999")
     checks.append(("a price under the vendor price in the item's data is never offered as a deal",
                    not any("vendor" in x.lower() for x in sim.log.values())))
+    fell = (plan % "").replace("limit = 13800,", "limit = 13800, usual = 20000,")
+    buys, frame, lua, sim = run(fell)
+    checks.append(("most of the offer far under its usual price: no BUY, but a warning to find out why",
+                   not buys and frame is None and any("CHECK FIRST" in x and "Winterfall Firewater fell to 1g 30s 0c (usual 2g 0s 0c)"
+                                                      in x for x in sim.log.values())))
+    buys, _, _, sim = run((plan % "").replace("limit = 13800,", "limit = 13800, usual = 19000,"))
+    checks.append(("a few units far under it are still a buy", len(buys) == 1 and not any("CHECK FIRST" in x for x in sim.log.values())))
+    buys, _, _, _ = run((plan % "").replace("weekly = 2000000", "weekly = 0"))
+    checks.append(("an empty weekend pot does not stop quick buys", len(buys) == 1))
     for label, p in (("a plan over 36 h old gives no advice", (plan % "").replace("NOW - 3600", "NOW - 140000")),
                      ("before its buying window an item is not shown", plan % ", from = NOW + 5000, to = NOW + 9000"),
                      ("after its buying window neither", plan % ", from = NOW - 9000, to = NOW - 5000"),

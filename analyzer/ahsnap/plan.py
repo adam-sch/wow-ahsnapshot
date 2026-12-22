@@ -3,9 +3,9 @@
 The rules come from a study of the Alliance auction house of the US PvP Forever realms over
 the hourly and daily prices that umbral.py downloads (December 2026). Each trade is one of:
 
-- weekly:  raid consumables. They are cheapest from Friday evening to Saturday and dearest from
-           Tuesday evening to Thursday, when raids start again. Buy a wide spread of them under
-           their 3-day price, hold, and sell at the going price in midweek. See WEEKLY.
+- weekly:  raid consumables, bought from Friday evening to Saturday under their 3-day price and sold
+           at the going price from Tuesday evening to Thursday. Not proven (see WEEKLY): it buys
+           only when the weekend before would have made a profit.
 - swing:   items whose price swings every day or two. Buy at or under the usual night and morning
            price of the last 3 days, list straight away just under the usual daily
            high. Picked on one house and checked on three others, see SWINGS.
@@ -20,6 +20,9 @@ Molten Foundry. Parked trades are left out unless asked for (`plan --all`).
 
 Every trade counts the deposit (ledger.deposit). It is lost when a listing runs out, so a price has
 to leave its margin after one failed listing, and dear-to-list items go up for 8 hours, not 24.
+
+Nothing is bought while a price is far under its 3-day level or a hotfix of the last week names the
+item: a price that has just broken is not a bargain until the reason is known (docs/GAME-FACTS.md).
 
 Purchases are cut to the gold that is left after what you hold, best return first.
 
@@ -40,7 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import ledger, umbral
+from . import hotfixes, ledger, umbral
 
 PLAN_TZ = ZoneInfo("America/Los_Angeles")
 DAY_START_HOUR = 4                 # a trading day runs 04:00-03:59
@@ -48,8 +51,8 @@ CUT = 0.05                         # faction auction house cut on a sale
 SALES_SHARE = 0.30                 # never plan to sell more than this share of a day's sales
 STALE_AFTER = 3 * 3600             # a price older than this is reported as stale
 TRADING_HOURS = tuple(range(9, 24))     # the hours the player can buy and post (from 09:30 to midnight)
-TRIAL = ("The weekly trade rests on four weekends of prices, two of them in the early boom: count on the latest one. The quick trades are on trial: their items were "
-         "chosen and tested on the same week. Keep amounts small.")
+TRIAL = ("Nothing here is proven yet. The weekly trade buys only after a weekend that would have paid. The quick "
+         "trades were chosen and tested on the same week, right after a hotfix. Keep amounts small.")
 MIN_ALERT_G = 5                    # don't send an alert for a purchase smaller than this
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -106,6 +109,8 @@ SELL_ONLY = (("11370", "Dark Iron Ore"), ("250070", "Bear Bruscitti"))
 # below and Firewater, bought only under the 3-day price and with at most 6 days of stock, and sold on Wednesday and
 # Thursday, gained in 31 of 32 house-weeks (this house: +11%, +83%, +50%, +4%). Firewater is left to the
 # spike trade, so that one stack never gets two prices.
+# That record does not show a weekly rhythm: raids opened about 12-09, so three of the four weekends lie
+# in the climb before it, and the fourth in the rebound after the hotfix of 12-11. weekend_test() decides.
 WEEKLY = (
     ("13512", "Flask of Supreme Power"), ("13511", "Flask of Distilled Wisdom"),
     ("13510", "Flask of the Titans"), ("250341", "Greater Mageblood Elixir"), ("250337", "Elixir of the Owl"),
@@ -118,6 +123,10 @@ WEEKLY = (
 WEEKLY_BUY = {"Fri": range(16, 24), "Sat": range(9, 24)}                        # Pacific
 WEEKLY_SELL = {"Tue": range(16, 24), "Wed": range(9, 24), "Thu": range(9, 16)}
 WEEKLY_ITEM_SHARE = 0.10           # of the plan's gold, at most, in one consumable
+WEEKLY_SHARE = 0.50                # of the plan's gold, at most, in the weekly trade
+WEEKLY_PASS = 0.03                 # the last weekend's basket must have made this much after fees
+WEEKLY_MIN_ITEMS = 12              # of the basket, with prices for both its buying and selling hours
+CRASH = 0.70                       # under this share of its 3-day median, a price has broken: don't buy
 MAX_STOCK_DAYS = 6                 # do not buy what has more than this many days of sales on the market
 QUICK_SHARE = 0.40                 # of the plan's gold, at most, in the swing and spike trades (on trial)
 
@@ -146,7 +155,7 @@ TRADES: tuple[Trade, ...] = (
           note="smelting paid in 93% of hours, by about 0.05 g a bar"),
 ) + tuple(
     Trade(f"weekly_{key}", "weekly", name, (Item(key, name, 10 ** 6),), 0, (), (),
-          note="raid consumables, weekend to midweek: the latest tested weekend (12-12) made +6% to +21% on 8 houses")
+          note="on trial: raid opening and two hotfixes explain most of its past results")
     for key, name in WEEKLY) + tuple(
     Trade(f"swing_{key}", "swing", name, (Item(key, name, 10 ** 6),), SWING_BUDGET_G, TRADING_HOURS, TRADING_HOURS,
           note=f"on 7 other houses: {buys} buys, {sold}% sold within 36 h, {gain:+d}% on average after fees")
@@ -188,6 +197,8 @@ class Line:
     listed: int = 0                # of those, posted and still running
     hours: int = LONG_H            # how long to list for
     deposit: float = 0.0           # copper per unit for one such listing, lost if it does not sell
+    usual: float | None = None     # median market value of the last 3 days
+    blocked: str = ""              # why it is not to be bought, whatever its price
     lost: float = 0.0              # copper per held unit already lost to listings that ran out
     unit_cost: float | None = None # what those cost, copper per unit
     reason: str = ""
@@ -209,8 +220,11 @@ class Plan:
     gold: float
     held_g: float = 0.0            # gold in what you hold and its deposits, from your recorded trades
     other_g: float = 0.0           # the part of it in items outside the plan
+    weekend: "WeekendTest | None" = None
+    notes_old: bool = False        # Blizzard's hotfix notes were not read in the last day
     free_g: float = 0.0            # gold left for purchases before any the plan suggests now
     quick_g: float = 0.0           # the part of it the quick trades may use
+    weekly_g: float = 0.0          # the part of it the weekly trade may use
     trades: list[TradePlan] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)   # keys with too little data
 
@@ -329,6 +343,10 @@ def make_plan(conn: sqlite3.Connection, at: datetime | None = None, gold: float 
             if line.stale_hours is not None:
                 newest = max(newest, at_ts - int(line.stale_hours * 3600))
     plan.data_through = _local(newest) if newest else None
+    plan.weekend = weekend_test(conn, at)
+    read = hotfixes.checked(conn)
+    plan.notes_old = read is None or (at - read).total_seconds() > 86400
+    _guard(conn, plan, at_ts)
     # gold in things outside the plan is not free either
     shown = {ln.key for tp in plan.trades for ln in tp.lines}
     for key in ledger.traded_keys(conn, at_ts - ledger.MAX_AGE * 86400):
@@ -354,6 +372,78 @@ def _own(conn, line: Line, at_ts: int, hours: int, made_from=None) -> None:
     line.hours, line.deposit = hours, ledger.deposit(ledger.vendor_price(conn, line.key), hours)
 
 
+@dataclass
+class WeekendTest:
+    """What the weekly basket of a past weekend would have made: bought at the average market value of
+    its buying hours, sold at that of its selling hours, after the cut and one lost deposit an item."""
+    start: datetime                # its Friday 16:00
+    result: float | None           # average return over the items; None before any selling hour
+    items: int
+    done: bool                     # the selling hours are over
+
+    @property
+    def passed(self) -> bool:
+        return (self.done and self.result is not None and self.items >= WEEKLY_MIN_ITEMS
+                and self.result >= WEEKLY_PASS)
+
+
+def weekend_test(conn: sqlite3.Connection, at: datetime) -> WeekendTest | None:
+    """The test of the last weekend whose buying hours are over. Every weekly item counts, bought or not."""
+    base = at.replace(minute=0, second=0, microsecond=0)
+    friday = next(d for d in (base - timedelta(days=n) for n in range(1, 9)) if d.weekday() == 4).replace(hour=16)
+    if friday + timedelta(hours=32) > at:              # still buying: judge the weekend before
+        friday -= timedelta(days=7)
+    end = friday + timedelta(days=5, hours=24)         # Thursday 16:00
+    returns = []
+    for key, _ in WEEKLY:
+        buys, sells = [], []
+        for p in umbral.series(conn, key, house="Alliance", since=int(friday.timestamp())):
+            t = _local(p["ts"])
+            if not p["mkt"] or t > at or t > end:
+                continue
+            if t < friday + timedelta(hours=32) and _in_slot(t, WEEKLY_BUY):
+                buys.append(p["mkt"])
+            elif t > friday + timedelta(days=2) and _in_slot(t, WEEKLY_SELL):
+                sells.append(p["mkt"])
+        if buys and sells:
+            cost = statistics.mean(buys)
+            fee = ledger.deposit(ledger.vendor_price(conn, key), LONG_H)
+            returns.append((statistics.mean(sells) * (1 - CUT) - fee - cost) / cost)
+    return WeekendTest(friday, statistics.mean(returns) if returns else None, len(returns), at >= end)
+
+
+def weekend_text(test: WeekendTest | None) -> str:
+    if test is None or test.items == 0:
+        return "last weekend's basket can't be judged before its selling hours, Tuesday 16:00 to Thursday 16:00"
+    made = f"last weekend's basket {'made' if test.done else 'stands at'} {test.result:+.0%} after fees"
+    if test.items < WEEKLY_MIN_ITEMS:
+        made += f", but only {test.items} of {len(WEEKLY)} items have prices"
+    return made + ("" if test.passed else f"; the plan buys again only after one that made {WEEKLY_PASS:.0%} or more")
+
+
+def _guard(conn: sqlite3.Connection, plan: Plan, at_ts: int) -> None:
+    """Turn a purchase into WAIT when its low price needs an explanation first."""
+    for tp in plan.trades:
+        for ln in tp.lines:
+            if not ln.buy_limit:
+                continue
+            why = None
+            if tp.trade.kind == "weekly" and not (plan.weekend and plan.weekend.passed):
+                why = "on hold: " + weekend_text(plan.weekend)
+            usual = ln.usual = _median(p["mkt"] for p in _points(conn, ln.key, at_ts, 3))
+            if usual and ln.now_price and ln.now_price < CRASH * usual:
+                why = f"{1 - ln.now_price / usual:.0%} under its 3-day price: find out why before buying"
+            note = hotfixes.naming(conn, ln.name, plan.at.date())
+            if note:
+                why = f"a hotfix of {note[0]} names it: look at what changed before buying"
+            if why:
+                ln.blocked, ln.units = why, 0
+                if ln.action in ("BUY", "WAIT", "HOLD") and not (ln.action == "HOLD" and ln.held):
+                    ln.action = "WAIT" if ln.action != "HOLD" else "HOLD"
+                    if "h old" not in ln.reason:       # old prices are the first thing to fix
+                        ln.reason = why
+
+
 def _share_gold(plan: Plan) -> None:
     """Fit the purchases to the gold not already tied up in what you hold, best return first."""
     # a bar's holding is its ore, which is counted with the ore when that is a trade of its own
@@ -368,6 +458,8 @@ def _share_gold(plan: Plan) -> None:
     plan.held_g = sum(held.values()) + plan.other_g
     left = max(0.0, plan.gold - plan.held_g) * 10000
     quick = max(0.0, plan.gold * QUICK_SHARE - sum(v for k, v in held.items() if k not in weekly)) * 10000
+    slow = min(left, max(0.0, plan.gold * WEEKLY_SHARE - sum(v for k, v in held.items() if k in weekly)) * 10000)
+    plan.weekly_g = slow / 10000
     plan.free_g, plan.quick_g = left / 10000, min(left, quick) / 10000
     weekly_lines = {id(ln) for tp in plan.trades if tp.trade.kind == "weekly" for ln in tp.lines}
     buys = [ln for ln in lines if ln.action == "BUY" and ln.now_price]
@@ -381,13 +473,14 @@ def _share_gold(plan: Plan) -> None:
         seen.add(ln.key)
         each = ln.now_price + ln.deposit                                     # buying it and listing it
         is_weekly = id(ln) in weekly_lines
-        units = min(ln.units, int((left if is_weekly else min(left, quick)) // each))
+        units = min(ln.units, int(min(left, slow if is_weekly else quick) // each))
         if units <= 0:
             ln.action, ln.units, ln.reason = "WAIT", 0, ("under its limit, but your gold is tied up" if is_weekly else
                                                   "under its limit, but the gold set aside for quick trades is in use")
             continue
         ln.units = units
         left -= units * each
+        slow -= units * each if is_weekly else 0
         quick -= 0 if is_weekly else units * each
 
 
@@ -696,15 +789,18 @@ def render(plan: Plan) -> str:
             out.append(f"  {ln.name:<32}{_g(ln.now_price):>8}{_g(ln.buy_limit):>9}{_g(ln.list_price):>9}"
                        f"  {ln.units or '-'}{why}")
     if weekend:
+        out += ["", "Weekend trade: " + weekend_text(plan.weekend) + "."]
         out += ["", f"{'WEEKEND BUYS (from ' + _next_slot(plan.at, WEEKLY_BUY) + ')':<34}{'now':>8}{'buy at':>9}  up to"]
         for ln in sorted(weekend, key=lambda ln: (ln.now_price or 1e12) / (ln.buy_limit or 1)):
-            why = "" if ln.reason.startswith(("buy from", "above")) else f"  {ln.reason}"
+            why = "" if ln.reason.startswith(("buy from", "above", "on hold")) else f"  {ln.reason}"
             out.append(f"  {ln.name:<32}{_g(ln.now_price):>8}{_g(ln.buy_limit):>9}  {ln.units or '-'}{why}")
     out.append("")
     out.append("Routine (Pacific):")
     out.extend("  " + r for r in ROUTINE)
     out.append("")
     out.append("Buy prices are market values (the cheapest 15% of units); buying a whole stack line can cost more.")
+    if plan.notes_old:
+        out.append("The hotfix notes have not been read for over a day: look at them before buying (ahs.py hotfixes).")
     out.append(TRIAL)
     out.append(umbral.CREDIT)
     return "\n".join(out)
@@ -756,11 +852,22 @@ def weekend_alert(plan: Plan) -> list[tuple[str, str]]:
     return [("weekend", f"WEEKEND BUYS about {_g(total)}: {names}" + (f" and {len(lines) - 6} more" if len(lines) > 6 else ""))]
 
 
+def hotfix_alert(conn: sqlite3.Connection, plan: Plan) -> list[tuple[str, str]]:
+    """New hotfix notes that name an item of the plan or can move the market, as one entry a day."""
+    names = sorted({i.name for t in TRADES for i in t.items})
+    notes = [n for n in hotfixes.touching(conn, names, plan.at.date(), days=2) if n["first_seen"] > plan.at.timestamp() - 20 * 3600]      # so each is told on one day only
+    if not notes:
+        return []
+    notes.sort(key=lambda n: not n["named"])
+    more = f" (and {len(notes) - 1} more: ahs.py hotfixes)" if len(notes) > 1 else ""
+    return [(f"hotfix|{notes[0]['day']}|{len(notes)}", f"HOTFIX {notes[0]['day'][5:]}: {notes[0]['line'][:180]}{more}")]
+
+
 def new_alerts(conn: sqlite3.Connection, plan: Plan) -> str:
     """The alerts not given yet this trading day, as one message ("" when there are none), and
     remember them, so an hourly check speaks up once per item and day."""
     day = trading_day(plan.at).strftime("%Y-%m-%d")
-    fresh = [(i, text) for i, text in weekend_alert(plan) + alerts(plan)
+    fresh = [(i, text) for i, text in hotfix_alert(conn, plan) + weekend_alert(plan) + alerts(plan)
              if not conn.execute("SELECT 1 FROM meta WHERE key = ? AND value = ?", (f"plan_alert|{i}", day)).fetchone()]
     with conn:
         conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
@@ -793,10 +900,10 @@ def game_file(plan: Plan, seen: int = 0) -> bytes:
     for tp in plan.trades:
         for ln in tp.lines:
             weekly = tp.trade.kind == "weekly"
-            purse = plan.free_g if weekly else plan.quick_g
+            purse = plan.weekly_g if weekly else plan.quick_g
             each = (ln.buy_limit or 0) + ln.deposit
             units = min(ln.units, int(purse * 10000 // each)) if each else 0
-            fields = [f"limit = {ln.buy_limit}", f"units = {units}", f'pot = "{"weekly" if weekly else "quick"}"'] if ln.buy_limit and units > 0 else []
+            fields = [f"limit = {ln.buy_limit}", f"units = {units}", f"usual = {int(ln.usual or 0)}", f'pot = "{"weekly" if weekly else "quick"}"'] if ln.buy_limit and units > 0 else []
             if ln.list_price and not weekly:
                 fields += [f"list = {ln.list_price}", f"hours = {ln.hours}"]
             if weekly and window and fields:
@@ -805,7 +912,7 @@ def game_file(plan: Plan, seen: int = 0) -> bytes:
                 rows.append(f"[{ln.key}] = {{ {', '.join(fields)} }},")
     lines = ["-- Written by ahs.py; do not edit. Buy limits from the plan, in copper per unit.",
              "AHSnapshotPlanData = {", f"made = {int(plan.at.timestamp())},", f"seen = {seen},",
-             f"free = {{ weekly = {int(plan.free_g * 10000)}, quick = {int(plan.quick_g * 10000)} }},", "items = {", *rows, "},", "}", ""]
+             f"free = {{ all = {int(plan.free_g * 10000)}, weekly = {int(plan.weekly_g * 10000)}, quick = {int(plan.quick_g * 10000)} }},", "items = {", *rows, "},", "}", ""]
     return "\n".join(lines).encode("ascii")
 
 

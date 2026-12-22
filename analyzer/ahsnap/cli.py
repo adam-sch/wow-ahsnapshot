@@ -12,7 +12,7 @@ from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, ledger, plan, plan_html, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, hotfixes, ledger, plan, plan_html, store, sync, umbral
 from .analysis import format_money
 
 
@@ -104,6 +104,7 @@ def cmd_import(args, conn):
                         ([Path(f).with_name(auctionator.SAVED_VAR) for f in args.file] if args.file
                          else auctionator.find_local_files()))
     _import_umbral(conn)
+    _import_hotfixes(conn)
     if folder:
         _export_plan(conn, folder)
     total = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
@@ -147,6 +148,19 @@ def _import_umbral(conn, client=None) -> None:
         _report_fetch(umbral.fetch_latest(conn, client or umbral.Client(), specs))
     except Exception as exc:  # network, API or anything else: the game data import goes on
         print(f"Warning: could not fetch Umbral Market prices ({exc}); will retry next import.")
+
+
+def _import_hotfixes(conn) -> None:
+    """During import, where Umbral prices are on: new lines of Blizzard's hotfix notes, every few hours."""
+    if not umbral.configured_houses(sync.load_config()):
+        return
+    try:
+        new = hotfixes.fetch(conn)
+    except Exception as exc:       # the forum being away must not stop an import
+        print(f"Warning: could not read the hotfix notes ({exc}); will retry next import.")
+        return
+    if new:
+        print(f"Hotfix notes\n  {new} new lines")
 
 
 def _export_plan(conn, folder: Path) -> None:
@@ -352,6 +366,20 @@ def cmd_plan(args, conn):
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     if args.html:
         Path(args.html).write_text(plan_html.render(conn, p, _page_extras(sync.sync_dir())), encoding="utf-8")
+
+
+def cmd_hotfixes(args, conn):
+    try:
+        hotfixes.fetch(conn)
+    except Exception as exc:
+        print(f"Warning: could not read the hotfix notes ({exc})")
+    names = sorted({i.name for t in plan.TRADES for i in t.items})
+    notes = hotfixes.touching(conn, names, datetime.now(plan.PLAN_TZ).date(), days=int(args.days or 14))
+    for n in notes:
+        print(f"{n['day']} {'*' if n['named'] else ' '} {n['line']}")
+    when = hotfixes.checked(conn)
+    print(("" if notes else "No notes that touch the plan. ") + "* names an item of the plan. "
+          f"Checked {when.astimezone(plan.PLAN_TZ):%a %H:%M} Pacific. All notes: {hotfixes.THREAD}" if when else "Never checked.")
 
 
 def cmd_trades(args, conn):
@@ -957,6 +985,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--brief", action="store_true",
                    help="only the lines to act on (BUY and LIST), a few lines long, e.g. for a phone notice")
     s.set_defaults(func=cmd_plan)
+
+    s = sub.add_parser("hotfixes", parents=[common],
+                       help="Blizzard's hotfix notes of the last days that touch the plan's items or the market")
+    s.set_defaults(func=cmd_hotfixes)
 
     s = sub.add_parser("trades", parents=[common],
                        help="your own auction house trades: bought, posted, sold, profit and what you hold")

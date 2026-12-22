@@ -43,9 +43,9 @@
 -- as plain tables, 13 to 15 scans were enough. InitDB packs the scans older versions saved.
 --
 -- AHSnapshotPlanData (PlanData.lua, since 0.9.0) is written by the analyzer, not by the game:
---   { made = <epoch>, seen = <epoch of the newest trade it knows>, free = { weekly = <copper>, quick = <copper> },
+--   { made = <epoch>, seen = <epoch of the newest trade it knows>, free = { all, weekly, quick = <copper> },
 --     items = { [itemID] = { limit = <copper per unit>, units = N, list = <copper or nil>,
---     hours = <listing time>, pot = "weekly" or "quick", from = <epoch or nil>, to = <epoch or nil> } } }
+--     usual = <3-day price>, hours = <listing time>, pot = "weekly" or "quick", from = <epoch or nil>, to = <epoch or nil> } } }
 -- free is the gold left for each kind of purchase; the list never adds up to more.
 -- from/to: the item is only worth buying in that window. The addon never buys anything.
 --
@@ -111,6 +111,7 @@ local MAX_TRADES = 2000            -- own trades kept in the game file
 local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
 
 local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, maxSnapshots = 30 }
+local CRASH = 0.70               -- under this share of its 3-day price, an item is not called a buy
 local PLAN_MAX_AGE = 36 * 3600 -- an older plan gives no advice: its limits follow the last days
 
 local db
@@ -471,26 +472,32 @@ local function PlanOffer(key, bucket)
   if not plan or not plan.limit or plan.limit <= 0 then return nil end
   local now = GetServerTime()
   if (plan.from and now < plan.from) or (plan.to and now >= plan.to) then return nil end
-  local units, cheapest = 0, nil
+  local units, broken, cheapest = 0, 0, nil
+  local floorPrice = (tonumber(plan.usual) or 0) * CRASH
   for i = 1, #bucket, 2 do
     if bucket[i] <= plan.limit then
       units = units + bucket[i + 1]
+      if bucket[i] < floorPrice then broken = broken + bucket[i + 1] end
       if not cheapest or bucket[i] < cheapest then cheapest = bucket[i] end
     end
   end
   if units == 0 then return nil end
-  return { key = key, units = units, cheapest = cheapest, plan = plan }
+  -- a few odd listings are a bargain; when most of the offer is that cheap, the price itself has broken
+  return { key = key, units = units, cheapest = cheapest, plan = plan, broken = broken * 2 > units }
 end
 
 -- Share the plan's free gold over the offers, the furthest under their limits first. Returns the ones
 -- worth buying, each with `wanted` units; together they cost no more than the gold the plan has free.
 local function ShareGold(offers)
   local list = {}
-  for _, offer in pairs(offers) do list[#list + 1] = offer end
+  for _, offer in pairs(offers) do
+    if not offer.broken then list[#list + 1] = offer end
+  end
   if #list == 0 then return list end
   local bought, spent = UnseenBuys()
   local free = type(AHSnapshotPlanData.free) == "table" and AHSnapshotPlanData.free or {}
-  local all = (tonumber(free.weekly) or 0) - spent
+  local all = (tonumber(free.all) or 0) - spent
+  local weekly = (tonumber(free.weekly) or 0) - spent
   local quick = (tonumber(free.quick) or 0) - spent
   table.sort(list, function(a, b)
     local ra, rb = a.cheapest / a.plan.limit, b.cheapest / b.plan.limit
@@ -500,11 +507,15 @@ local function ShareGold(offers)
   local out = {}
   for _, offer in ipairs(list) do
     local plan = offer.plan
-    local purse = plan.pot == "weekly" and all or math.min(all, quick)
+    local purse = math.min(all, plan.pot == "weekly" and weekly or quick)
     offer.wanted = math.min(offer.units, (plan.units or 0) - (bought[offer.key] or 0), floor(purse / plan.limit))
     if offer.wanted > 0 then
       all = all - offer.wanted * plan.limit
-      if plan.pot ~= "weekly" then quick = quick - offer.wanted * plan.limit end
+      if plan.pot == "weekly" then
+        weekly = weekly - offer.wanted * plan.limit
+      else
+        quick = quick - offer.wanted * plan.limit
+      end
       out[#out + 1] = offer
     end
   end
@@ -1109,6 +1120,12 @@ function ShowBuys(offers)
     end
     lines[#lines + 1] = { name = ItemName(offer.key), text = format("|cff66dd66%s|r\nbuy %d at %s or less, %s",
       ItemName(offer.key), offer.wanted, Silver(plan.limit), tail) }
+  end
+  for _, offer in pairs(offers) do
+    if offer.broken then
+      Print(format("|cffffd100CHECK FIRST|r %s fell to %s (usual %s). Find out why before buying: a hotfix, a bug?",
+        ItemName(offer.key), Silver(offer.cheapest), Silver(offer.plan.usual)))
+    end
   end
   if #list > 5 then Print(format("...and %d more on the list next to the auction house.", #list - 5)) end
   if not ahOpen or not EnsureBuyFrame() then return end

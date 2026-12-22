@@ -6,6 +6,7 @@ Run: python tests/plan_test.py
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import cli, ledger, plan, plan_html, store, sync, umbral  # noqa: E402
+from ahsnap import cli, hotfixes, ledger, plan, plan_html, store, sync, umbral  # noqa: E402
 
 TZ = plan.PLAN_TZ
 HOUSE = 110
@@ -225,7 +226,7 @@ def main() -> int:
         dear = dt.weekday() == 2 or (dt.weekday() == 1 and dt.hour >= 16)
         g = 0.8 if cheap else 1.3 if dear else 1.0
         return int(g * 10000), int(g * 10000)
-    wk = build(tmp / "w.sqlite", datetime(2026, 12, 14, 4, 0, tzinfo=TZ), 10, raid, {k: 100 for k, _ in plan.WEEKLY})
+    wk = build(tmp / "w.sqlite", datetime(2026, 12, 7, 4, 0, tzinfo=TZ), 17, raid, {k: 100 for k, _ in plan.WEEKLY})
 
     def own(when, gold=200.0):
         return plan.make_plan(wk, at=when, gold=gold, trades=tuple(t for t in plan.ACTIVE if t.kind == "weekly"))
@@ -258,6 +259,68 @@ def main() -> int:
     gaps = own(fri)
     check(line(gaps, "250348").action == "SKIP" and line(gaps, "250351").action == "SKIP",
           "no sales figures or no recent price: skipped, and the rest of the plan still works")
+
+    print("checks before buying")
+    wt = plan.weekend_test(wk, fri)
+    check(wt.start == datetime(2026, 12, 11, 16, 0, tzinfo=TZ) and wt.done and wt.passed and wt.items == 18
+          and abs(wt.result - ((1.3 * 23 + 1.0 * 7) / 30 * 0.95 - 0.8) / 0.8) < 1e-9,
+          "last weekend's basket: its average cost, its average midweek price, less the cut")
+    half = plan.weekend_test(wk, datetime(2026, 12, 22, 20, 0, tzinfo=TZ))
+    check(half.start.day == 18 and not half.done and not half.passed and half.result > 0, "a running test is shown, but does not count yet")
+    check(plan.weekend_test(wk, datetime(2026, 12, 21, 12, 0, tzinfo=TZ)).result is None, "no selling hour yet: no result")
+    edges = {(18, 15, 59): 11, (18, 16, 0): 11, (19, 23, 59): 11, (20, 0, 0): 18, (22, 16, 0): 18}
+    check(all(plan.weekend_test(wk, datetime(2026, 12, d, h, m, tzinfo=TZ)).start.day == want for (d, h, m), want in edges.items())
+          and not plan.weekend_test(wk, datetime(2026, 12, 17, 15, 59, tzinfo=TZ)).done
+          and plan.weekend_test(wk, datetime(2026, 12, 17, 16, 0, tzinfo=TZ)).done
+          and plan.weekend_test(wk, datetime(2027, 1, 2, 12, 0, tzinfo=TZ)).start.date().isoformat() == "2026-12-25",
+          "which weekend is judged, at the edges and over the new year")
+    few = plan.WeekendTest(fri, 0.5, 3, True)
+    check(not few.passed and "only 3 of 19" in plan.weekend_text(few), "three items are no basket")
+    flat_db = build(tmp / "f.sqlite", datetime(2026, 12, 7, 4, 0, tzinfo=TZ), 14, lambda k, d: (10000, 10000),
+                    {k: 100 for k, _ in plan.WEEKLY})
+    fp = plan.make_plan(flat_db, at=fri, gold=200)
+    o = line(fp, owl)
+    check(o.action == "WAIT" and o.units == 0 and "on hold" in o.reason and "-5%" in o.reason and "limit = " not in "".join(
+        x for x in plan.game_file(fp).decode().splitlines() if owl in x), "the last basket lost: no weekend buying, nor in the game")
+
+    def crash(key, dt):                        # Firewater falls to 0.60 g on Sunday
+        return (6000, 6000) if key == "12820" and dt.day == 20 and dt.hour >= 9 else spike_world(key, dt)
+    cr = build(tmp / "c.sqlite", start, 7, crash, {"12820": 1000})
+    o = line(plan.make_plan(cr, at=datetime(2026, 12, 20, 12, 10, tzinfo=TZ)), "12820")
+    check(o.action == "WAIT" and o.units == 0 and "40% under its 3-day price" in o.reason, "a price that has just broken is not bought")
+    note = json.dumps({"post_stream": {"posts": [{"cooked": "<p><strong>December 19, 2026</strong></p><p><strong>Items</strong></p><ul><li>"
+        "<strong>Alchemy</strong><ul><li>Winterfall Firewater now lasts 5 minutes &amp; needs a vial.</li></ul></li>"
+        "<li>Fixed a bug in a dungeon far away.</li></ul><p><strong>December 9, 2026</strong></p><ul><li>Dark Rune drops more often now.</li></ul>"}]}})
+
+    def web(url, headers, timeout):
+        return 200, {}, note.encode()
+    check(hotfixes.fetch(conn, web, now=1000) == 3 and hotfixes.fetch(conn, web, now=2000) is None
+          and hotfixes.fetch(conn, web, now=20000) == 0, "hotfix notes: every dated line once, and not asked for too often")
+    o = line(plan.make_plan(conn, at=at), "12820")
+    check(o.action == "WAIT" and o.units == 0 and "hotfix of 2026-12-19" in o.reason, "an item a recent note names is not bought")
+    check(line(plan.make_plan(conn, at=at), "20520").action != "WAIT" and [n["day"] for n in hotfixes.touching(
+        conn, ["Winterfall Firewater", "Dark Rune"], at.date())] == ["2026-12-19", "2026-12-09"], "a note older than a week no longer blocks")
+    check(hotfixes._names(["Arthas' Tears", "Dark Rune"]).search("needs 1 Arthas\u2019 Tears") is not None
+          and hotfixes._names(["Dark Rune"]).search("two Dark Runes") is not None
+          and hotfixes._names(["Dark Rune"]).search("Dark Runecloth") is None, "names match in the plural and with either apostrophe")
+
+    def down(url, headers, timeout):
+        raise OSError("down")
+    tries = []
+    for when in (40000, 40600, 42000):
+        try:
+            tries.append(hotfixes.fetch(conn, down, now=when))
+        except OSError:
+            tries.append("error")
+    check(tries == ["error", None, "error"], "a forum that is down is asked again after half an hour, not every time")
+    check(plan.make_plan(conn, at=at).notes_old and "have not been read" in plan.render(plan.make_plan(conn, at=at)), "old notes are said to be old")
+    note = note.replace("a dungeon far away.", "the auction house deposit.")
+    hotfixes.fetch(conn, web, now=int(at.timestamp()) - 60)
+    msg = plan.new_alerts(conn, plan.make_plan(conn, at=at))
+    check("HOTFIX 12-19: Fixed a bug in the auction house deposit." in msg and "Firewater" not in msg, "a new note about the market reaches the phone, old ones don't")
+    conn.execute("DELETE FROM hotfixes")
+    conn.execute("DELETE FROM meta")
+    conn.commit()
 
     print("gold and missing data")
     half = plan.make_plan(conn, at=at, gold=60)
@@ -367,14 +430,14 @@ def main() -> int:
     conn.commit()
 
     print("buy list for the addon")
-    lua = plan.game_file(own(datetime(2026, 12, 21, 12, 10, tzinfo=TZ))).decode()
-    f, t = datetime(2026, 12, 25, 16, 0, tzinfo=TZ), datetime(2026, 12, 27, 0, 0, tzinfo=TZ)
-    check(f"made = {int(datetime(2026, 12, 21, 12, 10, tzinfo=TZ).timestamp())}," in lua
+    lua = plan.game_file(own(datetime(2026, 12, 18, 12, 10, tzinfo=TZ))).decode()
+    f, t = datetime(2026, 12, 18, 16, 0, tzinfo=TZ), datetime(2026, 12, 20, 0, 0, tzinfo=TZ)
+    check(f"made = {int(datetime(2026, 12, 18, 12, 10, tzinfo=TZ).timestamp())}," in lua
           and f"from = {int(f.timestamp())}, to = {int(t.timestamp())} " in lua, "weekend items carry the next buying window")
     sat = plan.game_file(own(datetime(2026, 12, 19, 10, 0, tzinfo=TZ))).decode()
     check(f"from = {int(datetime(2026, 12, 18, 16, 0, tzinfo=TZ).timestamp())}" in sat, "on Saturday, the window that is open")
     rich = plan.game_file(plan.make_plan(conn, at=at)).decode()
-    check("[12820] = { limit = 10000, units = " in rich and 'pot = "quick", list = 12500, hours = 24 }' in rich and "free = { weekly = " in rich and "list = " not in lua,
+    check("[12820] = { limit = 10000, units = " in rich and 'pot = "quick", list = 12500, hours = 24 }' in rich and "free = { all = " in rich and "list = " not in lua,
           "other items carry what to list at")
     poor_lua = plan.game_file(plan.make_plan(conn, at=at, gold=0.5)).decode()
     check("limit = " not in poor_lua, "no gold left: nothing to buy")

@@ -1,0 +1,37 @@
+# Game facts the trading plan relies on
+
+Every rule of the game that the plan, the addon or the dashboard uses, and how we know it. A fact is
+**proven** when it was seen in the game or measured in our own trades. Advice that costs gold rests on
+proven facts only; for anything else, try one unit first.
+
+| Fact | Status | How we know | Checked |
+|---|---|---|---|
+| The auction house takes 5% of a sale | Proven | 7 of our own sales: 4.99% to 5.00% | 2026-12-21 |
+| A 24 hour deposit is 60% of the vendor price in the item's data | Proven for one item | 269 Dark Iron Ore (5s each) showed 8g 7s | 2026-12-21 |
+| Listing times are 2, 8 and 24 hours, for 5%, 20% and 60% | Reported | [Umbral Market's table](https://umbralmarket.com/forever/auction-houses); the 24 hour rate matches ours. To do: read the 8 hour deposit in the Sell tab | 2026-12-21 |
+| The deposit comes back with a sale, unit by unit, and is lost on expiry or cancelling | Reported | [wowfah](https://wowfah.com/guides/wow-forever-auction-house-cut-and-deposit), 87,000 postings | 2026-12-21 |
+| The addon's duration codes 1, 2, 3 mean 2, 8, 24 hours | Assumed | the order of the menu. To do: compare one recorded listing with its real end | |
+| Items without a vendor price cost next to nothing to list | Reported | same sources. To do: read it for Firewater in the Sell tab | 2026-12-21 |
+| **A vendor price in the item's data means a vendor buys it** | **False** | Blinding Powder has 1s 25c in its data and [no vendor takes it](https://us.forums.blizzard.com/en/wow/t/blinding-powder-has-sellprice-but-unable-to-sell-it-to-a-vendor/2427463) | 2026-12-21 |
+| 8 Dark Iron Ore make 1 bar, at the Black Forge | Reported | recipe data; the forge from a wiki. To do: read "Requires" in the Mining window | 2026-12-21 |
+| The price feed is our realm type (US PvP, Alliance, house 110) | Proven | 78% of 20,266 items have the same cheapest price as our own scan; other houses 0-2% | 2026-12-21 |
+| Raid supplies are cheap at weekends and dear in midweek | **Not shown** | raids opened about 12-09, so three of the four test weekends came before them. Prices rose until then and fell after the hotfixes of 12-11 and 12-17 | 2026-12-21 |
+
+## Hotfixes that moved our items
+
+From [Blizzard's hotfix thread](https://us.forums.blizzard.com/en/wow/t/2403040); `ahs.py hotfixes` lists them.
+
+- **2026-12-11** ([post](https://us.forums.blizzard.com/en/wow/t/adjustments-to-consumables-are-now-live-december-11/2447585)):
+  elixirs that raise stats last 1 hour instead of 30 minutes, both Firewaters 30 minutes instead of 20, and most
+  raid elixirs, flasks and potions need fewer reagents.
+- **2026-12-17:** twice as many herbs from each node; mobs drop mana potions twice as often.
+
+The 19 weekend items cost 0.71 of their 12-08 price on 12-12, and 0.44 on 12-19.
+
+## Before new advice reaches the plan, the addon or the phone
+
+1. List the game facts it needs and look them up here. Add what is missing.
+2. Search the hotfix thread and the bug forum for the item names.
+3. For anything not proven: say so, and have one unit tried in the game first.
+4. Check that the days a test covers have the same rules as today: no hotfix, raid opening or holiday in between.
+5. Test on days that had no part in choosing the idea. Count the cut, lost deposits and unsold stock.
