@@ -184,10 +184,14 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 
 `plan` reads the Umbral Market prices of the Alliance house and gives, for each trade, the action at this hour (`BUY`, `LIST`, `WAIT`, `HOLD` or `SKIP`), the buy limit, the list price and how many to buy. The trades come from a study of the US PvP Forever realms in December 2026:
 
-- **Weekly trade** (19 raid consumables: flasks, elixirs, potions), **on trial**: buy a mixed basket from Friday 16:00 to Saturday midnight, each at or under its median price of the last 3 days and only with at most 6 days of sales on the market. Keep it, and list it from Tuesday 16:00 to Thursday 16:00 at 1 copper under the cheapest, never under break even. The plan buys only when the weekend before would have made 3% or more after fees, and never puts more than half its gold in.
+- **Timed trades** (Scroll of Cat Familiar, Rumsey Rum Black Label, Winterfall Firewater, Dark Rune), **all tests**: raid supplies jump on most evenings between 16:30 and 19:30. Buy from 09:30 to 12:30 at or under the median price of the last 3 days, and list at 14:30 for 8 hours at 1.2 times it (or a little over your break-even price if that is higher). Firewater and Dark Rune are also bought from Friday 16:00 to Saturday 16:00, when they looked cheap, and listed from Sunday and Monday. From 2026-12-22 every evening on which a trade lists is scored, whether you traded or not, and a trade is dropped when it misses its price too often (Cat Familiar after 1 of its last 4 evenings, Dark Rune after 3, the others after 2). At most half of the gold goes into them.
+
+The rest is **parked** (`--all` shows it), because none did better than chance on days that had no part in choosing it:
+
+- **Weekly trade** (19 raid consumables: flasks, elixirs, potions): buy a mixed basket from Friday 16:00 to Saturday midnight, each at or under its median price of the last 3 days and only with at most 6 days of sales on the market. Keep it, and list it from Tuesday 16:00 to Thursday 16:00 at 1 copper under the cheapest, never under break even. The plan buys only when the weekend before would have made 3% or more after fees, and never puts more than half its gold in.
 - **Swing items** (Pristine Black Diamond, Rumsey Rum Black Label, Heart of Fire and others): their price drops and jumps every day or two. Buy at or under the median night and morning price of the last 3 days, skip it when more than 6 days of sales are on the market, and list straight away, 1% under the middle one of the last three daily highs. Buy at most 15% of a day's sales and of the units on sale.
 - **Afternoon spike** (Winterfall Firewater, Dark Rune): buyers clear these before the evening raids, and the cheapest price rises around 15:00-18:00 Pacific. Buy at any hour from 09:30 to midnight at or under the median night and morning price of the last 3 days. List between 11:00 and 15:00 at 1.25 times that price, or at the usual daily peak if that is lower.
-- **Parked** (`--all` shows it): smelting. Dark Iron needs the Black Forge inside a dungeon.
+- **Smelting**: Dark Iron needs the Black Forge inside a dungeon.
 
 **Deposits count everywhere.** The auction house keeps the deposit of what does not sell or is cancelled, and returns it unit by unit with a sale. Forever offers 2, 8 and 24 hours, for 5%, 20% and 60% of the vendor sell price. The 24 hour rate was read off the game; the others come from [Umbral Market's fee table](https://umbralmarket.com/forever/auction-houses). So:
 
@@ -196,13 +200,15 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 - The plan shows the deposit of each listing and keeps gold back for it.
 - Break-even prices and the profit in `ahs.py trades` include deposits lost on listings that ran out unsold. These are worked out from your recorded posts and sales.
 
-None of these trades is proven. The weekly trade looked good on four weekends (11-21 to 12-12), but raids opened only about 12-09 and a hotfix followed on 12-11, so those weekends show a climb and a rebound, not a weekly rhythm. The swing and spike items were chosen and tested on the same single week, right after another hotfix; they get at most 40% of the gold. Other people may be using the same ideas.
+None of these trades is proven. The timed trades were found in one week of prices. The weekly trade looked good on four weekends (11-21 to 12-12), but raids opened only about 12-09 and a hotfix followed on 12-11, so those weekends show a climb and a rebound, not a weekly rhythm. The swing and spike items were chosen and tested on the same single week, right after another hotfix; they get at most 40% of the gold. Other people may be using the same ideas.
 
 **Checks before buying:** the plan does not buy an item that costs less than 70% of its 3-day median (find out why first), nor one that a hotfix note of the last week names. `import` reads [Blizzard's hotfix thread](https://us.forums.blizzard.com/en/wow/t/2403040) every few hours; `ahs.py hotfixes` lists the notes that matter, the dashboard shows them, and `plan --alert` reports new ones. [docs/GAME-FACTS.md](docs/GAME-FACTS.md) lists the rules of the game the plan relies on and how each is known.
 
 Purchases are cut to the gold that is left after what you hold, best return first.
 
-**Dashboard:** `plan.html` is one self-contained page. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` puts the upload commands for the gaming PCs at its top, ready to copy.
+**Best times:** the dashboard shows for about 55 raid items, herbs and foods the hour they were cheapest and the later hour they sold best, the cheapest and dearest day of the week, and what trading on it would have made after fees (`analyzer/ahsnap/rhythm.py`). Each day is scored with hours chosen from the other days, and sales are counted at the cheapest listing. Most items fail this test. Days of the week rest on a few weeks only; weeks with a hotfix crash are left out.
+
+**Dashboard:** `plan.html` is one self-contained page, with a plan for each of the next seven days. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` puts the upload commands for the gaming PCs at its top, ready to copy.
 
 **In the game** (addon 0.9.0 and later): with plan export on, every `import` also publishes the buy limits with the addon (once `push` has published the addon itself). The list shares out the gold the plan has free, so buying all of it stays within it. After a scan, the addon lists what is on sale at or under your limits, in chat and in a panel beside the auction house window; click a row to search for it. Item tooltips show the limit and the list price. `/ahs buys off` hides it. New limits load on `/reload`, and a list older than 36 hours is ignored. The addon never buys anything.
 
@@ -290,7 +296,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
 
-`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, a weekend dip and a smelting spread, and checks the swing rule, deposits, the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
+`tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, evening jump, weekend dip and smelting spread, and checks the timed trades and their record, the best-times test (also on random prices, which must not look like a pattern), the swing rule, deposits, the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
 
 `tests/page_test.py` opens the dashboard in Chrome or Chromium, in four states, and fails on any script error (skipped where there is no browser).
 

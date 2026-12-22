@@ -40,6 +40,7 @@ def main() -> int:
     try:
         start = datetime(2026, 12, 14, 4, 0, tzinfo=TZ)
         conn = world.build(tmp / "a.sqlite", start, 7, world.spike_world, {"12820": 100})
+        conn.execute("UPDATE items SET name = 'Item ' || key")
         t = int(datetime(2026, 12, 20, 10, 0, tzinfo=TZ).timestamp())
         store.import_trades(conn, [f"1|{t}|B|12820|10|90000|", f"2|{t + 60}|P|12820|4|12500|3"])
         extras = {"commands": [{"name": "Send", "how": "how", "text": "run \\\\\\\\NAS\\\\x"}],
@@ -56,10 +57,12 @@ def main() -> int:
                                capture_output=True, text=True, timeout=120)
             errors = [x for x in r.stderr.splitlines() if "CONSOLE" in x and re.search("Uncaught|Error", x)]
             when = re.search(r'<p id="when">(.*?)</p>', r.stdout, re.S)
-            now = re.search(r'class="now" style="left: [^"]+', r.stdout)
-            ok = not errors and when and len(when.group(1)) > 5 and now and '<footer>' in r.stdout
+            ok = not errors and when and len(when.group(1)) > 5 and '<footer>' in r.stdout
             if db is conn:
-                ok = ok and "<path " in r.stdout and "undefined" not in re.sub(r"<script>.*?</script>", "", r.stdout, flags=re.S)
+                timed = re.search(r'<div id="week">(.*?)</header>', r.stdout, re.S)
+                ok = ok and timed and timed.group(1).count("<b>") == 7 and "14:30 List" in timed.group(1)
+                enough = name != "midweek"          # its prices start two days before: too few for best times
+                ok = ok and "<path " in r.stdout and bool(re.search(r'<table class="stack rest">.*?<td data-l="Buy at">', r.stdout, re.S)) == enough and "undefined" not in re.sub(r"<script>.*?</script>", "", r.stdout, flags=re.S)
             print(f"  [{'ok' if ok else 'FAIL'}] page runs without errors: {name}" + ("" if ok else f" {errors[:2]}"))
             failures += not ok
     finally:

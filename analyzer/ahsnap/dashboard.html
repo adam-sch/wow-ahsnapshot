@@ -26,11 +26,10 @@ button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px soli
 .tabs{display:flex;flex-wrap:wrap;gap:6px}.tabs button{min-height:40px;padding:4px 14px}
 .tabs [aria-pressed=true]{background:var(--head);color:var(--card);border-color:var(--head)}
 #cmd .tabs{grid-column:1/-1}#cmd .tabs button{background:transparent;color:#f3f5ee;border:1px solid #ffffff59;font-weight:400;min-width:0}#cmd .tabs [aria-pressed=true]{background:#f3f5ee;color:#1f3a28}
-#week i{font-style:normal}@media(max-width:820px){#week i{display:none}}#week{position:relative;height:80px;margin-top:22px;font-size:14px}
-#week>*{position:absolute}#week .day{top:26px;height:26px;border-left:1px solid #ffffff40;padding-left:5px;color:#d3dfd0;line-height:26px}
-#week .track{top:26px;left:0;right:0;height:26px;background:#ffffff14;border-radius:4px}
-#week .slot{top:26px;height:26px;border-radius:4px}#week .buy{background:#8fc49a}#week .sel{background:#cfa9de}
-#week .lab{top:58px;white-space:nowrap}#week .now{top:18px;width:3px;height:42px;background:#fff;border-radius:2px}#week .nowlab{top:-4px;white-space:nowrap;font-weight:600}
+#week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:20px}
+#week>div{background:#ffffff14;border-radius:8px;padding:9px 11px;font-size:14px;line-height:1.4}#week>.today{background:#f3f5ee;color:#1f2723}
+#week b{display:block;font-size:15px}#week p{margin:6px 0 0;color:inherit}#week em{font-style:normal;font-weight:600;color:#b5dcbc}#week em.l{color:#dcc0e8}#week .today em{color:#2c6b40}#week .today em.l{color:#77458f}
+@media(max-width:1000px){#week{grid-template-columns:minmax(0,1fr);gap:4px}#week>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 10px}#week b{grid-row:1/9}#week p{margin:0;grid-column:2}}
 main{padding-block:26px 10px;display:grid;gap:34px}
 section>p{margin:4px 0 12px;color:var(--soft);max-width:75ch}
 .card,.table{background:var(--card);border:1px solid var(--line);border-radius:12px}
@@ -53,6 +52,8 @@ th,td{padding:10px 14px;border-top:1px solid var(--line)}tr:first-child th{borde
 .cols{color:var(--soft);font-size:14px;position:sticky;top:0;z-index:1;background:var(--card);border-radius:12px 12px 0 0}.row .ok{color:light-dark(#2f7546,#5fa877)}.row span:not(.away),.stack td:not(:first-child){white-space:nowrap}summary b::after{content:"\a0›";color:var(--soft);font-weight:400}.cols span:nth-child(-n+2){text-align:left}
 details{border-top:1px solid var(--line)}@media(max-width:680px){.stack tbody tr:first-child{border-top:0!important}}summary{cursor:pointer;list-style:none;min-height:48px}summary::-webkit-details-marker{display:none}summary:hover{background:var(--shade)}
 details>div{padding:4px 18px 16px}
+#times svg{height:36px;width:130px;display:inline-block;vertical-align:middle}.stack td small{display:block;color:var(--soft);font-size:13px;font-weight:400}.stack td{vertical-align:top}
+#times .best th:first-child{border-radius:12px 0 0 0}#times details{border:1px solid var(--line);border-radius:12px;background:var(--card);margin-top:12px}#times summary{padding:12px 18px}#times details>div{padding:0}#times .key{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--price)}#times .key.l{background:var(--sell)}
 #explore .card{padding:16px 18px}#typical{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:6px;height:180px}
 #typical div{display:grid;grid-template-rows:1fr 1fr auto;text-align:center;font-size:14px}#typical i{display:block;border-radius:4px 4px 0 0;background:var(--sell);align-self:end;margin-inline:18%}
 #typical .dn i{align-self:start;border-radius:0 0 4px 4px;background:var(--price)}#typical .dn i{grid-row:2}#typical small{display:block;font-size:13px;color:var(--soft)}
@@ -70,22 +71,25 @@ header{padding-block:12px 14px}#cmd{padding:10px}#cmd p{font-size:14px}#cmd .tab
 <header>
 <div id="cmd"><div class="tabs" id="cmdtabs" role="group" aria-label="Which command"></div><p id="cmdhow"></p><code id="cmdtext"></code><button id="copy" aria-live="polite">Copy</button></div>
 <h1 id="title"></h1><p id="when"></p>
-<div id="week" role="img"></div>
+<div id="week"></div>
 </header>
 <main>
 <section id="act"><div class="top"><h2>Do now</h2><div class="tabs range" role="group" aria-label="Chart range"></div></div><div id="do"></div></section>
 <div id="stats" class="card"></div>
-<section id="hold"><h2>What you hold</h2><p>From the trades your addon recorded in the last 7 days. "Profit now" is what you would gain at the cheapest price on the market, after the 5% cut.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>Units<th>Listed<th>Cost each<th>Break even<th>Cheapest now<th>Profit now</tr></thead><tbody></tbody></table></div></section>
+<section id="hold"><h2>What you hold</h2><p>From the trades your addon recorded in the last 7 days. "Profit now" is what you would gain at the cheapest price on the market, after the 5% cut, if all of it sold. A large stock takes days to sell and pushes the price down.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>Units<th>Listed<th>Cost each<th>Break even<th>Cheapest now<th>Profit now</tr></thead><tbody></tbody></table></div></section>
 <section id="explore"><div class="top"><h2>Price history</h2><div class="tabs range" role="group" aria-label="Chart range"></div></div>
 <div class="card"><label class="soft" for="pick">Item </label><select id="pick"></select><figure id="big" style="margin-top:12px"></figure>
 <h3 style="margin-top:20px">Its usual week</h3><p class="soft" id="typnote" style="margin:4px 0 0"></p><div id="typical"></div></div></section>
-<section id="wk"><h2>Weekend basket</h2><p id="wp"></p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>Up to</span><span>7 days</span></div></div></section>
-<section id="qk"><h2>Quick trades, waiting for a lower price</h2><p>On trial. New buys stop when 40% of your gold is in these.</p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>List at</span><span>7 days</span></div></div></section>
+<section id="times"><h2>Best times to buy and sell</h2><p>The hour each item was cheapest and the later hour it sold best, over the last days, with recent days counting more. <span class="key"></span> cheapest, <span class="key l"></span> dearest. "After fees" is a fair test: each day is scored with hours chosen from the other days. It is about a week of prices, so expect less than it shows.</p>
+<div class="table"><table class="stack best"><thead><tr><th>Item<th>09:30 to 23:30<th>Buy at<th>Sell at<th>After fees<th>Cheapest day<th>Dearest day</tr></thead><tbody></tbody></table></div>
+<details><summary></summary><div><table class="stack rest"><thead><tr><th>Item<th>09:30 to 23:30<th>Buy at<th>Sell at<th>After fees<th>Cheapest day<th>Dearest day</tr></thead><tbody></tbody></table></div></details>
+<p id="daynote" style="margin-top:12px"></p></section>
+<section id="qk"><h2>Test trades, waiting for their time or price</h2><p>Each keeps its own record from Dec 22 and is dropped when it stops working. At most half of the plan's gold goes into them.</p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>List at</span><span>7 days</span></div></div></section>
 <section id="fix"><h2>Hotfixes that touch your items</h2><p>From Blizzard's notes of the last two weeks. The plan won't buy an item for a week after a note names it.</p><div class="card"><ul></ul></div></section>
 <div class="two"><section id="log"><h2>Your latest trades</h2><p>They arrive after a /reload and an upload.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>When<th>What<th>Units<th>Each<th>Total</tr></thead><tbody></tbody></table></div></section>
 <section id="pcs"><h2>Your PCs</h2><p>When each last sent its scans.</p><div class="table"><table><thead><tr><th>PC and user<th>Last upload<th>Addon</tr></thead><tbody></tbody></table></div></section></div>
 </main>
-<footer><p id="trial"></p><p id="old"></p><p>Prices are gold per unit, the average of the cheapest 15% of units on the market, unless it says cheapest. A limit is worked out again every hour from the last 3 days. The auction house keeps your deposit on what does not sell or is cancelled; the limits of the quick trades allow for one failed listing.</p>
+<footer><p id="trial"></p><p id="old"></p><p>Prices are gold per unit, the average of the cheapest 15% of units on the market, unless it says cheapest. A limit is worked out again every hour from the last 3 days. The auction house keeps your deposit on what does not sell or is cancelled; break even prices include the deposits already lost.</p>
 <p>Data by <a href="https://umbralmarket.com/forever">Umbral Market</a>. For personal use.</p></footer>
 <script>{
 const D=__DATA__,TZ="America/Los_Angeles",WD=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],id=x=>document.getElementById(x);
@@ -108,17 +112,13 @@ b.textContent=ok?"Copied":"Press Ctrl+C";clearTimeout(b.t);b.t=setTimeout(()=>b.
 
 /* head */
 id("trial").textContent=D.trial;id("old").textContent=D.notesOld?"The hotfix notes have not been read for over a day: look at them before buying.":"";
-{const w=id("week"),X=(d,h)=>(d*24+h)/168*100,put=(c,l,wd,x)=>{const e=$("div",w,c,x);e.style.left=l+"%";if(wd!=null)e.style.width=wd+"%";return e};put("track",0,100);
-const slots=(o,c)=>{const r=[];for(const d of WD)if(o[d]){const[a,b]=o[d],s=X(WD.indexOf(d),a),e=X(WD.indexOf(d),b),l=r.at(-1);l&&s-l[1]<7?l[1]=e:r.push([s,e])}for(const[a,b]of r)put("slot "+c,a,b-a);return r};
-const b=slots(D.buySlots,"buy"),s=slots(D.sellSlots,"sel");WD.forEach((d,i)=>put("day",X(i,0),100/7,d));
-const first=o=>{const d=WD.find(d=>o[d]);return` ${d} ${o[d][0]}:00`};for(const[q,o,x]of[[s,D.sellSlots,"Sell"],[b,D.buySlots,"Buy"]]){const e=put("lab",q[0][0],null,x);$("i",e,""," raid supplies from");e.append(first(o))}for(const e of w.querySelectorAll(".day")){const x=parseFloat(e.style.left)+1;if([...b,...s].some(q=>x>q[0]&&x<q[1]))e.style.color="#1d2a20"}
-const n=put("now",0),nl=put("nowlab",0,null,"Now");
-const live=(o,t=nowS())=>{const d=WD.indexOf(wday(t)),h=hour(t);for(let n=0;n<8;n++){const k=WD[(d+n)%7],q=o[k];if(q&&(n||h<q[1]))return!n&&h>=q[0]?"now":`${k} ${q[0]}:00`.replace(" 9:"," 09:")}};
-const tick=()=>{D.weekend=live(D.buySlots);D.sell=live(D.sellSlots);const old=nowS()-D.at>3*3600||[D.buySlots,D.sellSlots].some(o=>live(o)!==live(o,D.at));id("title").textContent=(old?"Out of date: ":"")+D.title;document.querySelectorAll("[data-ts]").forEach(e=>e.textContent=ago(nowS()-e.dataset.ts));
-id("wp").textContent=(D.weekendOk?"":"Buying is on hold. ")+D.weekendTest[0].toUpperCase()+D.weekendTest.slice(1)+"."+(D.weekendOk?D.weekend==="now"?old?" Weekend buying is open, but these prices are from before. Reload the page.":" Open until Saturday midnight: what to buy is under Do now.":` Don't buy yet: the limits move until ${D.weekend}.`:"");
-const t=nowS(),x=X(WD.indexOf(wday(t)),hour(t)+(+f(t,{minute:"2-digit"}))/60),age=D.through?(t-D.through)/3600:0;n.style.left=`calc(${x}% - 1px)`;nl.style.left=`clamp(0px,calc(${x}% - 15px),calc(100% - 34px))`;
-id("when").textContent=(D.through?`Prices from ${hm(D.through)} Pacific`+(age>3?`, ${age>48?Math.round(age/24)+" days":Math.round(age)+" hours"} old: check in game first.`:"."):"No prices yet.")+(D.weekend==="now"?" Weekend buying is open until Saturday midnight.":"")+(D.sell==="now"?" Raid sales are open until Thursday 16:00.":"")};
-tick();setInterval(tick,6e4);w.setAttribute("aria-label",`Trading week, Pacific time. Buy raid supplies Friday 16:00 to Saturday midnight. Sell them Tuesday 16:00 to Thursday 16:00.`)}
+{const w=id("week");for(const[n,d]of D.week.entries()){const e=$("div",w,n?"":"today");$("b",e,"",n?`${d.day} ${d.date.split(" ")[1]}`:`Today, ${d.day}`);
+if(!d.rows.length)$("p",e,"",n?"No test trades.":"No more test trades today.");for(const r of d.rows){const q=$("p",e);$("em",q,r.what==="List"?"l":"",`${r.when.replace("-","–")} ${r.what} `);q.append(r.names.join(", "))}}
+const inSlot=(o,t)=>{const q=o&&o[wday(t)],h=hour(t);return!!q&&h>=q[0]&&h<q[1]};
+const tick=()=>{const t=nowS(),old=t-D.at>3*3600||D.items.some(i=>inSlot(i.buySlots,t)!==inSlot(i.buySlots,D.at)||inSlot(i.listSlots,t)!==inSlot(i.listSlots,D.at));
+id("title").textContent=(old?"Out of date: ":"")+D.title;document.querySelectorAll("[data-ts]").forEach(e=>e.textContent=ago(t-e.dataset.ts));const age=D.through?(t-D.through)/3600:0;
+id("when").textContent=D.through?`Prices from ${hm(D.through)} Pacific`+(age>3?`, ${age>48?Math.round(age/24)+" days":Math.round(age)+" hours"} old: check in game first.`:"."):"No prices yet."};
+tick();setInterval(tick,6e4)}
 
 /* figures */
 {const v=D.holdings.reduce((a,h)=>a+(h.gain||0),0),st=[[g(D.stock*1e4),`in stock, of ${D.gold} g`],[g(v,1),"profit if sold now",v<0],[D.soldUnits||D.fees?g(D.profit,1):"none yet","profit so far",D.profit<0],[g(D.fees),"lost on deposits"]];
@@ -137,13 +137,13 @@ const draw=([i,svg,tip])=>{
  const t0=wk?D.at-7*86400:P[0][0],t1=wk?D.at:P.at(-1)[0],x=t=>L+(t-t0)/(t1-t0)*(R-L),y=c=>B-(Math.min(c,hi)-lo)/(hi-lo)*(B-T);
  if(wk){const h0=Math.ceil(t0/3600)*3600,run=(test,fill)=>{let s=null;for(let t=h0;t<=t1+3600;t+=3600){const on=t<=t1&&test(t);if(on&&s==null)s=t;if(!on&&s!=null){S(svg,"rect",{x:x(s),y:T,width:Math.max(0,x(Math.min(t,t1))-x(s)),height:B-T,fill});s=null}}};
   const slot=o=>t=>{const q=o[wday(t)];return q&&hour(t)>=q[0]&&hour(t)<q[1]};
-  if(i.kind==="weekly"){run(slot(D.buySlots),"var(--zone)");run(slot(D.sellSlots),"var(--sellzone)")}if(i.kind==="spike")run(t=>hour(t)>=D.rush[0]&&hour(t)<D.rush[1],"var(--shade)");
+  if(i.kind==="timed"){run(slot(i.buySlots),"var(--zone)");run(slot(i.listSlots),"var(--sellzone)")}if(i.kind==="spike")run(t=>hour(t)>=D.rush[0]&&hour(t)<D.rush[1],"var(--shade)");
   const mids=[];for(let t=h0;t<=t1;t+=3600)if(hour(t)===0)mids.push(t);
   for(const m of mids)S(svg,"line",{x1:x(m),x2:x(m),y1:T,y2:B,stroke:"var(--line)"});
   const ed=[t0,...mids,t1];const long=(R-L)/7>tw("Wed 20")+8;let end=0;for(let n=0;n<ed.length-1;n++){const a=x(ed[n]),b=x(ed[n+1]),m=(ed[n]+ed[n+1])/2,s=wday(m)+(long?" "+f(m,{day:"numeric"}):""),w=tw(s),c=Math.min((a+b)/2,W-w/2);if((n||b-a>w)&&c-w/2>end+3){S(svg,"text",{x:c,y:H-7,"text-anchor":"middle"},s);end=c+w/2}}}
  else{let last=-99;for(const p of P)if(wday(p[0])==="Mon"){S(svg,"line",{x1:x(p[0]),x2:x(p[0]),y1:T,y2:B,stroke:"var(--line)"});if(x(p[0])-last>58&&x(p[0])+tw("Dec 28")/2<=W){S(svg,"text",{x:x(p[0]),y:H-7,"text-anchor":"middle"},f(p[0],{month:"short",day:"numeric"}));last=x(p[0])}}}
  const raw=(hi-lo)/4,mg=10**Math.floor(Math.log10(raw)),st=[1,2,5,10].map(k=>k*mg).find(s=>s>=raw),dp=Math.max(0,-Math.floor(Math.log10(st/1e4)+1e-9)),ax=c=>c>=1e4?+(c/1e4).toFixed(dp)+"g":hi>=300?+(c/100).toFixed(1)+"s":Math.round(c)+"c";for(let c=Math.ceil(lo/st)*st;c<=hi;c+=st){S(svg,"line",{x1:L,x2:R,y1:y(c),y2:y(c),stroke:"var(--line)","stroke-width":.6});S(svg,"text",{x:L-7,y:y(c)+4,"text-anchor":"end"},ax(c))}
- if(lim&&i.kind!=="weekly")S(svg,"rect",{x:L,y:y(i.limit),width:R-L,height:B-y(i.limit),fill:"var(--zone)"});
+ if(lim&&i.kind!=="timed")S(svg,"rect",{x:L,y:y(i.limit),width:R-L,height:B-y(i.limit),fill:"var(--zone)"});
  for(const[c,col]of refs)S(svg,"line",{x1:L,x2:R,y1:y(c),y2:y(c),stroke:col,"stroke-width":1.5,"stroke-dasharray":"5 4"});
  let d="",pr=null;for(const p of P){d+=(pr==null||p[0]-pr>(wk?4*3600:2.5*86400)?"M":"L")+x(p[0]).toFixed(1)+" "+y(p[1]).toFixed(1);pr=p[0]}
  S(svg,"path",{d,fill:"none",stroke:"var(--price)","stroke-width":2,"stroke-linejoin":"round"});const e=P.at(-1);S(svg,"circle",{cx:x(e[0]),cy:y(e[1]),r:4.5,fill:"var(--price)",stroke:"var(--card)","stroke-width":2});
@@ -168,21 +168,34 @@ for(const i of acts){const buy=i.action==="BUY";let box=host;if(many){box=$("det
  const a=$("article",box,many?"":"card"+(buy?"":" l")),l=$("div",a);$("div",l,"tag"+(buy?"":" l"),buy?`Buy up to ${i.units}`:`List ${i.toList}`);$("h3",l,"",i.name);
  const dl=$("dl",l),kv=(k,v)=>{const d=$("div",dl);$("dt",d,"",k);$("dd",d,"",v)};if(i.now!=null)kv("Now",cap(i.now));if(buy)kv("Pay at most",cap(i.limit));if(i.list!=null)kv("List at",g(i.list));
  if(i.held&&i.even)kv("Break even",g(i.even));if(buy)kv("Costs",g(i.units*i.now));if(i.gain>0)kv("Profit if sold",g(i.gain,1));
- $("p",l,"",(i.held?`You hold ${i.held}${i.listed?`, ${i.listed} listed`:""}. `:"")+(i.kind==="weekly"&&buy?"Keep it, then list it from Tuesday 16:00.":i.list!=null?i.kind==="spike"&&i.nextList!=="now"?`List it from ${i.nextList}, for ${i.hours} hours.`:`List ${buy?"straight away":"now"} for ${i.hours} hours.`:"")+(i.reached?` The cheapest listing was at that price or above in ${i.reached[0]} of the last ${i.reached[1]} hours.`:""));
+ $("p",l,"",(i.held?`You hold ${i.held}${i.listed?`, ${i.listed} listed`:""}. `:"")+(i.list!=null?(i.kind==="spike"||i.kind==="timed")&&i.nextList!=="now"?`List it from ${i.nextList}, for ${i.hours} hours.`:`List ${buy?"straight away":"now"} for ${i.hours} hours.`:"")+(i.reached?` The cheapest listing was at that price or above in ${i.reached[0]} of the last ${i.reached[1]} hours.`:"")+(i.record?` This trade ${i.record.startsWith("test")?"has no record yet: its "+i.record:i.record}.`:""));
  $("p",l,"soft",i.deposit<100?"The deposit is next to nothing.":`Deposit about ${g(i.deposit)}, lost on what does not sell.`);chart(i,$("figure",a))}
 if(!acts.length)$("p",id("do"),"card",D.through?"Nothing to buy or list right now.":"No prices yet.").style.padding="18px";
 
 /* holdings */
-const cells=(tr,v)=>v.forEach(([l,x,c])=>{const t=$("td",tr,c||"",x);t.dataset.l=l});
+const cells=(tr,v)=>v.forEach(([l,x,c,small])=>{const t=$("td",tr,c||"",x);t.dataset.l=l;if(small)$("small",t,"",small)});
 if(!D.holdings.length)id("hold").hidden=true;
-for(const h of D.holdings)cells($("tr",id("hold").querySelector("tbody")),[["Item",by[h.key].name],["Units",h.units],["Listed",h.listed||"–"],["Cost each",h.cost?g(h.cost):"?"],["Break even",h.even?g(h.even):"?"],["Cheapest now",h.low?g(h.low):"?"],["Profit now",h.gain==null?"?":g(h.gain,1),h.gain<0?"bad":""]]);
+for(const h of D.holdings)cells($("tr",id("hold").querySelector("tbody")),[["Item",by[h.key].name],["Units",h.units.toLocaleString("en-US"),"",h.days>=2?`${Math.round(h.days)} days of sales`:""],["Listed",h.listed||"–"],["Cost each",h.cost?g(h.cost):"?"],["Break even",h.even?g(h.even):"?"],["Cheapest now",h.low?g(h.low):"?"],["Profit now",h.gain==null?"?":g(h.gain,1),h.gain<0?"bad":""]]);
 
 /* watch lists */
 const rows=(sec,L,last)=>{const box=id(sec).querySelector(".list");if(!L.length)id(sec).hidden=true;for(const i of L){const d=$("details",box),o=i.limit&&i.now?i.now/i.limit-1:null,no=!!i.blocked||/^(too|under)/.test(i.reason),m=$("summary",d,"row"+(o==null||no?" none":""));$("b",m,"",i.name);
  $("span",m,"away",o==null?i.reason.replace(/ \(.*/,""):i.blocked?i.blocked.startsWith("on hold")?"on hold":i.blocked.split(":")[0]:o>0?Math.max(1,Math.round(o*100))+"% above":i.reason.startsWith("too")||i.reason.startsWith("under")?i.reason:o>-.005?"at its limit":Math.round(-o*100)+"% under");$("span",m,o!=null&&o<=0&&!no?"ok":"",i.now==null?"–":cap(i.now));$("span",m,"",i.limit==null?"–":cap(i.limit));$("span",m,"",last(i));spark(i,m);
- const n=$("div",d);if(i.note)$("p",n,"soft",i.note[0].toUpperCase()+i.note.slice(1)+".");d.addEventListener("toggle",()=>{if(d.open&&!d.dataset.c){d.dataset.c=1;chart(i,$("figure",n))}})}};
+ const n=$("div",d);if(i.note)$("p",n,"soft",i.note[0].toUpperCase()+i.note.slice(1)+"."+(i.record?" "+i.record[0].toUpperCase()+i.record.slice(1)+".":""));d.addEventListener("toggle",()=>{if(d.open&&!d.dataset.c){d.dataset.c=1;chart(i,$("figure",n))}})}};
 const idle=D.items.filter(i=>!acts.includes(i)&&i.kind!=="own"&&!i.held);
-rows("wk",idle.filter(i=>i.kind==="weekly"),i=>i.units||"–");rows("qk",idle.filter(i=>i.kind!=="weekly"),i=>i.list==null?"–":g(i.list));
+rows("qk",idle,i=>i.list==null?"–":g(i.list));
+
+/* best times */
+{const sec=id("times"),pc=(x,s)=>(x>=0?s?"+":"":"−")+Math.abs(x*100).toFixed(0)+"%",L=D.times||[],yes=L.filter(r=>r.sure==="promising"||r.sure==="good"),no=L.filter(r=>!yes.includes(r));if(!L.length)sec.hidden=true;
+const cell=(tr,l,x,small,c)=>{const t=$("td",tr,c||"",x);t.dataset.l=l;if(small)$("small",t,"",small);return t};
+const put=(r,body)=>{const tr=$("tr",body);cell(tr,"Item",r.name);const v=S(cell(tr,"09:30 to 23:30",""),"svg",{viewBox:"0 0 130 36",role:"img","aria-label":`Price through the day, cheapest at ${r.buy}, dearest at ${r.sell}`}),q=r.hours.map(h=>h[1]),a=Math.min(...q),b=Math.max(...q),X=h=>6+(h-9)/14*118,Y=p=>30-(p-a)/(b-a||1)*24;
+S(v,"path",{d:r.hours.map((h,n)=>(n?"L":"M")+X(h[0]).toFixed(1)+" "+Y(h[1]).toFixed(1)).join(""),fill:"none",stroke:"var(--soft)","stroke-width":1.5});
+for(const[t,c]of[[r.buy,"var(--price)"],[r.sell,"var(--sell)"]]){const h=r.hours.find(h=>h[0]===+t.slice(0,2));if(h)S(v,"circle",{cx:X(h[0]),cy:Y(h[1]),r:4,fill:c,stroke:"var(--card)","stroke-width":1.5})}
+cell(tr,"Buy at",r.buy,"about "+g(r.low));cell(tr,"Sell at",r.sell+(r.next?" next day":""),"about "+g(r.high));cell(tr,"After fees",pc(r.gain,1),`${r.won} of ${r.days} days paid`,r.gain<0?"bad":"");
+cell(tr,"Cheapest day",r.cheap?r.cheap.replace("-","–"):"–",r.cheap?`low in ${r.cheapWeeks[0]} of ${r.cheapWeeks[1]} weeks`:"not enough calm weeks");cell(tr,"Dearest day",r.dear?r.dear.replace("-","–"):"–",r.dear?`high in ${r.dearWeeks[0]} of ${r.dearWeeks[1]} weeks`:"")};
+yes.forEach(r=>put(r,sec.querySelector(".best tbody")));no.forEach(r=>put(r,sec.querySelector(".rest tbody")));if(!yes.length)sec.querySelector(".best").parentNode.hidden=true;if(!no.length)sec.querySelector("details").hidden=true;
+sec.querySelector("summary").textContent=`${no.length} more raid items, herbs and food: buying at their best hour did not reliably pay after fees`;
+const days=L.filter(r=>r.cheap),top=k=>{const m={};for(const r of days)m[r[k]]=(m[r[k]]||0)+1;return Object.entries(m).sort((a,b)=>b[1]-a[1])[0]};
+id("daynote").textContent=days.length?`Days run from 16:00 to 16:00 (17:00 in summer). ${top("cheap")[0].replace("-","–")} was the cheapest day for ${top("cheap")[1]} of ${days.length} items, ${top("dear")[0].replace("-","–")} the dearest for ${top("dear")[1]}. These items move together, so a few weeks count as a few tries, not dozens: treat days as a lead, not a rule. ${D.weekendTest[0].toUpperCase()+D.weekendTest.slice(1)}.`:""}
 
 /* price explorer */
 {const pick=id("pick"),L=[...D.items].filter(i=>i.t.length>1||i.d.length>1).sort((a,b)=>a.name.localeCompare(b.name));for(const i of L){const o=$("option",pick,"",i.name);o.value=i.key}

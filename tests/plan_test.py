@@ -7,16 +7,17 @@ Run: python tests/plan_test.py
 from __future__ import annotations
 
 import json
+import random
 import sqlite3
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import cli, hotfixes, ledger, plan, plan_html, store, sync, umbral  # noqa: E402
+from ahsnap import cli, hotfixes, ledger, plan, plan_html, rhythm, store, sync, umbral  # noqa: E402
 
 TZ = plan.PLAN_TZ
 HOUSE = 110
@@ -81,8 +82,16 @@ def spike_world(key: str, dt: datetime) -> tuple[int, int]:
     return c, c
 
 
+OLD = tuple(t for t in plan.TRADES if t.kind != "timed")
+PARKED = tuple(t for t in plan.TRADES if t.kind in ("spike", "swing", "weekly"))      # they still work when asked for
+
+
 def line(p: plan.Plan, key: str) -> plan.Line:
     return next(ln for tp in p.trades for ln in tp.lines if ln.key == key)
+
+
+def old_plan(conn, **how) -> plan.Plan:
+    return plan.make_plan(conn, trades=PARKED, **how)
 
 
 def main() -> int:
@@ -97,7 +106,7 @@ def main() -> int:
 
     print("spike trades")
     at = datetime(2026, 12, 20, 12, 10, tzinfo=TZ)             # Sunday 12:10, inside the buy and list hours
-    p = plan.make_plan(conn, at=at)
+    p = old_plan(conn, at=at)
     fw = line(p, "12820")
     check(fw.buy_limit == 10000, "buy limit is the median night and morning price (1.00g)")
     check(fw.list_price == 12500, "list price is 1.25 x the limit when the daily peak is higher (1.25g < 1.60g)")
@@ -105,15 +114,13 @@ def main() -> int:
     check(fw.units == 30, "units capped at 30% of the 100 sold a day")
     dr = line(p, "20520")
     check(dr.action == "SKIP" and "no margin" in dr.reason, "no afternoon spike: no trade")
-    noon = plan.make_plan(conn, at=datetime(2026, 12, 20, 20, 0, tzinfo=TZ))
+    noon = old_plan(conn, at=datetime(2026, 12, 20, 20, 0, tzinfo=TZ))
     check(line(noon, "12820").action == "BUY" and "list what" not in line(noon, "12820").reason,
           "a price at the limit is a BUY at any trading hour, not only in the listing hours")
-    p2 = plan.make_plan(conn, at=datetime(2026, 12, 20, 6, 0, tzinfo=TZ))
+    p2 = old_plan(conn, at=datetime(2026, 12, 20, 6, 0, tzinfo=TZ))
     check(line(p2, "12820").action == "HOLD", "outside the trading hours: hold")
     check(p2.trades[0].next_buy == "Sun 09:00" and p2.trades[0].next_list == "Sun 11:00", "next buy and list hours")
-    check([t.id for t in plan.ACTIVE if t.kind == "spike"] == ["firewater", "dark_rune"]
-          and sum(t.kind == "swing" for t in plan.ACTIVE) == len(plan.SWINGS) + len(plan.SELL_ONLY)
-          and {tp.trade.id for tp in p.trades} == {t.id for t in plan.ACTIVE if not t.sell_only}, "parked trades are left out by default")
+    check({t.kind for t in plan.ACTIVE if not t.sell_only} == {"timed"}, "only the timed tests are bought by default")
 
     print("swing trades")
     orb = "21151"                              # Rumsey Rum, one of the swing items
@@ -128,25 +135,25 @@ def main() -> int:
     def vendor(db, key, copper):
         db.execute("INSERT OR REPLACE INTO items(key, item_id, name, vendor) VALUES (?, ?, ?, ?)", (key, key, key, copper))
     sw.execute("UPDATE items SET vendor = NULL")
-    check(line(plan.make_plan(sw, at=noon20), "12820").action == "SKIP", "the same goes for spike items")
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    check(line(old_plan(sw, at=noon20), "12820").action == "SKIP", "the same goes for spike items")
+    o = line(old_plan(sw, at=noon20), orb)
     check(o.action == "SKIP" and "vendor price" in o.reason, "vendor price unknown: no buying, the deposit is unknown")
     for k in (orb, "7077", "12820"):
         vendor(sw, k, 0)
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    o = line(old_plan(sw, at=noon20), orb)
     check(o.action == "BUY" and o.buy_limit == 10000 and o.list_price == 14850,
           "buy at the usual low; list 1% under the middle one of three daily highs, not the freak one")
     check(o.units == 15, "at most 15% of a day's sales, and of the 100 units on sale")
-    flat = line(plan.make_plan(sw, at=noon20), "7077")
+    flat = line(old_plan(sw, at=noon20), "7077")
     check(flat.action == "WAIT" and flat.buy_limit == int(9900 * 0.95 / 1.15), "a flat price leaves no margin: limit below it")
-    early = line(plan.make_plan(sw, at=datetime(2026, 12, 15, 20, 10, tzinfo=TZ)), orb)
+    early = line(old_plan(sw, at=datetime(2026, 12, 15, 20, 10, tzinfo=TZ)), orb)
     check(early.action == "SKIP", "fewer than three days of prices: skipped")
     ts = int(noon20.timestamp())
     store.import_trades(sw, [f"1|{ts - 7200}|B|{orb}|15|150000|"])
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    o = line(old_plan(sw, at=noon20), orb)
     check(o.action == "LIST" and o.held == 15 and "15 at 1.49g" in o.reason, "what you hold and have not listed: list it")
     store.import_trades(sw, [f"2|{ts - 3600}|P|{orb}|15|14850|3"])
-    o = line(plan.make_plan(sw, at=noon20 + timedelta(hours=5)), orb)
+    o = line(old_plan(sw, at=noon20 + timedelta(hours=5)), orb)
     check(o.action == "WAIT" and o.listed == 15 and "already hold" in o.reason, "listed for 24 h: nothing more to do")
     sw.execute("DELETE FROM trades")
     poor = plan.make_plan(sw, at=noon20, gold=30, trades=tuple(
@@ -155,7 +162,7 @@ def main() -> int:
           and line(poor, "12820").list_price > line(poor, orb).list_price, "gold runs out: the best return is filled first")
 
     print("smelting")
-    p_all = plan.make_plan(conn, at=at, trades=plan.TRADES)     # smelting comes before the swings in it
+    p_all = plan.make_plan(conn, at=at, trades=OLD)     # smelting comes before the swings in it
     ore, bar = line(p_all, "11370"), line(p_all, "11371")
     limit = (0.95 * 38000 - 3000) / 8
     check(ore.buy_limit == int(limit), "ore limit = (0.95 x evening bar price - 0.30g) / 8")
@@ -178,16 +185,16 @@ def main() -> int:
           "269 Dark Iron Ore for 24 h cost 8g 7s, as in the game")
     sw.execute("DELETE FROM trades")
     vendor(sw, orb, 200)                       # 24 h: 120 copper, under 2% of 1.49g
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    o = line(old_plan(sw, at=noon20), orb)
     check(o.hours == 24 and o.deposit == 120 and "for 24 h: about 0.180g" in plan.fee_text(o), "a cheap deposit: list for 24 h")
     vendor(sw, orb, 900)                       # 24 h: 540 copper; 8 h: 180
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    o = line(old_plan(sw, at=noon20), orb)
     check(o.hours == 8 and o.deposit == 180 and o.action == "BUY", "a dear one: 8 h")
     vendor(sw, orb, 1600)                      # 8 h: 320 copper, over 2% of 1.49g
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    o = line(old_plan(sw, at=noon20), orb)
     check(o.action == "SKIP" and "too dear to list" in o.reason and o.units == 0, "over 2% for 8 h: not bought at all")
     vendor(sw, "7077", 900)
-    f = line(plan.make_plan(sw, at=noon20), "7077")
+    f = line(old_plan(sw, at=noon20), "7077")
     check(f.buy_limit == int((9900 * 0.95 - 180) / 1.15), "the buy limit leaves the margin after one lost deposit")
     vendor(sw, orb, 900)
     store.import_trades(sw, [f"1|{ts - 40 * 3600}|B|{orb}|10|100000|", f"2|{ts - 39 * 3600}|P|{orb}|10|14850|2",
@@ -197,23 +204,23 @@ def main() -> int:
     check(r.lost_deposits == (10 + 6) * 180 and r.listed == 6 and r.position.units == 6
           and round(r.profit) == 59400 - 2970 - 40000 - 16 * 180,
           "what runs out unsold loses its deposit, what sells does not, and the profit counts it")
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    o = line(old_plan(sw, at=noon20), orb)
     check(round(plan.break_even(o)) == round((10000 + 16 * 180 / 6) / 0.95), "break even includes the deposits already lost")
     store.import_trades(sw, [f"6|{ts - 1800}|S|{orb}|6|89100|4455", f"7|{ts - 900}|B|{orb}|3|30000|"])
-    o = line(plan.make_plan(sw, at=noon20), orb)
+    o = line(old_plan(sw, at=noon20), orb)
     check(o.held == 3 and round(plan.break_even(o)) == round(10000 / 0.95), "deposits lost on stock long sold don't count again")
     sw.execute("DELETE FROM trades WHERE seq > 5")
-    rich = plan.make_plan(sw, at=noon20, gold=1000)
+    rich = old_plan(sw, at=noon20, gold=1000)
     check(abs(rich.held_g - (6 * 10000 + 6 * 180) / 10000) < 1e-6, "gold in stock includes deposits of running listings")
     ore_t = int(at.timestamp())
     check(not any(ln.key == "250070" for tp in p.trades for ln in tp.lines), "items no longer bought are not shown")
     store.import_trades(conn, [f"1|{ore_t - 3600}|B|250070|20|180000|"])
-    ex = line(plan.make_plan(conn, at=at), "250070")
+    ex = line(old_plan(conn, at=at), "250070")
     check(ex.action == "LIST" and ex.buy_limit is None and ex.units == 0, "while you hold some, they are priced to sell, never to buy")
     conn.execute("DELETE FROM trades")
     conn.commit()
 
-    stale = plan.make_plan(conn, at=datetime(2026, 12, 21, 9, 10, tzinfo=TZ))   # newest price is 03:00, 6 h before
+    stale = old_plan(conn, at=datetime(2026, 12, 21, 9, 10, tzinfo=TZ))   # newest price is 03:00, 6 h before
     check(line(stale, "12820").action == "WAIT" and "h old" in line(stale, "12820").reason,
           "old prices never give a BUY")
 
@@ -229,7 +236,7 @@ def main() -> int:
     wk = build(tmp / "w.sqlite", datetime(2026, 12, 7, 4, 0, tzinfo=TZ), 17, raid, {k: 100 for k, _ in plan.WEEKLY})
 
     def own(when, gold=200.0):
-        return plan.make_plan(wk, at=when, gold=gold, trades=tuple(t for t in plan.ACTIVE if t.kind == "weekly"))
+        return plan.make_plan(wk, at=when, gold=gold, trades=tuple(t for t in plan.TRADES if t.kind == "weekly"))
     w = own(fri)
     o = line(w, owl)
     check(o.action == "BUY" and o.buy_limit == 10000 and o.units == 15, "Friday evening under the 3-day price: buy, 10% of the gold at most and 15% of the units on sale")
@@ -252,7 +259,7 @@ def main() -> int:
     store.import_trades(wk, [f"2|{ft + 60}|B|9264|10|200000|"])
     o = line(own(datetime(2026, 12, 22, 17, 10, tzinfo=TZ)), "9264")
     check(o.list_price == int(20000 / 0.95 * 1.02), "never listed under break even")
-    keys_of = lambda kind: {i.key for t in plan.ACTIVE if t.kind == kind for i in t.items}  # noqa: E731
+    keys_of = lambda kind: {i.key for t in plan.TRADES if t.kind == kind for i in t.items}  # noqa: E731
     check(not keys_of("weekly") & (keys_of("spike") | keys_of("swing")), "no item is in two active trades")
     wk.execute("DELETE FROM ext_sales WHERE key = '250348'")
     wk.execute("UPDATE ext_hourly SET mkt = NULL WHERE key = '250351'")
@@ -278,7 +285,7 @@ def main() -> int:
     check(not few.passed and "only 3 of 19" in plan.weekend_text(few), "three items are no basket")
     flat_db = build(tmp / "f.sqlite", datetime(2026, 12, 7, 4, 0, tzinfo=TZ), 14, lambda k, d: (10000, 10000),
                     {k: 100 for k, _ in plan.WEEKLY})
-    fp = plan.make_plan(flat_db, at=fri, gold=200)
+    fp = old_plan(flat_db, at=fri, gold=200)
     o = line(fp, owl)
     check(o.action == "WAIT" and o.units == 0 and "on hold" in o.reason and "-5%" in o.reason and "limit = " not in "".join(
         x for x in plan.game_file(fp).decode().splitlines() if owl in x), "the last basket lost: no weekend buying, nor in the game")
@@ -286,7 +293,7 @@ def main() -> int:
     def crash(key, dt):                        # Firewater falls to 0.60 g on Sunday
         return (6000, 6000) if key == "12820" and dt.day == 20 and dt.hour >= 9 else spike_world(key, dt)
     cr = build(tmp / "c.sqlite", start, 7, crash, {"12820": 1000})
-    o = line(plan.make_plan(cr, at=datetime(2026, 12, 20, 12, 10, tzinfo=TZ)), "12820")
+    o = line(old_plan(cr, at=datetime(2026, 12, 20, 12, 10, tzinfo=TZ)), "12820")
     check(o.action == "WAIT" and o.units == 0 and "40% under its 3-day price" in o.reason, "a price that has just broken is not bought")
     note = json.dumps({"post_stream": {"posts": [{"cooked": "<p><strong>December 19, 2026</strong></p><p><strong>Items</strong></p><ul><li>"
         "<strong>Alchemy</strong><ul><li>Winterfall Firewater now lasts 5 minutes &amp; needs a vial.</li></ul></li>"
@@ -296,9 +303,9 @@ def main() -> int:
         return 200, {}, note.encode()
     check(hotfixes.fetch(conn, web, now=1000) == 3 and hotfixes.fetch(conn, web, now=2000) is None
           and hotfixes.fetch(conn, web, now=20000) == 0, "hotfix notes: every dated line once, and not asked for too often")
-    o = line(plan.make_plan(conn, at=at), "12820")
+    o = line(old_plan(conn, at=at), "12820")
     check(o.action == "WAIT" and o.units == 0 and "hotfix of 2026-12-19" in o.reason, "an item a recent note names is not bought")
-    check(line(plan.make_plan(conn, at=at), "20520").action != "WAIT" and [n["day"] for n in hotfixes.touching(
+    check(line(old_plan(conn, at=at), "20520").action != "WAIT" and [n["day"] for n in hotfixes.touching(
         conn, ["Winterfall Firewater", "Dark Rune"], at.date())] == ["2026-12-19", "2026-12-09"], "a note older than a week no longer blocks")
     check(hotfixes._names(["Arthas' Tears", "Dark Rune"]).search("needs 1 Arthas\u2019 Tears") is not None
           and hotfixes._names(["Dark Rune"]).search("two Dark Runes") is not None
@@ -313,17 +320,107 @@ def main() -> int:
         except OSError:
             tries.append("error")
     check(tries == ["error", None, "error"], "a forum that is down is asked again after half an hour, not every time")
-    check(plan.make_plan(conn, at=at).notes_old and "have not been read" in plan.render(plan.make_plan(conn, at=at)), "old notes are said to be old")
+    check(old_plan(conn, at=at).notes_old and "have not been read" in plan.render(old_plan(conn, at=at)), "old notes are said to be old")
     note = note.replace("a dungeon far away.", "the auction house deposit.")
     hotfixes.fetch(conn, web, now=int(at.timestamp()) - 60)
-    msg = plan.new_alerts(conn, plan.make_plan(conn, at=at))
+    msg = plan.new_alerts(conn, old_plan(conn, at=at))
     check("HOTFIX 12-19: Fixed a bug in the auction house deposit." in msg and "Firewater" not in msg, "a new note about the market reaches the phone, old ones don't")
     conn.execute("DELETE FROM hotfixes")
     conn.execute("DELETE FROM meta")
     conn.commit()
 
+    print("timed trades")
+    CAT, RUNE = "277493", "20520"
+    timed_only = tuple(t for t in plan.TRADES if t.kind == "timed")
+
+    def evening(key, dt):                      # 1.00 g, 1.50 g from 16:00 to 19:59; Cat Familiar misses its jump on the 23rd
+        up = 16 <= dt.hour < 20 and not (key == CAT and dt.day == 23)
+        return (15000, 15000) if up else (10000, 10000)
+    tw = build(tmp / "timed.sqlite", datetime(2026, 12, 18, 4, 0, tzinfo=TZ), 9, evening, {})
+
+    def timed(d, h, m=5, **how):
+        return plan.make_plan(tw, at=datetime(2026, 12, d, h, m, tzinfo=TZ), trades=timed_only, **{"gold": 300} | how)
+    tue = timed(22, 10)
+    o = line(tue, CAT)
+    check(o.action == "BUY" and o.buy_limit == 10000 and o.list_price == 12000 and o.hours == 8 and "list them Tue 14:30" in o.reason,
+          "morning, at the 3-day median: buy, and list at 14:30 at 1.2 times it")
+    check(o.units == 20 and tue.timed_g == 150 and sum(ln.units for tp in tue.trades for ln in tp.lines if ln.action == "BUY") <= 150,
+          "20 g an item at 300 g, and no more than half of the gold in all")
+    check(line(tue, RUNE).action == "HOLD" and "buy from Fri 16:00" in line(tue, RUNE).reason
+          and line(timed(25, 20), RUNE).action == "BUY" and line(timed(25, 10), "12820").action == "HOLD",
+          "Dark Rune only from Friday 16:00, Firewater not on Friday morning")
+    check(line(timed(22, 17), CAT).action == "HOLD", "during the jump: no buying")
+    trade = {t.id: t for t in timed_only}
+    ev = plan.record(tw, trade["cat"], datetime(2026, 12, 24, 10, 0, tzinfo=TZ))
+    check([(e.day.day, e.sold) for e in ev] == [(22, True), (23, False)] and "on 1 of 2 test evenings" in plan.record_text(ev),
+          "every evening since the start is scored, whether you traded or not")
+    check(len(plan.record(tw, trade["cat"], datetime(2026, 12, 22, 22, 59, tzinfo=TZ))) == 0
+          and len(plan.record(tw, trade["cat"], datetime(2026, 12, 22, 23, 1, tzinfo=TZ))) == 1, "an evening counts once its listing is over")
+    check([e.day.day for e in plan.record(tw, trade["rune"], datetime(2026, 12, 26, 12, 0, tzinfo=TZ))] == [22, 23]
+          and [e.day.day for e in plan.record(tw, trade["fire"], datetime(2026, 12, 27, 3, 0, tzinfo=TZ))] == [22, 23, 24, 25],
+          "only the days a trade lists on count")
+    o = line(timed(24, 10), CAT)
+    check(o.action == "WAIT" and o.units == 0 and "dropped" in o.reason and line(timed(24, 10), "21151").action == "BUY",
+          "a trade that failed too often is dropped, the others go on")
+    lua = plan.game_file(timed(24, 10)).decode()
+    check(f"[{CAT}] = {{ list = " in lua and 'pot = "timed"' in lua and "timed = " in lua.split("items")[0], "and is not on the buy list in the game")
+    f, t = datetime(2026, 12, 25, 16, 0, tzinfo=TZ), datetime(2026, 12, 26, 16, 0, tzinfo=TZ)
+    check(f"[{RUNE}] = " in lua and f"from = {int(f.timestamp())}, to = {int(t.timestamp())} " in lua, "weekend buying is one window in the game")
+    check('when = "Mon 14:30"' in lua, "and the game says when to list it")
+    n22 = int(datetime(2026, 12, 22, 10, 0, tzinfo=TZ).timestamp())
+    store.import_trades(tw, [f"1|{n22}|B|{CAT}|12|240000|"])
+    o = line(timed(22, 14), CAT)
+    check(o.action == "LIST" and o.held == 12 and o.list_price == int(20000 / 0.95 * 1.02), "14:30: list it, never under break even")
+    check("LIST your 12 Item" in plan.new_alerts(tw, timed(22, 14)).replace("Scroll of Cat Familiar", "Item"), "with a phone alert")
+    check("list 12 on Wed 14:30" in line(timed(22, 17), CAT).reason and line(timed(22, 11), CAT).units == 8, "what you hold comes off the amount")
+    w = plan.week(timed(25, 10))
+    check(len(w) == 7 and [(r["what"], r["when"]) for r in w[0]["rows"]] == [("Buy", "09:30-12:30"), ("List", "14:30"), ("Buy", "16:00-24:00")]
+          and w[0]["rows"][2]["names"] == ["Firewater", "Dark Rune"] and "Cat Familiar" not in str([r for d in w for r in d["rows"] if r["what"] == "Buy"]),
+          "the week, day by day, without buying what was dropped")
+
+    print("best times")
+    rw = build(tmp / "rhythm.sqlite", datetime(2026, 12, 11, 4, 0, tzinfo=TZ), 9, lambda k, d: (
+        (8000, 8000) if d.hour == 10 else (15000, 14000) if d.hour == 18 else (10000, 10000)) if k == CAT else (10000, 10000), {})
+    now = datetime(2026, 12, 20, 2, 0, tzinfo=TZ)
+    r = rhythm.item(rw, CAT, now)
+    check((r.buy_hour, r.sell_hour, r.next_day) == (10, 18, False) and r.buy_price == 8000 and r.sell_price == 14000
+          and abs(r.gain - (14000 * 0.95 - 8000) / 8000) < 1e-9 and r.won == r.days == 9 and r.sure == "promising",
+          "cheapest and dearest hour, sold at the cheapest listing, after the cut")
+    flat_r = rhythm.item(rw, RUNE, now)
+    check(flat_r.sure == "none" and flat_r.gain < 0, "a flat price: nothing to gain")
+    check(rhythm.item(rw, CAT, datetime(2026, 12, 13, 12, 0, tzinfo=TZ)) is None, "too few days: no answer")
+    noise = random.Random(5)
+    nw = build(tmp / "noise.sqlite", datetime(2026, 12, 11, 4, 0, tzinfo=TZ), 9,
+               lambda k, d: (int(noise.uniform(8000, 12000)),) * 2, {})
+    found = [rhythm.item(nw, k, now) for k in plan.keys()]
+    check(sum(x.sure in ("promising", "good") for x in found) <= len(found) * 0.1, "prices without any rhythm seldom look promising")
+
+    pairs = {(1, 9, 18): {date(2026, 12, d): 9.0 if d == 13 else 0.1 for d in range(12, 19)},
+             (0, 9, 18): {date(2026, 12, d): 0.2 for d in range(12, 20)}}
+    seen = []
+    real = rhythm._weighted_median
+    rhythm._weighted_median = lambda p: (seen.append([v for v, _ in p]), real(p))[1]
+    try:
+        rhythm._best(pairs, date(2026, 12, 19), skip=date(2026, 12, 14))
+    finally:
+        rhythm._weighted_median = real
+    check(len(seen[0]) == 4 and 9.0 not in seen[0] and len(seen[1]) == 6, "the scored day is not used to choose its hours, nor a trade that ends on it")
+    tw.execute("UPDATE ext_hourly SET mkt = NULL WHERE key = '21151'")
+    check(line(timed(22, 10), "21151").action == "SKIP", "no market values at all: skipped, and the plan still works")
+
+    def days_of(values):                       # one market value a day, from Monday 11-16 (UTC days)
+        rw.execute("DELETE FROM ext_daily")
+        for i, v in enumerate(values):
+            rw.execute("INSERT INTO ext_daily VALUES ('umbral','us',?,?,?,?,?,?,100)",
+                       (HOUSE, CAT, (datetime(2026, 11, 16) + timedelta(days=i)).strftime("%Y-%m-%d"), v, v, v))
+        return rhythm.item(rw, CAT, now)
+    weekly = [10000, 11500, 10000, 10000, 10000, 9000, 10000] * 5
+    r = days_of(weekly)
+    check(r.cheap_day == "Fri-Sat" and r.dear_day == "Mon-Tue" and r.cheap_weeks[0] == r.cheap_weeks[1] >= 3, "cheapest and dearest day, 16:00 to 16:00")
+    check(days_of([10000] * 18 + [5000] * 17).cheap_weeks[1] <= 4 and days_of([10000, 5000] * 17).cheap_day is None, "weeks in which the price broke don't count")
+
     print("gold and missing data")
-    half = plan.make_plan(conn, at=at, gold=60)
+    half = old_plan(conn, at=at, gold=60)
     check(line(half, "12820").units == 15, "budgets scale with the bankroll (15 g for Firewater at 60 g)")
     empty = store.connect(tmp / "b.sqlite")
     pe = plan.make_plan(empty, at=at, trades=plan.TRADES)
@@ -377,19 +474,19 @@ def main() -> int:
         store.import_trades(conn, list(rows))
         return rows
     with_trades(f"1|{t0 - 7200}|B|11370|80|224000|", f"2|{t0 - 7200}|B|12820|10|90000|")
-    pt = plan.make_plan(conn, at=at, trades=plan.TRADES)
+    pt = plan.make_plan(conn, at=at, trades=OLD)
     check(line(pt, "12820").units == 20 and line(pt, "12820").held == 10, "units already held come off the amount to buy")
     check(line(pt, "11370").units == 96 - 80 and line(pt, "11371").held == 10
           and "break even at 2.36g" in line(pt, "11371").reason, "bars: what you hold and what your own ore cost")
     check("you hold 10, bought at 0.900g (break even 0.947g)" in plan.render(pt), "the plan shows your holding and its cost")
     with_trades(f"1|{t0 - 7200}|B|12820|30|300000|")
-    full = line(plan.make_plan(conn, at=at), "12820")
+    full = line(old_plan(conn, at=at), "12820")
     check(full.units == 0 and full.action == "LIST" and "already hold" in full.reason, "holding the full amount: no more buying")
 
     print("alerts")
     with_trades(f"1|{t0 - 7200}|B|12820|10|100000|")
     def alert(when):
-        return plan.new_alerts(conn, plan.make_plan(conn, at=when))
+        return plan.new_alerts(conn, old_plan(conn, at=when))
     first = alert(at)
     check("list 1.25g 24h" in first, "alerts say how long to list for")
     check("BUY Winterfall Firewater now 1.00g (max 1.00g) x20" in first
@@ -398,10 +495,10 @@ def main() -> int:
     check("Winterfall Firewater" in alert(at - timedelta(days=1)), "another trading day reports again")
     posted = f"2|{t0 - 600}|P|12820|10|12500|1"
     with_trades(f"1|{t0 - 7200}|B|12820|10|100000|", posted)
-    check(not any("LIST" in text for _, text in plan.alerts(plan.make_plan(conn, at=at)))
-          and "you hold 10 (10 listed)" in plan.render(plan.make_plan(conn, at=at)), "stock already listed is not asked for again")
+    check(not any("LIST" in text for _, text in plan.alerts(old_plan(conn, at=at)))
+          and "you hold 10 (10 listed)" in plan.render(old_plan(conn, at=at)), "stock already listed is not asked for again")
     with_trades(f"1|{t0 - 86400}|B|12820|10|100000|", posted.replace(str(t0 - 600), str(t0 - 13 * 3600)))
-    check(any("LIST your 10" in text for _, text in plan.alerts(plan.make_plan(conn, at=at))), "an expired listing is")
+    check(any("LIST your 10" in text for _, text in plan.alerts(old_plan(conn, at=at))), "an expired listing is")
     check(alert(datetime(2026, 12, 20, 6, 0, tzinfo=TZ)) == "", "no alert outside the trading hours")
     conn.execute("DELETE FROM trades")
     conn.commit()
@@ -420,12 +517,12 @@ def main() -> int:
                                f"2|{int(at.timestamp()) - 3600}|P|13934|4|2000|3"])
     conn.execute("INSERT OR REPLACE INTO items(key, item_id, name) VALUES ('13934', 13934, 'Steak </script>')")
     conn.execute("INSERT INTO ext_hourly VALUES ('umbral','us',?,'13934',?,1800,1900,1900,50)", (HOUSE, int(at.timestamp()) - 1800))
-    own_data = plan_html.page_data(conn, plan.make_plan(conn, at=at), {"commands": [{"name": "x", "how": "y", "text": "z"}]})
+    own_data = plan_html.page_data(conn, old_plan(conn, at=at), {"commands": [{"name": "x", "how": "y", "text": "z"}]})
     h = own_data["holdings"][0]
     check(h["key"] == "13934" and h["units"] == 10 and h["listed"] == 4 and round(h["gain"]) == round((1800 * 0.95 - 1500) * 10)
           and own_data["trades"][0]["kind"] == "P" and own_data["commands"][0]["text"] == "z",
           "page: holdings outside the plan are shown at the cheapest price less the cut")
-    check("Steak </script>" not in plan_html.render(conn, plan.make_plan(conn, at=at)), "page: names cannot break out of the script")
+    check("Steak </script>" not in plan_html.render(conn, old_plan(conn, at=at)), "page: names cannot break out of the script")
     conn.execute("DELETE FROM trades")
     conn.commit()
 
@@ -436,14 +533,14 @@ def main() -> int:
           and f"from = {int(f.timestamp())}, to = {int(t.timestamp())} " in lua, "weekend items carry the next buying window")
     sat = plan.game_file(own(datetime(2026, 12, 19, 10, 0, tzinfo=TZ))).decode()
     check(f"from = {int(datetime(2026, 12, 18, 16, 0, tzinfo=TZ).timestamp())}" in sat, "on Saturday, the window that is open")
-    rich = plan.game_file(plan.make_plan(conn, at=at)).decode()
+    rich = plan.game_file(old_plan(conn, at=at)).decode()
     check("[12820] = { limit = 10000, units = " in rich and 'pot = "quick", list = 12500, hours = 24 }' in rich and "free = { all = " in rich and "list = " not in lua,
           "other items carry what to list at")
-    poor_lua = plan.game_file(plan.make_plan(conn, at=at, gold=0.5)).decode()
+    poor_lua = plan.game_file(old_plan(conn, at=at, gold=0.5)).decode()
     check("limit = " not in poor_lua, "no gold left: nothing to buy")
 
     print("cli")
-    out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "a.sqlite"),
+    out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--all", "--db", str(tmp / "a.sqlite"),
                           "--at", "2026-12-20 12:10", "--out", str(tmp / "plan.txt")],
                          capture_output=True, text=True)
     check(out.returncode == 0 and "BUY  Winterfall Firewater" in out.stdout

@@ -614,6 +614,12 @@ def buy_list_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -
                                                       in x for x in sim.log.values())))
     buys, _, _, sim = run((plan % "").replace("limit = 13800,", "limit = 13800, usual = 19000,"))
     checks.append(("a few units far under it are still a buy", len(buys) == 1 and not any("CHECK FIRST" in x for x in sim.log.values())))
+    timed = (plan % ', when = "Tue 14:30"').replace('pot = "quick"', 'pot = "timed"')
+    buys, _, _, _ = run(timed.replace("quick = 1000000", "quick = 0, timed = 300000"))
+    checks.append(("a timed trade has its own pot, and says when to list",
+                   len(buys) == 1 and "up to 21 at" in buys[0] and "for 24 h from Tue 14:30." in buys[0]))
+    buys, _, _, _ = run(timed)
+    checks.append(("without gold for the timed trades none is offered", len(buys) == 0))
     buys, _, _, _ = run((plan % "").replace("weekly = 2000000", "weekly = 0"))
     checks.append(("an empty weekend pot does not stop quick buys", len(buys) == 1))
     for label, p in (("a plan over 36 h old gives no advice", (plan % "").replace("NOW - 3600", "NOW - 140000")),

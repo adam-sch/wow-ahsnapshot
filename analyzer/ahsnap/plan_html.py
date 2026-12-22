@@ -10,9 +10,9 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import hotfixes, ledger, umbral
-from .plan import (ACTIVE, CUT, TRIAL, WEEKLY_BUY, WEEKLY_SELL, Line, Plan, SPIKE_PEAK_HOURS, _next_slot, _points,
-                   break_even, to_list, weekend_text)
+from . import hotfixes, ledger, rhythm, umbral
+from .plan import (ACTIVE, CUT, DAYS, SPIKE_PEAK_HOURS, TRADES, TRIAL, Line, Plan, _points, break_even, to_list, week,
+                   weekend_text)
 
 HOURLY_DAYS = 8                    # a full week of hourly prices, however late in the day it is
 DAILY_DAYS = 45
@@ -37,7 +37,8 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
                 "list": None if tp.trade.kind == "smelt" and not sells else ln.list_price,
                 "units": ln.units, "blocked": ln.blocked, "held": ln.held, "listed": ln.listed, "cost": ln.unit_cost, "even": break_even(ln),
                 "hours": ln.hours, "deposit": to_list(ln) * ln.deposit, "toList": to_list(ln), "gain": _gain(ln), "reason": ln.reason,
-                "kind": tp.trade.kind, "nextList": tp.next_list, "note": tp.trade.note if ln.action != "SKIP" else ""}
+                "kind": tp.trade.kind, "nextList": tp.next_list, "record": ln.record,
+                "buySlots": _spans(tp.trade.buy_slots), "listSlots": _spans(tp.trade.list_slots), "note": tp.trade.note if ln.action != "SKIP" else ""}
     held = _holdings(conn, at, items)
     for i in items.values():      # how many of the last 72 hours the cheapest listing was at the list price or above
         lows = [x for x in i.pop("lows") if x]
@@ -53,15 +54,18 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
             "gold": plan.gold, "stock": plan.held_g, "free": max(0.0, plan.gold - plan.held_g), "trial": TRIAL,
             "profit": sum(r.profit for r in results), "fees": sum(r.lost_deposits for r in results),
             "soldUnits": sum(r.matched for r in results),
-            "weekend": _next_slot(plan.at, WEEKLY_BUY), "sell": _next_slot(plan.at, WEEKLY_SELL),
-            "buySlots": {d: [h.start, h.stop] for d, h in WEEKLY_BUY.items()},
-            "sellSlots": {d: [h.start, h.stop] for d, h in WEEKLY_SELL.items()},
+            "week": week(plan), "times": rhythm.table(conn, [i.key for t in TRADES for i in t.items] + [h["key"] for h in held], plan.at),
             "rush": [SPIKE_PEAK_HOURS[0], SPIKE_PEAK_HOURS[-1] + 1],
-            "notesOld": plan.notes_old, "weekendTest": weekend_text(plan.weekend), "weekendOk": bool(plan.weekend and plan.weekend.passed),
+            "notesOld": plan.notes_old, "weekendTest": weekend_text(plan.weekend),
             "hotfixes": [{k: n[k] for k in ("day", "line", "named")} for n in sorted(hotfixes.touching(
                 conn, [i["name"] for i in order], plan.at.date()), key=lambda n: (n["day"], n["named"]), reverse=True)[:12]],
             "items": order, "holdings": held, "trades": _trades(conn, at), "credit": umbral.CREDIT,
             "commands": [], "pcs": []} | (extras or {})
+
+
+def _spans(slots: dict | None) -> dict:
+    """{weekday: [first hour, hour after the last]}"""
+    return {d: [slots[d].start, slots[d].stop] for d in DAYS if d in slots} if slots else {}
 
 
 def _history(conn: sqlite3.Connection, key: str, at: int) -> dict:
@@ -90,7 +94,10 @@ def _holdings(conn: sqlite3.Connection, at: int, items: dict[str, dict]) -> list
                 "even": break_even(_as_line(r)), "hours": 24, "deposit": 0, "toList": 0, "gain": None,
                 "reason": "not in the plan", "kind": "own", "nextList": "", "note": ""}
         low, cost = items[key]["low"], r.position.unit_cost
+        sales = umbral.sales(conn, key)
+        sold = sales["sold_per_day"] if sales else None
         out.append({"key": key, "units": r.position.units, "listed": r.listed, "cost": cost,
+                    "days": r.position.units / sold if sold else None,
                     "even": break_even(_as_line(r)), "low": low,
                     "value": low * (1 - CUT) * r.position.units if low else None,
                     "gain": (low * (1 - CUT) - cost) * r.position.units - r.lost_on_held if low and cost else None})

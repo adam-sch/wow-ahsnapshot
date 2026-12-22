@@ -43,9 +43,9 @@
 -- as plain tables, 13 to 15 scans were enough. InitDB packs the scans older versions saved.
 --
 -- AHSnapshotPlanData (PlanData.lua, since 0.9.0) is written by the analyzer, not by the game:
---   { made = <epoch>, seen = <epoch of the newest trade it knows>, free = { all, weekly, quick = <copper> },
+--   { made = <epoch>, seen = <epoch of the newest trade it knows>, free = { all, weekly, quick, timed = <copper> },
 --     items = { [itemID] = { limit = <copper per unit>, units = N, list = <copper or nil>,
---     usual = <3-day price>, hours = <listing time>, pot = "weekly" or "quick", from = <epoch or nil>, to = <epoch or nil> } } }
+--     usual = <3-day price>, hours = <listing time>, when = <when to list, or nil>, pot = "timed", "weekly" or "quick", from = <epoch or nil>, to = <epoch or nil> } } }
 -- free is the gold left for each kind of purchase; the list never adds up to more.
 -- from/to: the item is only worth buying in that window. The addon never buys anything.
 --
@@ -498,7 +498,7 @@ local function ShareGold(offers)
   local free = type(AHSnapshotPlanData.free) == "table" and AHSnapshotPlanData.free or {}
   local all = (tonumber(free.all) or 0) - spent
   local weekly = (tonumber(free.weekly) or 0) - spent
-  local quick = (tonumber(free.quick) or 0) - spent
+  local pots = { quick = (tonumber(free.quick) or 0) - spent, weekly = weekly, timed = (tonumber(free.timed) or 0) - spent }
   table.sort(list, function(a, b)
     local ra, rb = a.cheapest / a.plan.limit, b.cheapest / b.plan.limit
     if ra ~= rb then return ra < rb end
@@ -507,15 +507,12 @@ local function ShareGold(offers)
   local out = {}
   for _, offer in ipairs(list) do
     local plan = offer.plan
-    local purse = math.min(all, plan.pot == "weekly" and weekly or quick)
+    local pot = pots[plan.pot] and plan.pot or "quick"
+    local purse = math.min(all, pots[pot])
     offer.wanted = math.min(offer.units, (plan.units or 0) - (bought[offer.key] or 0), floor(purse / plan.limit))
     if offer.wanted > 0 then
       all = all - offer.wanted * plan.limit
-      if plan.pot == "weekly" then
-        weekly = weekly - offer.wanted * plan.limit
-      else
-        quick = quick - offer.wanted * plan.limit
-      end
+      pots[pot] = pots[pot] - offer.wanted * plan.limit
       out[#out + 1] = offer
     end
   end
@@ -1113,7 +1110,8 @@ function ShowBuys(offers)
   local lines = {}
   for i, offer in ipairs(list) do
     local plan = offer.plan
-    local tail = plan.list and format("list at %s for %d h", Silver(plan.list), plan.hours or 24) or "keep for Tuesday 16:00"
+    local tail = plan.list and format("list at %s for %d h%s", Silver(plan.list), plan.hours or 24,
+      type(plan.when) == "string" and " from " .. plan.when or "") or "keep it for now"
     if i <= 5 then
       Print(format("|cff66dd66BUY|r %s: up to %d at %s or less (cheapest %s), then %s.",
         ItemName(offer.key), offer.wanted, Silver(plan.limit), Silver(offer.cheapest), tail))

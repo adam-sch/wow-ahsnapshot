@@ -3,6 +3,18 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (20:30): best times and days, plan rebuilt around four timed tests, addon 0.9.3
+
+- **Question:** when is each raid item cheapest and dearest, by hour and by day? Answered for the PvP Alliance house with three separate studies (hours, days, and when buyers empty the market), and now worked out afresh every hour for the dashboard's "Best times" table (`rhythm.py`).
+- **Hours:** raid supplies are bought up about 15:30-17:30 on all seven days and are dearest 16:30-19:30. For most items the gap is smaller than the fees. In a strict test only Rumsey Rum, Scroll of Cat Familiar and Winterfall Firewater held; Dark Rune is marginal. The table's own test passes those four and Heart of Fire out of 57 items; of 165 other traded items it passes 2, so an item in it may be luck. (A first version of the test let the scored day influence the hours for next-day sales; a review caught it.)
+- **Days:** nothing solid. Friday 16:00 to Saturday 16:00 was the cheapest day for most items, but they move together over a few weeks that include the raid opening and two hotfixes, and trading elixirs, herbs or food by weekday lost 6 to 8% in forward tests.
+- **Plan:** only the four timed trades are active, each with its own record from 12-22 and a rule that drops it. The weekly basket, swings and spikes are parked. An independent replay reproduced the old plan's sums but found no edge in them.
+- **Dashboard:** seven-day plan at the top, best times table, chart shading for each trade's own hours, days of sales beside large holdings.
+- **Data sources looked at and not used:** Blizzard's own API (data must be deleted after 30 days, and a listing that disappears is not proof of a sale), TSM's site (refuses automated tools), Undermine Exchange (needs a login). Umbral keeps hourly prices for 7 days only, so every hour is stored here from 12-21 on.
+- **First results:** 30 Rumsey Rum sold for 14.5 g after the cut (cost 11.2 g).
+- `config --plan-gold` raised from 200 to 300: stock already takes 230.
+- **Next:** read the four records each evening from 12-22; look at Sunday 12-27, 17:00-19:00, for the jump seen on 12-20; judge last weekend's basket on Thursday 12-24, 16:00; choose the hours again once there are two weeks of prices.
+
 ## 2026-12-21 (19:00): the weekly trade was not what it looked like; checks before buying
 
 - **Hotfix notes read for the first time.** Raids opened about 12-09. On 12-11 stat elixirs went from 30 minutes to 1 hour and most raid consumables got cheaper recipes; on 12-17 herb nodes began to give twice as much. The 19 weekend items stood at 0.52 of their 12-08 price on 11-28, 1.13 on 12-10, 0.71 on 12-12 and 0.44 on 12-19.
