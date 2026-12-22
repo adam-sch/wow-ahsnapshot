@@ -3,12 +3,13 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
-## 2026-12-21 (23:50): files are sent as soon as the game saves them, addon 0.9.5
+## 2026-12-21 (23:40): a saved scan starts the whole chain, addon 0.9.5
 
-- The uploader watches the game file and sends it about 5 seconds after a `/reload` or logout, instead of every 30 minutes; it also fetches new prices as soon as they are published. Old scheduled tasks change themselves to this after the script has updated itself. Tested in Windows PowerShell with a stand-in game folder; the change of the task itself can only be seen on the PCs (`ahs.py status`: last update "scheduled task now sends ...").
-- The game itself writes the file only on `/reload` or logout, and lets an addon ask for that only on a click or key press, so that step stays with the player.
-- `import --if-new` for a check every minute on the analysis PC: 0.1 s when idle. Two imports never run at once.
-- The overview keeps its buys across a `/reload`.
+- On `/reload` or logout the game writes its file; Windows wakes the uploader (no polling), which sends the file and calls the analysis PC. That imports it (about 20 seconds), and the uploader fetches the new prices. Tested end to end with Windows PowerShell and a stand-in game folder: 3 seconds from the save to the call.
+- `ahs.py serve` answers that call and serves the dashboard; `config --notify-url` sets the address the uploaders use. The service on port 3600 has to run it in place of the plain file server.
+- The game lets an addon ask for the save only on a click or key press, so `/reload` stays with the player.
+- Old scheduled tasks change themselves after the script has updated itself. That step can only be seen on the PCs: `ahs.py status`, last update "scheduled task now sends ...".
+- Imports take turns. The overview keeps its buys across a `/reload`.
 - **Next:** see that HAMBOX (both users) and HAMPOST have changed over. HAMPOST still needs the setup line once.
 
 ## 2026-12-21 (23:30): usual prices on tooltips, overview beside the auction house, addon 0.9.4

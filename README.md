@@ -271,7 +271,11 @@ powershell -ExecutionPolicy Bypass -File "\\YOUR-NAS\share\AHSnapshot\dist\ahs-u
 
 That runs the copy the analysis PC publishes in `dist` (below). Before the first publish, use the repo's copy instead: `-File tools\windows\ahs-upload.ps1`. `-Install` copies the script to `$HOME\ahs-upload.ps1` and adds a scheduled task for that Windows user that keeps it running without a window; running it again just refreshes the task, and `-Uninstall` removes it.
 
-**Nothing to run by hand after that.** The game writes its file only on `/reload` or logout. The uploader watches for that and sends the file about 5 seconds later (and does a full run every 30 minutes anyway). On the analysis PC, run `python analyzer/ahs.py import --if-new` every minute: it does nothing unless something has arrived. The new prices and limits are then back on the PC about a minute and a half after the save, and the next `/reload` shows them. A task set up by an older version changes itself to this within an hour or so.
+**Nothing to run by hand after that.** The game writes its file only on `/reload` or logout. Windows then wakes the uploader, which sends the file within seconds and calls the analysis PC. That PC imports the file at once and answers when it is done, and the uploader fetches the new prices and limits, so the next `/reload` shows them. Nothing polls in between; the uploader does one full run every 30 minutes for prices and versions published meanwhile.
+
+For the call, run `python analyzer/ahs.py serve` on the analysis PC (it serves the dashboard on port 3600 as well) and set its address once: `python analyzer/ahs.py config --notify-url http://YOUR-PC:3600/import`. The address reaches the uploaders with the next `push`. Without it, files wait for the next `import`. The call carries no data and can only start `import --if-new`, which does nothing unless a file has arrived. Use it on your own network only.
+
+A task set up by an older version changes itself to this within an hour or so.
 
 The script also copies Auctionator's `Auctionator.lua`, if there is one, to `<shared folder>\auctionator\<PC>_<account>_<date>.lua`. On the analysis PC, `import` splits each new or changed `raw` file into the usual per-snapshot files, then imports them. Only the script file is needed on the gaming PC, not the whole repo or Python.
 
@@ -284,7 +288,7 @@ The script also copies Auctionator's `Auctionator.lua`, if there is one, to `<sh
 
 On the analysis PC, `python analyzer/ahs.py status` lists each PC and Windows user: when its uploader last ran, its addon version, whether it is up to date with `dist`, and its last error. PCs that upload game files but report no status are still on an older uploader and need the setup line once.
 
-So after the one-time setup line, a committed change reaches every gaming PC that is on within a minute of the next `push`, and takes effect in game on `/reload`. The WoW folder, and so the addon, is shared by all Windows users on a PC, so one user's task is enough to update it; each user still needs their own task to upload their own game data.
+So after the one-time setup line, a committed change reaches every gaming PC that is on within about 30 minutes of the next `push`, or at the next save, and takes effect in game on `/reload`. The WoW folder, and so the addon, is shared by all Windows users on a PC, so one user's task is enough to update it; each user still needs their own task to upload their own game data.
 
 **Moving an old database's history:** the addon keeps only its newest snapshots, so history that has rolled off a PC's game file lives only in that PC's database. `python analyzer/ahs.py push --from-db` copies every snapshot in the database to the shared folder (snapshots already there are skipped).
 

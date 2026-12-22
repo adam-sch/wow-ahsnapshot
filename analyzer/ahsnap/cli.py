@@ -13,7 +13,7 @@ from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, plan, plan_html, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, plan, plan_html, serve, store, sync, umbral
 from .analysis import format_money
 
 
@@ -72,30 +72,39 @@ def _game_files(args) -> list[Path]:
 
 
 @contextlib.contextmanager
-def _one_at_a_time(db: str, wait: bool):
-    """Only one import at a time: yields False when another one runs and `wait` is off."""
+def _one_at_a_time(db: str):
+    """Imports take turns: the hourly one and one started by an upload."""
     try:
         import fcntl
     except ImportError:                      # Windows: imports there are started by hand
-        yield True
+        yield
         return
     with open(f"{db}.lock", "w") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-        except BlockingIOError:
-            yield False
-            return
-        yield True
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def cmd_import(args, conn):
-    if args.if_new:
-        folder = sync.sync_dir(args.from_dir)
-        if not folder or sync.folder_problem(folder) or not sync.has_new(conn, folder):
-            return
-    with _one_at_a_time(args.db, wait=not args.if_new) as mine:
-        if mine:
-            _import(args, conn)
+    with _one_at_a_time(args.db):
+        if args.if_new:
+            folder = sync.sync_dir(args.from_dir)
+            if not folder or sync.folder_problem(folder) or not sync.has_new(conn, folder):
+                return
+        _import(args, conn)
+
+
+def cmd_serve(args, conn):
+    conn.close()
+    folder = sync.sync_dir()
+    if not folder:
+        sys.exit("No shared folder set. Run: python ahs.py config --sync-dir <folder>")
+    exports = folder / "exports"
+    exports.mkdir(exist_ok=True)
+    print(f"Serving {exports} on port {args.port}; POST /import starts an import", flush=True)
+    try:
+        serve.make_server(exports, args.port, db=args.db).serve_forever()
+    except KeyboardInterrupt:
+        pass
 
 
 def _import(args, conn):
@@ -291,7 +300,7 @@ def cmd_fetch(args, conn):
 def _publish_dist(folder: Path, plan_data: bytes | None = None) -> None:
     """Keep <folder>/dist (addon + uploader for the gaming PCs) in step with this checkout."""
     try:
-        r = sync.publish_dist(folder, plan_data=plan_data)
+        r = sync.publish_dist(folder, plan_data=plan_data, notify=sync.load_config().get("notify_url"))
     except (OSError, ValueError) as exc:   # never let it stop the snapshot push
         print(f"{folder / sync.DIST_DIR}\n  could not update: {exc}")
         return
@@ -532,6 +541,12 @@ def cmd_config(args, conn):
         else:
             cfg.pop("share_windows", None)
         sync.save_config(cfg)
+    if args.notify_url is not None:
+        if args.notify_url:
+            cfg["notify_url"] = args.notify_url
+        else:
+            cfg.pop("notify_url", None)
+        sync.save_config(cfg)
     if args.plan_gold is not None:
         if args.plan_gold > 0:
             cfg["plan_gold"] = args.plan_gold
@@ -550,6 +565,7 @@ def cmd_config(args, conn):
           + ("  [fetched by 'import' and 'fetch']" if houses else ""))
     print(f"Plan export  : " + ("on: 'import' writes <shared folder>/exports/plan.txt" if cfg.get("plan_export")
                                    else "(off)"))
+    print(f"Upload call  : {cfg.get('notify_url') or '(off: files are read by the next import)'}")
     print(f"Plan gold    : {_plan_gold():.0f} g, stock included")
     aliases = store.realm_aliases(conn)
     for raw, name in sorted(aliases.items()):
@@ -997,7 +1013,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_mutually_exclusive_group()
     g.add_argument("--local-only", action="store_true", help="only this PC's game files")
     s.add_argument("--if-new", action="store_true",
-                   help="do nothing unless a PC has sent something new; for a check every minute")
+                   help="do nothing unless a PC has sent something new; what 'serve' runs after an upload")
     g.add_argument("--sync-only", action="store_true", help="only the shared folder")
     s.set_defaults(func=cmd_import)
 
@@ -1011,6 +1027,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also download 7 days of hourly prices for the N stackable items with the most "
                         "auctions, one request each (default: %(default)s)")
     s.set_defaults(func=cmd_fetch)
+
+    s = sub.add_parser("serve", parents=[common],
+                       help="serve the exported dashboard, and start an import when a gaming PC has sent a file")
+    s.add_argument("--port", type=int, default=3600)
+    s.set_defaults(func=cmd_serve)
 
     s = sub.add_parser("push", parents=[common], help="copy this PC's new snapshots to the shared folder")
     s.add_argument("--file", action="append", help="path to AHSnapshot.lua (default: auto-detect)")
@@ -1071,6 +1092,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--share-windows", metavar="PATH",
                    help=r"the shared folder as Windows PCs see it, e.g. \\nas\share\AHSnapshot: the dashboard "
                         "then shows the upload commands to copy ('' to unset)")
+    s.add_argument("--notify-url", metavar="URL",
+                   help="address of 'serve' on this PC, e.g. http://hub:3600/import: the gaming PCs' uploaders call it "
+                        "after sending a game file, and the import starts at once ('' to unset)")
     s.add_argument("--plan-gold", type=float, metavar="G",
                    help="gold the plan may use in all, stock included (0 to unset; default 600)")
     s.set_defaults(func=cmd_config)

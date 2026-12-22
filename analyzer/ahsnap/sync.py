@@ -398,8 +398,9 @@ PLAN_DATA = f"{ADDON_FOLDER}/PlanData.lua"     # the addon's buy list: rewritten
 
 
 def publish_dist(folder: Path, root: Path = REPO_ROOT, use_git: bool = True,
-                 machine: str | None = None, plan_data: bytes | None = None) -> DistResult:
+                 machine: str | None = None, plan_data: bytes | None = None, notify: str | None = None) -> DistResult:
     """Keep <folder>/dist in step with this checkout's addon and uploader script.
+    `notify` is the address the uploaders call after sending a file (serve.py).
 
     Files are written under a temporary name and renamed, and only when their contents
     changed; the manifest is written last, so a PC never sees a manifest that points at
@@ -418,6 +419,8 @@ def publish_dist(folder: Path, root: Path = REPO_ROOT, use_git: bool = True,
         result.skipped = f"addon .toc or {UPLOADER} not found in {root}"
         return result
     manifest = build_manifest(files, origin)
+    if notify:
+        manifest["notify"] = notify
     result.version = manifest["addon"]["version"]
     dist = result.folder
     current = read_manifest(dist / MANIFEST)

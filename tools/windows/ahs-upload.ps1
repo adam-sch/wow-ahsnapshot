@@ -36,10 +36,12 @@
   No administrator rights are needed; running it again just refreshes the task.
   -Uninstall removes the task. Run -Install once per Windows user that plays WoW on this PC.
 
-  -Watch copies the game file a few seconds after the game writes it (on /reload and logout: the
-  game never writes it at another time), fetches new prices as soon as they are published, and
-  does a full run every -Minutes anyway. It ends when this script has been updated; the task
-  starts it again within 5 minutes. A task set up by an older version is changed to this one.
+  -Watch sleeps until Windows reports that the game has written its file (on /reload and logout: the
+  game never writes it at another time), copies it, tells the analysis PC (the "notify" address in
+  the manifest, if there is one), waits for its import and fetches the new prices. It also does a
+  full run every -Minutes, for prices and versions published meanwhile. It ends when this script has
+  been updated; the task starts it again within 5 minutes. A task set up by an older version is
+  changed to this one.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File "\\YOUR-NAS\share\AHSnapshot\dist\ahs-upload.ps1" -ShareDir "\\YOUR-NAS\share\AHSnapshot" -Install
@@ -70,6 +72,7 @@ param(
 $ErrorActionPreference = "Stop"
 $TaskName = "AHSnapshot upload ($env:USERNAME)"
 $SelfTestSeconds = 60
+$NotTold = $false                 # a file was copied, but the analysis PC has not answered yet
 $TaskVersion = "sends the game file as soon as it is saved"     # in the task's description: tells a new task from an old one
 # what this run did, for the status file
 $Run = @{ Found = 0; Copied = 0; Updates = @(); Errors = @(); Manifest = $null }
@@ -99,7 +102,7 @@ function Copy-IfChanged($src, $dest) {
     }
   }
   # copy under a temporary name, then rename, so the analysis PC never reads half a file
-  $tmp = "$dest.$env:COMPUTERNAME.tmp"
+  $tmp = "$dest.$env:COMPUTERNAME.$env:USERNAME.tmp"     # two Windows users may copy at the same moment
   Copy-Item -LiteralPath $src.FullName -Destination $tmp -Force
   Move-Item -LiteralPath $tmp -Destination $dest -Force
   $Run.Copied++
@@ -363,10 +366,10 @@ function New-UploadTask {
   # conhost --headless runs PowerShell with no window at all, so a full-screen game keeps focus
   $action = New-ScheduledTaskAction -Execute "conhost.exe" `
     -Argument "--headless `"$ps`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
-  # it keeps running; the repetition only starts it again when it has ended
+  # it keeps running; the repetition only starts it again when it has ended. Once a day it is ended, in case it hangs
   $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 7
+    -ExecutionTimeLimit (New-TimeSpan -Days 1) -MultipleInstances IgnoreNew -Priority 7
   $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
   New-ScheduledTask -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
     -Description "AHSnapshot: $TaskVersion to $ShareDir\raw, and updates the addon from $ShareDir\dist."
@@ -399,8 +402,32 @@ function Invoke-Run {
     $Run.Errors += "copy: $($_.Exception.Message)"
   }
   Update-FromShare
+  if ($Run.Copied -gt 0) { $script:NotTold = $true }
+  if ($script:NotTold -and (Send-Notice)) {
+    $script:NotTold = $false
+    Update-FromShare                                                 # its new prices, at once
+  }
   Update-Task
   Write-Status
+}
+
+function Send-Notice {
+  # tell the analysis PC that a file has arrived; it answers when it has read it. True if it did
+  $url = if ($Run.Manifest) { [string]$Run.Manifest.notify }
+  if (-not $url) { $script:NotTold = $false; return $false }
+  try {
+    if ($url -notmatch '^https?://[A-Za-z0-9.-]+(:\d+)?/[A-Za-z0-9/_-]*$') { throw "not a valid address: $url" }
+    $old = $ProgressPreference; $ProgressPreference = "SilentlyContinue"
+    $r = Invoke-WebRequest -Uri $url -Method Post -Body "" -Headers @{ "X-AHSnapshot" = "1" } -UseBasicParsing -TimeoutSec 180
+    $ProgressPreference = $old
+    Write-Output "told       $url" | Out-Host
+    return $r.StatusCode -eq 200
+  } catch {
+    # not lost: -Watch tries again in a few minutes, and the next import reads the folder anyway
+    Write-Output "told       $url did not answer: $($_.Exception.Message)" | Out-Host
+    $Run.Errors += "analysis PC not told: $($_.Exception.Message)"
+    return $false
+  }
 }
 
 function Get-GameStamp {
@@ -414,32 +441,69 @@ function Get-GameStamp {
   @($all) -join ";"
 }
 
-function Get-DistStamp {
-  try { (Get-Item -LiteralPath (Join-Path $ShareDir "dist\manifest.json")).LastWriteTimeUtc.Ticks } catch { 0 }
+function Register-Watchers {
+  # Windows tells us about every write to a game file; nothing is read until then
+  # a folder that can't be watched must not end the script: its files still go with the run every -Minutes
+  foreach ($root in $WowDir) {
+    if (-not (Test-Path -LiteralPath $root)) { continue }
+    foreach ($dir in @(Get-ChildItem -Path (Join-Path $root "*\WTF\Account") -Directory -ErrorAction SilentlyContinue)) {
+      try {
+        $w = New-Object System.IO.FileSystemWatcher $dir.FullName, "AHSnapshot.lua"
+        $w.IncludeSubdirectories = $true
+        $w.NotifyFilter = [IO.NotifyFilters]"FileName, LastWrite, Size"
+        foreach ($what in "Changed", "Created", "Renamed", "Error") {
+          Register-ObjectEvent -InputObject $w -EventName $what -SourceIdentifier "ahs|$([guid]::NewGuid())" | Out-Null
+        }
+        $w.EnableRaisingEvents = $true
+        $w
+      } catch { Write-Output "watch      $($dir.FullName): $($_.Exception.Message)" | Out-Host }
+    }
+  }
+}
+
+function Unregister-Watchers($list) {
+  Get-EventSubscriber -ErrorAction SilentlyContinue | Where-Object { $_.SourceIdentifier -like "ahs|*" } | Unregister-Event
+  Get-Event -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+  foreach ($w in @($list)) { if ($w) { $w.Dispose() } }
 }
 
 function Watch-GameFiles {
   $mine = if ($PSCommandPath) { Get-Sha256 $PSCommandPath }
   $began = Get-Date
-  $done = Get-GameStamp; $dist = Get-DistStamp
-  Invoke-Run
-  $before = $done; $nextRun = (Get-Date).AddMinutes($Minutes); $tick = 0; $retry = $false
-  while (-not $WatchSeconds -or ((Get-Date) - $began).TotalSeconds -lt $WatchSeconds) {
-    if ($mine -and (Test-Path -LiteralPath $PSCommandPath) -and (Get-Sha256 $PSCommandPath) -ne $mine) { return }
-    Start-Sleep -Seconds 3
-    $tick++
-    $now = Get-GameStamp
-    $saved = $now -ne $done -and $now -eq $before      # changed, and no longer being written
-    $before = $now
-    $news = $false
-    if ($tick % 5 -eq 0) { $d = Get-DistStamp; $news = $d -ne 0 -and $d -ne $dist }
-    if ($saved -or $news -or (Get-Date) -ge $nextRun -or ($retry -and $tick % 20 -eq 0)) {
-      $dist = Get-DistStamp
+  $watchers = @(Register-Watchers)
+  try {
+    $done = Get-GameStamp
+    Invoke-Run
+    while ($true) {
+      if ($mine -and (Test-Path -LiteralPath $PSCommandPath) -and (Get-Sha256 $PSCommandPath) -ne $mine) { return }
+      $wait = $Minutes * 60
+      if ($script:NotTold) { $wait = [Math]::Min($wait, 300) }
+      if ($script:CopyFailure) { $wait = 60 }          # the share was away: try again soon, until it is back
+      if ($WatchSeconds) {
+        $left = $WatchSeconds - ((Get-Date) - $began).TotalSeconds
+        if ($left -le 0) { return }
+        $wait = [Math]::Min($wait, [Math]::Ceiling($left))
+      }
+      $saved = Wait-Event -Timeout $wait
+      if ($WatchSeconds -and -not $saved -and ((Get-Date) - $began).TotalSeconds -ge $WatchSeconds) { return }
+      if ($saved) {
+        # the game is still writing: wait until the file has stopped changing
+        do {
+          Get-Event -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+          $now = Get-GameStamp
+          Start-Sleep -Seconds 2
+        } while ((Get-GameStamp) -ne $now)
+        if ($now -eq $done -and -not $script:CopyFailure) { continue }
+      } else {
+        $now = Get-GameStamp
+        Unregister-Watchers $watchers                  # a game or account installed meanwhile is watched too
+        $watchers = @(Register-Watchers)
+      }
       Invoke-Run
-      $retry = $null -ne $script:CopyFailure           # the share was away: once a minute until it is back
-      if (-not $retry) { $done = $now }
-      $nextRun = (Get-Date).AddMinutes($Minutes)
+      if (-not $script:CopyFailure) { $done = $now }
     }
+  } finally {
+    Unregister-Watchers $watchers
   }
 }
 
@@ -447,12 +511,13 @@ function Watch-GameFiles {
 
 if ($SelfTest) {
   # load everything above, check the parameters, copy nothing
-  foreach ($f in "Watch-GameFiles", "Invoke-Run", "Copy-GameFiles", "Read-Manifest", "Update-FromShare", "Write-Status", "Test-Candidate") {
+  foreach ($f in "Watch-GameFiles", "Invoke-Run", "Send-Notice", "Copy-GameFiles", "Read-Manifest", "Update-FromShare", "Write-Status", "Test-Candidate") {
     if (-not (Get-Command $f -CommandType Function -ErrorAction SilentlyContinue)) { throw "self-test: $f is missing" }
   }
   if ($Minutes -lt 1) { throw "self-test: -Minutes must be at least 1" }
   if (-not $InstallPath -or @($WowDir).Count -eq 0) { throw "self-test: -InstallPath and -WowDir must not be empty" }
   if ($PSVersionTable.PSEdition -ne "Core") { $null = New-UploadTask }     # built, not registered
+  Unregister-Watchers @(Register-Watchers)
   Write-Output "self-test ok"
   exit 0
 }

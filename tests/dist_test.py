@@ -16,12 +16,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import sync  # noqa: E402
+from ahsnap import serve, sync  # noqa: E402
 
 SCRIPT = ROOT / "tools" / "windows" / "ahs-upload.ps1"
 TOC = b"## Interface: 16001\n## Title: AHSnapshot\n## Version: 1.2.0\n\nAHSnapshot.lua\n"
@@ -257,11 +258,22 @@ def uploader_checks(ps, checks: list) -> None:
         code, out = run()
         checks.append(("second run changes nothing", code == 0 and "updated" not in out and stamps(wow) == before))
 
-        # -Watch: a save is sent within seconds, news from dist arrives without a save, a new script ends it
+        # -Watch: a save is sent within seconds, the hub is told, and its answer brings the new prices
         code, _ = run("-Watch", "-WatchSeconds", "1")
         checks.append(("-Watch does a full run first and can be limited in time", code == 0))
+        told, answer = [], [200]
+
+        def hub_import():
+            told.append(next((share / "raw").glob("*_ACCT.lua")).read_bytes())
+            sync.publish_dist(share, root=make_source(tmp / "src", lua=b"-- new prices %d\n" % len(told)), use_git=False, machine="HUB", notify=url)
+            return answer[0] == 200, "imported"
+        serve.Handler.importer = staticmethod(hub_import)
+        server = serve.make_server(share, 0, "127.0.0.1")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/import"
+        sync.publish_dist(share, root=tmp / "src", use_git=False, machine="HUB", notify=url)
         watcher = subprocess.Popen(cmd + ["-File", conv(me), "-ShareDir", conv(share), "-WowDir", conv(wow), "-InstallPath", conv(me),
-                                          "-Watch", "-WatchSeconds", "120"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                          "-Watch", "-WatchSeconds", "150"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
         def within(seconds, test) -> float | None:
             began = time.time()
@@ -270,28 +282,48 @@ def uploader_checks(ps, checks: list) -> None:
                     return time.time() - began
                 time.sleep(0.5)
             return None
-        raw_file = next((share / "raw").glob("*_ACCT.lua"))
+
+        def save(data: bytes) -> None:           # by Windows, like the game: a file changed from WSL gives no signal there
+            target = conv(sv / "AHSnapshot.lua")
+            subprocess.run(cmd + ["-Command", f"[IO.File]::WriteAllText('{target}', '{data.decode()}')"], capture_output=True, timeout=60)
         try:
             time.sleep(12)
-            (sv / "AHSnapshot.lua").write_bytes(b"AHSnapshotDB = { saved = 1 }\n")
-            took = within(40, lambda: raw_file.read_bytes() == b"AHSnapshotDB = { saved = 1 }\n")
-            checks.append((f"-Watch sends the game file {took:.0f} s after a save" if took else "-Watch sends the game file after a save", took is not None))
-            make_source(tmp / "src", lua=b"-- addon newer\n")
-            sync.publish_dist(share, root=tmp / "src", use_git=False, machine="HUB")
-            took = within(60, lambda: addon_is(b"-- addon newer\n"))
-            checks.append(("-Watch fetches what the hub publishes, without a save", took is not None))
-            me.write_bytes(old_script)
+            idle = list(told)
+            save(b"AHSnapshotDB = { saved = 1 }")
+            took = within(40, lambda: told and told[-1] == b"AHSnapshotDB = { saved = 1 }")
+            checks.append((f"-Watch sends a save and tells the hub ({took:.0f} s)" if took else "-Watch sends a save and tells the hub",
+                           took is not None and not idle))
+            checks.append(("the hub's new prices are installed as soon as it has answered",
+                           within(20, lambda: addon_is(b"-- new prices 1\n")) is not None))
+            answer[0] = 500
+            save(b"AHSnapshotDB = { saved = 2 }")
+            within(40, lambda: len(told) == 2)
+            within(20, lambda: json.loads(status_file.read_text(encoding="utf-8-sig"))["errors"])
+            st = json.loads(status_file.read_text(encoding="utf-8-sig"))
+            checks.append(("a hub that fails is noted, and the file is there for its next import",
+                           "analysis PC not told" in str(st["errors"]) and st["data"]["copied"] == 1))
+            answer[0] = 200
+            save(b"AHSnapshotDB = { saved = 25 }")
+            checks.append(("the next call goes through", within(40, lambda: len(told) >= 3) is not None
+                           and within(20, lambda: not json.loads(status_file.read_text(encoding="utf-8-sig"))["errors"]) is not None))
+            newer = SCRIPT.read_bytes() + b"\r\n# newer\r\n"
+            sync.publish_dist(share, root=make_source(tmp / "src", lua=b"-- addon new\n", script=newer), use_git=False, machine="HUB")
+            save(b"AHSnapshotDB = { saved = 3 }")
             try:
-                ended = watcher.wait(40) == 0
+                ended = watcher.wait(60) == 0
             except subprocess.TimeoutExpired:
                 ended = False
-            checks.append(("-Watch ends when its script has been replaced, so the task starts the new one", ended))
+            checks.append(("-Watch ends once its script has been updated, so the task starts the new one",
+                           ended and me.read_bytes() == newer))
         finally:
             if watcher.poll() is None:
                 watcher.kill()
             watcher.communicate()
+            server.shutdown()
         make_source(tmp / "src", lua=b"-- addon new\n")
         sync.publish_dist(share, root=tmp / "src", use_git=False, machine="HUB")
+        run()                                    # the script goes back to the repo's
+        (installed / "AHSnapshot.lua").write_bytes(b"-- addon old\n")
         run()
 
         # publish in progress: a file that does not match the manifest is not installed
@@ -349,6 +381,39 @@ def uploader_checks(ps, checks: list) -> None:
         checks.append(("a status file that can't be written never stops the run",
                        code == 0 and "status     not written" in out and (share / "raw").is_dir()))
     finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def serve_checks(checks: list) -> None:
+    """The hub's web server: the dashboard, and one call that nothing but the uploader can make."""
+    import urllib.error
+    import urllib.request
+    tmp = Path(tempfile.mkdtemp(prefix="ahs-serve-"))
+    (tmp / "plan.html").write_text("the plan")
+    calls = []
+    serve.Handler.importer = staticmethod(lambda: (calls.append(1), (True, "")[0:2])[1])
+    server = serve.make_server(tmp, 0, "127.0.0.1")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def ask(path, method="GET", **headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{path}", method=method, data=b"" if method == "POST" else None,
+                                     headers={k.replace("_", "-"): v for k, v in headers.items()})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode()
+    try:
+        checks.append(("hub server: the dashboard is served", ask("/plan.html") == (200, "the plan")))
+        checks.append(("hub server: a web page cannot start an import, nor can another address", ask("/import", "POST")[0] == 403
+                       and ask("/other", "POST", X_AHSnapshot="1")[0] == 404 and ask("/import")[0] == 404 and not calls))
+        checks.append(("hub server: the uploader can, and hears when nothing was new",
+                       ask("/import", "POST", X_AHSnapshot="1") == (200, '{"imported": false}') and len(calls) == 1))
+        serve.Handler.importer = staticmethod(lambda: (False, "broken"))
+        checks.append(("hub server: a failed import is said to have failed", ask("/import", "POST", X_AHSnapshot="1")[0] == 500))
+    finally:
+        serve.Handler.importer = staticmethod(serve.run_import)
+        server.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -470,6 +535,7 @@ def main() -> None:
     ps = find_powershell()
     if ps:
         uploader_checks(ps, checks)
+    serve_checks(checks)
     status_checks(checks)
     local_install_checks(checks)
     plan_data_checks(checks)
