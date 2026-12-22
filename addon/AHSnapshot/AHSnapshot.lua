@@ -13,6 +13,8 @@
 --                              open; needs autoScan on. Prints one line per scan.
 --   buyList      (default on)  after a scan, show what is at or under     /ahs buys on|off
 --                              your plan's buy limits (see AHSnapshotPlanData below)
+--   overview     (default on)  the panel beside the auction house            /ahs overview on|off|reset
+--   prices       (default on)  usual buy and sell prices on item tooltips  /ahs prices on|off
 --   trackTrades  (default on)  record your own auction house trades        /ahs trades on|off
 --   maxSnapshots (default 30)  snapshots kept in the game file             /ahs max <n>
 --
@@ -45,9 +47,17 @@
 -- AHSnapshotPlanData (PlanData.lua, since 0.9.0) is written by the analyzer, not by the game:
 --   { made = <epoch>, seen = <epoch of the newest trade it knows>, free = { all, weekly, quick, timed = <copper> },
 --     items = { [itemID] = { limit = <copper per unit>, units = N, list = <copper or nil>,
---     usual = <3-day price>, hours = <listing time>, when = <when to list, or nil>, pot = "timed", "weekly" or "quick", from = <epoch or nil>, to = <epoch or nil> } } }
+--     usual = <3-day price>, hours = <listing time>, when = <epoch to list from, or nil>, pot = "timed", "weekly" or "quick", from = <epoch or nil>, to = <epoch or nil> } } }
 -- free is the gold left for each kind of purchase; the list never adds up to more.
 -- from/to: the item is only worth buying in that window. The addon never buys anything.
+-- Since 0.9.4 also: guide = { [itemID] = { buy, sell, week, sure, sold, gain } }, copper per unit, for items whose price
+-- can be trusted: what it often dips to, what a listing usually gets, and what it reaches about once a week
+-- (0 = not known). sure is how far the prices can be trusted: 3 high, 2 medium, 1 low. sold = units an
+-- auction house sells in a day. gain = % left after fees when bought and sold at them, 0 when that is not worth it or not known. own = { [itemID] = { n, cost, lost, target, hours, from, to } } is what the player held
+-- when the plan was made: units not listed, copper paid and deposits lost per unit, the price to wait for, and for a plan item its next
+-- listing time. sched = { { from, to, "Buy" or "List", "names" } } is what to be back for. known = { ["<epoch>|<itemID>"] = true }
+-- lists the purchases the plan counts. cheap = { [itemID] = { buy, sell, usual, units } } are the items that may
+-- be called cheap; the others in db.trades were made since, or never uploaded.
 --
 -- itemKey is "itemID", or "itemID:<suffix>" for random-suffix gear, e.g. "15216:of the Bear".
 --
@@ -110,9 +120,10 @@ local MAX_TRADES = 2000            -- own trades kept in the game file
 -- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
 local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
 
-local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, maxSnapshots = 30 }
+local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, prices = true, overview = true, maxSnapshots = 30 }
 local CRASH = 0.70               -- under this share of its 3-day price, an item is not called a buy
 local PLAN_MAX_AGE = 36 * 3600 -- an older plan gives no advice: its limits follow the last days
+local GUIDE_MAX_AGE = 72 * 3600         -- usual prices move slowly: shown longer, with their age
 
 local db
 local ahOpen = false
@@ -140,12 +151,28 @@ local function Silver(copper)
   return (g > 0 and g .. "g " or "") .. s .. "s " .. c .. "c"
 end
 
+local Coin
+function Coin(copper)     -- short: "1g 38s", "48s 98c", "7c"
+  copper = floor(copper + 0.5)
+  if copper < 0 then return "-" .. Coin(-copper) end
+  local g, s, c = floor(copper / 10000), floor(copper % 10000 / 100), copper % 100
+  if g >= 100 then return g .. "g" end
+  if g > 0 then return g .. "g" .. (s > 0 and " " .. s .. "s" or "") .. (c > 0 and g < 10 and " " .. c .. "c" or "") end
+  if s > 0 then return s .. "s" .. (c > 0 and " " .. c .. "c" or "") end
+  return c .. "c"
+end
+
+local function When(t)           -- on the player's own clock
+  return date(date("%x", t) == date("%x", GetServerTime()) and "%H:%M" or "%a %H:%M", t)
+end
+
 local function FormatDuration(seconds)
   seconds = max(0, floor(seconds))
   return format("%d:%02d", floor(seconds / 60), seconds % 60)
 end
 
 local ShowBuys       -- defined with the UI below
+local Overview = {}  -- the panel beside the auction house, defined with the UI below
 local UpdateButton   -- defined with the UI below
 local ScheduleRepeat -- defined after RequestScan
 
@@ -441,28 +468,88 @@ end
 -- Buy list
 ---------------------------------------------------------------------------
 
+-- The plan and the usual prices come from the Alliance's auction house: on a Horde character they are not shown.
+local function OwnPrices()
+  return not UnitFactionGroup or UnitFactionGroup("player") == "Alliance"
+end
+
+local function PlanFresh()
+  local data = AHSnapshotPlanData
+  return type(data) == "table" and GetServerTime() - (tonumber(data.made) or 0) <= PLAN_MAX_AGE and OwnPrices()
+end
+
 -- The plan's entry for an item, or nil when there is none or the plan is too old to follow.
 local function PlanFor(itemID)
   local data = AHSnapshotPlanData
-  if type(data) ~= "table" or type(data.items) ~= "table" then return nil end
-  if GetServerTime() - (tonumber(data.made) or 0) > PLAN_MAX_AGE then return nil end
+  if not PlanFresh() or type(data.items) ~= "table" then return nil end
   local plan = data.items[itemID]
   return type(plan) == "table" and plan or nil
 end
 
--- What you bought that the plan does not know of yet: units by item ID, and copper spent in all.
+-- The usual prices of an item and their age in seconds, or nil when unknown or too old.
+local function GuideFor(itemID)
+  local data = AHSnapshotPlanData
+  if type(data) ~= "table" or type(data.guide) ~= "table" then return nil end
+  local age = GetServerTime() - (tonumber(data.made) or 0)
+  local guide = data.guide[itemID]
+  if age > GUIDE_MAX_AGE or not OwnPrices() or type(guide) ~= "table" then return nil end
+  return guide, age
+end
+
+-- What you bought that the plan does not know of yet: units and copper by item ID, and copper spent in all.
 local function UnseenBuys()
-  local units, spent = {}, 0
-  local seen = max(tonumber(AHSnapshotPlanData.seen) or 0, GetServerTime() - 7 * 86400)
+  local units, spent, paid = {}, 0, {}
+  local data = type(AHSnapshotPlanData) == "table" and AHSnapshotPlanData or {}
+  local known = type(data.known) == "table" and data.known
+  local since = GetServerTime() - 7 * 86400
+  if not known then since = max(tonumber(data.seen) or 0, since) end       -- a file of an older analyzer
   for i = #db.trades, 1, -1 do
     local t, kind, item, quantity, amount = db.trades[i]:match("^%d+|(%d+)|(%a)|([^|]*)|(%d+)|(%d*)")
-    if t and tonumber(t) <= seen then break end
-    if kind == "B" then
+    if t and tonumber(t) <= since then break end
+    if kind == "B" and not (known and known[t .. "|" .. item]) then
       units[item] = (units[item] or 0) + tonumber(quantity)
+      paid[item] = (paid[item] or 0) + (tonumber(amount) or 0)
       spent = spent + (tonumber(amount) or 0)
     end
   end
-  return units, spent
+  return units, spent, paid
+end
+
+-- The price a listing has to beat: where the units on sale add up to a twentieth of a day's sales. The single
+-- cheapest listing misleads, one unit often stands far below the rest.
+local function Going(bucket, sold)
+  local offers, need, run = {}, max(1, (tonumber(sold) or 0) * 0.05), 0
+  for i = 1, #bucket, 2 do offers[#offers + 1] = { bucket[i], bucket[i + 1] } end
+  table.sort(offers, function(a, b) return a[1] < b[1] end)
+  for _, offer in ipairs(offers) do
+    run = run + offer[2]
+    if run >= need then return offer[1] end
+  end
+  return offers[#offers] and offers[#offers][1]
+end
+
+-- An item of the guide's test list that is cheap enough now: { limit, sell, units at or under the limit }, or nil.
+-- The average of the cheapest 15% has to be under the limit, not one odd listing, and nothing may be so cheap
+-- that the price itself has broken.
+local function CheapOffer(itemID, bucket)
+  local cheap = type(AHSnapshotPlanData) == "table" and type(AHSnapshotPlanData.cheap) == "table" and AHSnapshotPlanData.cheap[itemID]
+  if type(cheap) ~= "table" or not PlanFresh() then return nil end
+  local offers, total, units = {}, 0, 0
+  for i = 1, #bucket, 2 do
+    offers[#offers + 1] = { bucket[i], bucket[i + 1] }
+    total = total + bucket[i + 1]
+    if bucket[i] <= cheap[1] then units = units + bucket[i + 1] end
+  end
+  table.sort(offers, function(a, b) return a[1] < b[1] end)
+  if units == 0 or offers[1][1] < cheap[3] * CRASH then return nil end
+  local need, left, sum = max(1, total * 0.15), 0, 0
+  for _, offer in ipairs(offers) do
+    local take = math.min(offer[2], need - left)
+    left, sum = left + take, sum + take * offer[1]
+    if left >= need then break end
+  end
+  if sum / left > cheap[1] then return nil end
+  return { limit = cheap[1], sell = cheap[2], units = math.min(units, cheap[4]) }
 end
 
 -- What the market offers at or under the plan's limit: { key, units, cheapest, plan }, or nil.
@@ -496,7 +583,7 @@ local function ShareGold(offers)
   if #list == 0 then return list end
   local bought, spent = UnseenBuys()
   local free = type(AHSnapshotPlanData.free) == "table" and AHSnapshotPlanData.free or {}
-  local all = (tonumber(free.all) or 0) - spent
+  local all = math.min((tonumber(free.all) or 0) - spent, GetMoney and GetMoney() or math.huge)
   local weekly = (tonumber(free.weekly) or 0) - spent
   local pots = { quick = (tonumber(free.quick) or 0) - spent, weekly = weekly, timed = (tonumber(free.timed) or 0) - spent }
   table.sort(list, function(a, b)
@@ -553,6 +640,7 @@ local function ScanProgressText(state)
 end
 
 function UpdateButton()
+  if Overview.Later then Overview.Later() end
   if not button then return end
   if scan then
     if scan.phase == "reading" then
@@ -618,7 +706,7 @@ local function Finalize(state)
   state.phase = "saving"
   UpdateButton()
   local out, listings, count, index = {}, {}, 0, 1
-  local offers = {}
+  local offers, going, cheap = {}, {}, {}
   local function Step()
     if scan ~= state then return end
     local last = math.min(index + SUMMARY_BATCH - 1, #state.keys)
@@ -627,8 +715,16 @@ local function Finalize(state)
       local bucket = state.buckets[key]
       out[key] = Summarize(bucket)
       listings[key] = EncodeListings(bucket, state.bands[key])
+      local alliance = state.location.house == "Alliance"      -- the only house the limits and usual prices are for
       local fine, offer = pcall(PlanOffer, key, bucket)      -- a damaged plan file must not cost the scan
-      if fine then offers[key] = offer end
+      if fine and alliance then offers[key] = offer end
+      local itemID = alliance and tonumber(key)
+      local guide = itemID and GuideFor(itemID)
+      if guide then
+        going[itemID] = Going(bucket, guide[5])
+        local okay, offer = pcall(CheapOffer, itemID, bucket)
+        if okay then cheap[itemID] = offer end
+      end
       count = count + 1
     end
     index = last + 1
@@ -662,6 +758,7 @@ local function Finalize(state)
     }
     Finish(snapshot, format("Saved snapshot #%d: %d auctions, %d items. Stored on logout or /reload.",
       #db.snapshots + 1, state.auctions, count))
+    if loc.house == "Alliance" then db.live = { t = state.serverTime, house = loc.house, going = going, cheap = cheap } end
     local shown, problem = pcall(ShowBuys, offers)   -- the scan is saved already; never undo that
     if not shown then Print("Could not show the buy list: " .. tostring(problem)) end
   end
@@ -1062,9 +1159,6 @@ local function EnsureButton()
 end
 
 -- Buy list panel, to the right of the auction house window.
-local BUY_ROWS = 12
-local buyFrame
-
 local function SearchFor(name)
   -- as if you had typed the name yourself; the layout can differ between clients
   pcall(function()
@@ -1074,79 +1168,85 @@ local function SearchFor(name)
   end)
 end
 
-local function EnsureBuyFrame()
-  if buyFrame or not AuctionHouseFrame then return buyFrame end
-  buyFrame = CreateFrame("Frame", "AHSnapshotBuyList", AuctionHouseFrame, "BasicFrameTemplateWithInset")
-  buyFrame:SetSize(330, 60 + BUY_ROWS * 34)
-  buyFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 8, 0)
-  buyFrame.heading = buyFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  buyFrame.heading:SetPoint("TOP", buyFrame, "TOP", 0, -5)
-  buyFrame.rows = {}
-  for i = 1, BUY_ROWS do
-    local row = CreateFrame("Button", nil, buyFrame)
-    row:SetSize(302, 32)
-    row:SetPoint("TOPLEFT", buyFrame, "TOPLEFT", 14, -30 - (i - 1) * 34)
-    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.text:SetPoint("LEFT", row, "LEFT", 0, 0)
-    row.text:SetJustifyH("LEFT")
-    row:SetScript("OnClick", function(self) if self.name then SearchFor(self.name) end end)
-    buyFrame.rows[i] = row
-  end
-  return buyFrame
-end
-
 local function ItemName(key)
   local entry = db.items[key]
-  return entry and entry.n or ("item " .. key)
+  return entry and entry.n or tonumber(key) and BaseName(tonumber(key)) or ("item " .. key)
 end
 
--- Report what is worth buying after a scan: in chat, and in the panel while the window is open.
+-- Report what is worth buying after a scan in chat, and hand it to the overview.
 function ShowBuys(offers)
-  if not db.settings.buyList then
-    if buyFrame then buyFrame:Hide() end
-    return
-  end
-  local list = ShareGold(offers)
-  local lines = {}
-  for i, offer in ipairs(list) do
-    local plan = offer.plan
-    local tail = plan.list and format("list at %s for %d h%s", Silver(plan.list), plan.hours or 24,
-      type(plan.when) == "string" and " from " .. plan.when or "") or "keep it for now"
-    if i <= 5 then
-      Print(format("|cff66dd66BUY|r %s: up to %d at %s or less (cheapest %s), then %s.",
-        ItemName(offer.key), offer.wanted, Silver(plan.limit), Silver(offer.cheapest), tail))
+  Overview.offers = offers
+  if db.settings.buyList then
+    local list = ShareGold(offers)
+    for i, offer in ipairs(list) do
+      local plan = offer.plan
+      local tail = plan.list and format("list at %s for %d h%s", Silver(plan.list), plan.hours or 24,
+        type(plan.when) == "number" and " from " .. When(plan.when) or "") or "keep it for now"
+      if i <= 5 then
+        Print(format("|cff66dd66BUY|r %s: up to %d at %s or less (cheapest %s), then %s.",
+          ItemName(offer.key), offer.wanted, Silver(plan.limit), Silver(offer.cheapest), tail))
+      end
     end
-    lines[#lines + 1] = { name = ItemName(offer.key), text = format("|cff66dd66%s|r\nbuy %d at %s or less, %s",
-      ItemName(offer.key), offer.wanted, Silver(plan.limit), tail) }
+    for _, offer in pairs(offers) do
+      if offer.broken then
+        Print(format("|cffffd100CHECK FIRST|r %s fell to %s (usual %s). Find out why before buying: a hotfix, a bug?",
+          ItemName(offer.key), Silver(offer.cheapest), Silver(offer.plan.usual)))
+      end
+    end
+    if #list > 5 then Print(format("...and %d more in the overview.", #list - 5)) end
   end
-  for _, offer in pairs(offers) do
-    if offer.broken then
-      Print(format("|cffffd100CHECK FIRST|r %s fell to %s (usual %s). Find out why before buying: a hotfix, a bug?",
-        ItemName(offer.key), Silver(offer.cheapest), Silver(offer.plan.usual)))
+  Overview.Refresh()
+end
+
+local SURE = { { "low", 1, 0.5, 0.25 }, { "medium", 1, 0.82, 0 }, { "high", 0.4, 0.87, 0.4 } }
+
+-- The usual prices of an item, one line each, and how far they can be trusted.
+local function AddGuideLines(tooltip, itemID)
+  if not (db and db.settings.prices and itemID and tooltip.AddDoubleLine) then return end
+  local guide, age = GuideFor(itemID)
+  if not guide then return end
+  local rows = { { "Buy at", guide[1] }, { "Sell at", guide[2] }, { "Ideal weekly sell", guide[3] } }
+  local sure = SURE[guide[4]] or SURE[1]
+  local head = false
+  for _, row in ipairs(rows) do
+    local price = tonumber(row[2]) or 0
+    if price > 0 then
+      if not head then
+        head = true
+        tooltip:AddDoubleLine("AH prices" .. (age > 12 * 3600 and format(" (%d h old)", floor(age / 3600)) or ""),
+          "confidence: " .. sure[1], 0.4, 0.87, 0.4, sure[2], sure[3], sure[4])
+      end
+      tooltip:AddDoubleLine("  " .. row[1], Coin(price), 0.8, 0.8, 0.8, 1, 1, 1)
     end
   end
-  if #list > 5 then Print(format("...and %d more on the list next to the auction house.", #list - 5)) end
-  if not ahOpen or not EnsureBuyFrame() then return end
-  if #lines == 0 then
-    buyFrame:Hide()
-    return
+  local seen = type(db.live) == "table" and type(db.live.going) == "table" and db.live.going[itemID]
+  if head and seen and GetServerTime() - db.live.t < 24 * 3600 then
+    tooltip:AddDoubleLine("  On sale at " .. When(db.live.t), Coin(seen), 0.65, 0.65, 0.65, 0.65, 0.65, 0.65)
   end
-  buyFrame.heading:SetText("Worth buying now")
-  for i, row in ipairs(buyFrame.rows) do
-    row.name = lines[i] and lines[i].name
-    row.text:SetText(lines[i] and lines[i].text or "")
-    if lines[i] then row:Show() else row:Hide() end
+  if head and seen and GetServerTime() - db.live.t < 24 * 3600
+    and (guide[2] > 0 and seen > guide[2] * 1.5 or guide[1] > 0 and seen < guide[1] * 0.67) then
+    tooltip:AddLine("  The price has moved: these may no longer hold", 1, 0.5, 0.25)
   end
-  buyFrame:Show()
+  local gain = tonumber(guide[6])
+  if head and gain then
+    tooltip:AddLine(gain > 0 and format("  Reselling: about +%d%% after fees", gain) or "  No resale profit to count on", 0.65, 0.65, 0.65)
+  end
 end
 
 -- One line on item tooltips: the plan's limit and list price.
 local function AddTooltipLine(tooltip, itemID)
   local plan = db and db.settings.buyList and itemID and PlanFor(itemID)
   if not plan or not tooltip.AddLine then return end
-  local parts = {}
-  if plan.limit then parts[#parts + 1] = "buy at " .. Silver(plan.limit) .. " or less" end
-  if plan.list then parts[#parts + 1] = "list at " .. Silver(plan.list) end
+  local parts, now = {}, GetServerTime()
+  if plan.limit and not (plan.to and now >= plan.to) then
+    parts[#parts + 1] = "buy at " .. Coin(plan.limit) .. " or less" .. (plan.from and now < plan.from and " from " .. When(plan.from) or "")
+  end
+  local own = type(AHSnapshotPlanData.own) == "table" and AHSnapshotPlanData.own[itemID]
+  if type(own) == "table" and own.target then
+    parts[#parts + 1] = (own.cost and "yours cost " .. Coin(own.cost) .. ", " or "") .. "sell at " .. Coin(own.target) .. " or more"
+  elseif plan.list then
+    parts[#parts + 1] = "list at " .. Coin(plan.list)
+  end
   if #parts > 0 then tooltip:AddLine("AH plan: " .. table.concat(parts, ", "), 0.4, 0.87, 0.4) end
 end
 
@@ -1154,7 +1254,436 @@ local function HookTooltips()
   if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
       pcall(AddTooltipLine, tooltip, data and data.id)
+      pcall(AddGuideLines, tooltip, data and data.id)
     end)
+  end
+end
+
+---------------------------------------------------------------------------
+-- Overview: what to list, buy and wait for, beside the auction house
+---------------------------------------------------------------------------
+-- Shows information only. Everything in it can be missing (an old client, no plan file, no scan yet), so
+-- a problem here is reported once and never reaches the scan or the game's own window.
+do
+  local ROWS, ROW_H, WIDTH = 26, 15, 340
+  local LIVE = 30 * 60            -- a scan this young gives list prices; an older one only reminds
+  local HOURS = { 2, 8, 24 }      -- by the duration code of a post
+  local RATE = { 0.05, 0.20, 0.60 }   -- deposit as a share of the vendor price, when the game does not tell
+  local CUT = 0.95                -- what is left of a sale
+  local DEPOSIT_SHARE = 0.25      -- of the profit, at most, for the deposit
+  local MIN_PROFIT = 5000         -- a listing that makes less is not worth a row
+  local TOP = 1.3                 -- times the usual selling price: above it, listings were rarely sold in the test
+  local CHEAP_MAX, CHEAP_GAIN = 200000, 10000     -- at most 20 g on one, and at least 1 g to gain
+  local SLOT_CRASH = 0.6          -- the market under this share of the plan's price: don't list, its jump won't reach it
+  local panel, waiting, complained
+
+  -- Sums: to the silver, once there is any.
+  local function Sum(copper)
+    return Coin(math.abs(copper) >= 100 and floor(copper / 100 + 0.5) * 100 or copper)
+  end
+
+  -- Units in the bags that can be sold, by item ID. Plain items only: random-suffix gear has no usual price.
+  local function Bags()
+    local count = {}
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then return count end
+    for bag = 0, 5 do
+      for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if type(info) == "table" and info.itemID and not info.isBound then
+          count[info.itemID] = (count[info.itemID] or 0) + (info.stackCount or 1)
+        end
+      end
+    end
+    return count
+  end
+
+  -- Your posts that still run, by the recorded trades: units and prices by item ID, how many, the first to end.
+  -- Sales show up here only when you take their mail.
+  local function Posts(now)
+    local units, prices, count, first = {}, {}, 0, nil
+    local today, midnight = 0, now - (tonumber(date("%H", now)) * 3600 + tonumber(date("%M", now)) * 60)
+    for i = #db.trades, 1, -1 do
+      local t, kind, item, quantity, amount, extra = db.trades[i]:match("^%d+|(%d+)|(%a)|([^|]*)|(%d+)|(%d*)|(%d*)")
+      t = tonumber(t)
+      if t and t < now - 86400 then break end
+      if t and kind == "P" then
+        local ends, itemID = t + (HOURS[tonumber(extra)] or 24) * 3600, tonumber(item)
+        if ends > now then
+          count, first = count + 1, math.min(first or ends, ends)
+          if itemID then
+            units[itemID] = (units[itemID] or 0) + tonumber(quantity)
+            prices[itemID] = prices[itemID] or {}
+            prices[itemID][tonumber(amount) or 0] = true
+          end
+        end
+      elseif t and kind == "S" and t >= midnight then
+        today = today + (tonumber(amount) or 0) - (tonumber(extra) or 0)
+      end
+    end
+    return { units = units, prices = prices, count = count, first = first, today = today }
+  end
+
+  -- The deposit for `units` of an item: the game's own figure where it gives one, else worked out.
+  local function Deposit(itemID, code, units)
+    local ok, fee = pcall(function() return C_AuctionHouse.CalculateCommodityDeposit(itemID, code, units) end)
+    if ok and type(fee) == "number" and fee > 0 then return fee end
+    return ceil((VendorPrice(itemID) or 0) * RATE[code] * units)
+  end
+
+  -- What to do with `count` units you can list: a row for LIST or WAIT, or nil. `going` is nil when none is on sale.
+  local function Advise(itemID, count, going, now, own, guide, posts)
+    local usual = guide and tonumber(guide[2]) or 0
+    local target = own and tonumber(own.target) or usual
+    if target <= 0 or not going and (not own or usual <= 0) then return nil end
+    local cost = own and tonumber(own.cost)
+    local paid = cost and cost + (tonumber(own.lost) or 0) or 0
+    local slot = own and own.from and own.to and now >= own.from and now < own.to
+    local row = { id = itemID, count = count, target = target, now = going, stake = count * max(paid, going or 0), own = own ~= nil,
+      known = cost ~= nil, sure = guide and SURE[guide[4]] and SURE[guide[4]][1] }
+    if going and (not slot and going < target or slot and going < target * SLOT_CRASH) then
+      row.kind = "wait"
+      return own and row or nil
+    end
+    local top = max(target, usual > 0 and floor(usual * TOP) or 0)            -- one absurd listing must not set the price
+    local mine = going and posts.prices[itemID] and posts.prices[itemID][going]      -- don't undercut yourself
+    row.price = going and max(slot and target or 0, mine and going or ceil(going) - 1) or top
+    if top > 0 and row.price > top then row.price, row.capped = top, usual end
+    if not own and row.price * CUT <= (VendorPrice(itemID) or 0) then return nil end
+    local sold, up = guide and tonumber(guide[5]) or 0, posts.units[itemID] or 0
+    row.why = "the deposit is too dear for this price"
+    for code = 3, 1, -1 do
+      if not slot or HOURS[code] == own.hours then
+        -- no more than sell while it is up: the rest only costs deposits
+        local units = sold > 0 and math.min(count, max(0, floor(max(1, sold * HOURS[code] / 24)) - up)) or count
+        if units > 0 then
+          local profit, fee = units * (row.price * CUT - paid), Deposit(itemID, code, units)
+          if fee <= DEPOSIT_SHARE * profit then
+            row.kind, row.hours, row.fee, row.units, row.profit, row.why = "list", HOURS[code], fee, units, profit, nil
+            break
+          end
+        elseif up > 0 then
+          row.why = "your listings cover what sells: wait for them"
+        end
+      end
+    end
+    if row.kind and row.profit >= MIN_PROFIT then return row end
+    if row.kind then row.why = format("sells slowly: list %d at a time for %d h", row.units, row.hours) end
+    row.kind = "wait"
+    return own and row or nil
+  end
+
+  -- What you hold of an item, with the purchases the plan file does not know of yet.
+  local function Holding(own, units, paid, guide)
+    if not units then return own end
+    own = own or {}
+    local old = own.cost and max(0, tonumber(own.n) or 0) or 0
+    local out = { n = (tonumber(own.n) or 0) + units, lost = own.lost, hours = own.hours, from = own.from, to = own.to }
+    if paid and paid > 0 then out.cost = (old * (own.cost or 0) + paid) / (old + units) end
+    local even = out.cost and ceil((out.cost * 1.05 + (tonumber(out.lost) or 0)) / CUT) or 0
+    out.target = max(tonumber(own.target) or 0, even, guide and tonumber(guide[2]) or 0)
+    return out
+  end
+
+  local GOLD, GREEN, GREY = { 1, 0.82, 0 }, { 0.4, 0.87, 0.4 }, { 0.65, 0.65, 0.65 }
+
+  function Overview.Rows()
+    local rows, now = {}, GetServerTime()
+    local function Add(left, right, color, itemID) rows[#rows + 1] = { left = left, right = right or "", color = color, id = itemID } end
+    local live = type(db.live) == "table" and type(db.live.going) == "table" and db.live or nil
+    local age = live and now - live.t
+    local wait = SecondsUntilReady()
+    Add(live and (age < 86400 and "Scanned " .. When(live.t) or "Last scan over a day old") or "No scan yet",
+      scan and "scanning now" or requestedAt and "waiting for the scan" or wait > 0 and "next " .. When(now + wait) or "scan allowed now", GREY)
+    if ahLocation and ahLocation.house ~= "Alliance" then
+      Add("These prices are for the Alliance house.", nil, GOLD)
+      return rows
+    end
+    if HasNewMail and HasNewMail() then Add("MAIL is waiting: collect sales before you list", nil, GOLD) end
+
+    local data, bags, posts = AHSnapshotPlanData, Bags(), Posts(now)
+    local old = type(data) ~= "table" or type(data.guide) ~= "table" or now - (tonumber(data.made) or 0) > PLAN_MAX_AGE
+    if old then
+      Add("NO ADVICE: " .. (type(data) == "table" and data.made and format("the prices are %d h old.", floor((now - data.made) / 3600))
+        or "no prices on this PC yet."), nil, GOLD)
+      Add("Run the uploader, then type /reload.")
+    else
+      local list, hold, away, worth = {}, {}, {}, 0
+      local fresh = live and age <= LIVE and live.house == ahLocation.house
+      local bought, _, paid = UnseenBuys()
+      local held = {}
+      for itemID, own in pairs(type(data.own) == "table" and data.own or {}) do
+        if type(own) == "table" then held[itemID] = own end
+      end
+      for item, units in pairs(bought) do
+        local itemID = tonumber(item)
+        if itemID then held[itemID] = Holding(held[itemID], units, paid[item], GuideFor(itemID)) end
+      end
+      for itemID, own in pairs(held) do
+        if not bags[itemID] and (tonumber(own.n) or 0) > 0 then                  -- in the bank or the mail, or sold already
+          local row = fresh and Advise(itemID, own.n, live.going[itemID], now, own, GuideFor(itemID), posts)
+          if row and row.kind == "list" then away[#away + 1] = row end
+        end
+      end
+      for itemID, count in pairs(bags) do
+        local own, guide = held[itemID], GuideFor(itemID)
+        if own or (guide and guide[4] == 3) then            -- without a purchase on record, only the surest prices
+          local going = live and live.going[itemID]
+          if going or fresh then
+            local row = Advise(itemID, count, going, now, own, guide, posts)
+            if row then table.insert(row.kind == "list" and list or hold, row) end
+          end
+        end
+      end
+      table.sort(list, function(a, b)
+        if a.known ~= b.known then return a.known end
+        return a.profit > b.profit
+      end)
+      table.sort(hold, function(a, b) return a.stake > b.stake end)
+      if #list > 0 then
+        for _, row in ipairs(list) do worth = worth + (row.known and row.profit or 0) end
+        Add(fresh and "LIST NOW" or "LIST AFTER A NEW SCAN", fresh and worth > 0 and "up to +" .. Sum(worth) or nil, GREEN)
+        for i = 1, math.min(#list, 3) do
+          local row = list[i]
+          Add(format("  %d %s", fresh and row.units or row.count, ItemName(tostring(row.id))),
+            fresh and Coin(row.price) .. " each" or "was " .. Coin(row.now), nil, row.id)
+          if fresh then
+            Add(format("      %d h, %s after fees, deposit %s", row.hours, (row.known and "+" or "get ") .. Sum(row.profit), Sum(row.fee)), nil, GREY, row.id)
+            if not row.now then Add("      none on sale now", nil, GREY, row.id)
+            elseif row.capped then Add("      others ask more, but it usually sells at " .. Coin(row.capped), nil, GREY, row.id)
+            elseif row.now < row.price then Add("      the market is at " .. Coin(row.now) .. " before its evening jump", nil, GREY, row.id) end
+          end
+        end
+        if #list > 3 then Add(format("      and %d smaller ones", #list - 3), nil, GREY) end
+      end
+      if #away > 0 then
+        Add("GOOD PRICE, BUT NOT IN YOUR BAGS", nil, GREEN)
+        for i = 1, math.min(#away, 2) do
+          Add("  " .. ItemName(tostring(away[i].id)) .. ": bank or mail?", Coin(away[i].price) .. " each", nil, away[i].id)
+        end
+      end
+
+      -- shared out again each time, so what you just bought comes off
+      local known = not db.settings.buyList or Overview.offers ~= nil
+      local offers = fresh and db.settings.buyList and Overview.offers and ShareGold(Overview.offers) or {}
+      if #offers > 0 then
+        Add("BUY UP TO (a test)", "plan of " .. When(data.made), GREEN)
+        for i = 1, math.min(#offers, 4) do
+          local offer = offers[i]
+          local plan = offer.plan
+          Add(format("  %d %s", offer.wanted, ItemName(offer.key)), Coin(plan.limit) .. " each or less", nil, tonumber(offer.key))
+          if plan.list then
+            Add(format("      list at %s for %d h%s", Coin(plan.list), plan.hours or 24, type(plan.when) == "number" and ", " .. When(plan.when) or ""), nil, GREY, tonumber(offer.key))
+          end
+        end
+      end
+
+      -- a test of its own: things outside the plan that are at a price they usually bounce back from
+      local recent = {}
+      for i = #db.trades, 1, -1 do
+        local t, kind, item = db.trades[i]:match("^%d+|(%d+)|(%a)|([^|]*)")
+        if t and tonumber(t) < now - 48 * 3600 then break end
+        if kind == "B" then recent[tonumber(item) or 0] = true end
+      end
+      local _, spent = UnseenBuys()
+      local purse = math.min((type(data.free) == "table" and tonumber(data.free.all) or 0) - spent, GetMoney and GetMoney() or math.huge)
+      for _, offer in ipairs(offers) do purse = purse - offer.wanted * offer.plan.limit end
+      local cheap = {}
+      for itemID, offer in pairs(fresh and db.settings.buyList and type(live.cheap) == "table" and live.cheap or {}) do
+        local planned = type(data.items) == "table" and data.items[itemID]
+        local units = math.min(offer.units, floor(CHEAP_MAX / offer.limit))
+        local gain = units * (offer.sell * CUT - offer.limit) - Deposit(itemID, 3, math.max(units, 1))
+        if not recent[itemID] and not (type(planned) == "table" and planned.limit) and gain >= CHEAP_GAIN then
+          cheap[#cheap + 1] = { id = itemID, units = units, gain = gain, offer = offer }
+        end
+      end
+      table.sort(cheap, function(a, b) return a.gain > b.gain end)
+      local headed
+      for i = 1, math.min(#cheap, 3) do
+        local row = cheap[i]
+        if row.units * row.offer.limit <= purse then
+          if not headed then Add("CHEAP NOW (a test: about 1 in 4 lost)", nil, GREEN) end
+          headed = true
+          purse = purse - row.units * row.offer.limit
+          Add(format("  %d %s", row.units, ItemName(tostring(row.id))), Coin(row.offer.limit) .. " each or less", nil, row.id)
+          Add(format("      list at %s for 24 h, up to +%s", Coin(row.offer.sell), Sum(row.gain)), nil, GREY, row.id)
+        end
+      end
+
+      -- plan items in their buying hours that are still too dear: what to watch for
+      local dear = {}
+      for itemID, plan in pairs(fresh and db.settings.buyList and type(data.items) == "table" and data.items or {}) do
+        local price = live.going[itemID]
+        if type(plan) == "table" and plan.limit and plan.from and plan.to and now >= plan.from and now < plan.to
+          and price and price > plan.limit then
+          dear[#dear + 1] = { id = itemID, limit = plan.limit, now = price }
+        end
+      end
+      table.sort(dear, function(a, b) return a.now / a.limit < b.now / b.limit end)
+      if #dear > 0 then
+        Add("BUY ONLY IF IT DROPS", nil, GREEN)
+        for i = 1, math.min(#dear, 3) do
+          Add("  " .. ItemName(tostring(dear[i].id)), format("to %s, now %s", Coin(dear[i].limit), Coin(dear[i].now)), nil, dear[i].id)
+        end
+      end
+
+      if #hold > 0 then
+        local stake = 0
+        for _, row in ipairs(hold) do stake = stake + row.stake end
+        Add("WAIT FOR A BETTER PRICE", Sum(stake) .. " tied up", GOLD)
+        for i = 1, math.min(#hold, 3) do
+          local row = hold[i]
+          Add(format("  %d %s", row.count, ItemName(tostring(row.id))), (row.why and "at " .. Coin(row.price) or "until " .. Coin(row.target)), nil, row.id)
+          Add("      " .. (row.why or (fresh and "now " or "was ") .. Coin(row.now or 0) .. (row.sure and ", confidence " .. row.sure or "")), nil, GREY, row.id)
+        end
+      end
+      if #hold > 3 then Add(format("      and %d more", #hold - 3), nil, GREY) end
+      if #list == 0 and #offers == 0 and not headed then
+        Add(fresh and (known and "Nothing to list or buy right now." or "Nothing to list. Buys show after the next scan.") or live and "Scan first: the prices here are too old." or "Prices to act on come with the scan.", nil, GREEN)
+      end
+      local shown = 0
+      for _, event in ipairs(type(data.sched) == "table" and data.sched or {}) do
+        if type(event) == "table" and event[1] > now and shown < 2 then
+          shown = shown + 1
+          local names, n = tostring(event[4]), select(2, tostring(event[4]):gsub(", ", ""))
+          Add(format("%s  %s", When(event[1]), event[3]), n >= 2 and format("%d items", n + 1) or names, GREY)
+        end
+      end
+    end
+    local under = {}
+    for itemID, prices in pairs(live and age <= LIVE and live.house == (ahLocation and ahLocation.house) and posts.prices or {}) do
+      for price in pairs(prices) do
+        if live.going[itemID] and live.going[itemID] < price then under[#under + 1] = { id = itemID, price = price, now = live.going[itemID] } end
+      end
+    end
+    table.sort(under, function(a, b) return a.price > b.price end)
+    for i = 1, math.min(#under, 2) do
+      Add("Undercut: your " .. ItemName(tostring(under[i].id)), format("%s, now %s", Coin(under[i].price), Coin(under[i].now)), GREY, under[i].id)
+    end
+    if posts.count > 0 then Add(format("Your listings: %d still up", posts.count), "first ends " .. When(posts.first), GREY) end
+    if posts.today > 0 then Add("Sold today, after the cut", Sum(posts.today), GREY) end
+    return rows
+  end
+
+  local function Draw()
+    local rows = Overview.Rows()
+    for i, line in ipairs(panel.lines) do
+      local row = rows[i]
+      line.itemID = row and row.id
+      line.left:SetText(row and row.left or "")
+      line.right:SetText(row and row.right or "")
+      if row then
+        local c = row.color or { 1, 1, 1 }
+        line.left:SetTextColor(c[1], c[2], c[3])
+        line.right:SetTextColor(c[1], c[2], c[3])
+        line:Show()
+      else
+        line:Hide()
+      end
+    end
+    panel:SetHeight(42 + math.min(#rows, ROWS) * ROW_H)
+  end
+
+  local function Safely(fn)
+    local ok, err = pcall(fn)
+    if not ok and not complained then
+      complained = true
+      Print("The overview has a problem (shown once per session): " .. tostring(err))
+    end
+  end
+
+  function Overview.Place()
+    if not panel then return end
+    local at = type(db.panel) == "table" and db.panel or {}
+    panel:ClearAllPoints()
+    panel:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", tonumber(at.x) or 8, tonumber(at.y) or 0)
+  end
+
+  local function Create()
+    local ok, f = pcall(CreateFrame, "Frame", "AHSnapshotOverview", AuctionHouseFrame, "BasicFrameTemplateWithInset")
+    if not ok then
+      f = CreateFrame("Frame", "AHSnapshotOverview", AuctionHouseFrame)
+      local back = f:CreateTexture(nil, "BACKGROUND")
+      back:SetAllPoints()
+      back:SetColorTexture(0, 0, 0, 0.85)
+    end
+    panel = f
+    f:SetSize(WIDTH, 200)
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function() f:StartMoving() end)
+    f:SetScript("OnDragStop", function()
+      f:StopMovingOrSizing()
+      db.panel = { x = f:GetLeft() - AuctionHouseFrame:GetRight(), y = f:GetTop() - AuctionHouseFrame:GetTop() }
+      Overview.Place()
+    end)
+    f.heading = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.heading:SetPoint("TOP", f, "TOP", 0, -5)
+    f.heading:SetText("AH overview")
+    f.lines = {}
+    for i = 1, ROWS do
+      local line = CreateFrame("Button", nil, f)
+      line:SetSize(WIDTH - 26, ROW_H)
+      line:SetPoint("TOPLEFT", f, "TOPLEFT", 13, -30 - (i - 1) * ROW_H)
+      line.right = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      line.right:SetPoint("RIGHT", line, "RIGHT", 0, 0)
+      line.right:SetJustifyH("RIGHT")
+      line.left = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      line.left:SetPoint("LEFT", line, "LEFT", 0, 0)
+      line.left:SetPoint("RIGHT", line.right, "LEFT", -6, 0)       -- a long name is cut, never the price
+      line.left:SetJustifyH("LEFT")
+      line.left:SetWordWrap(false)
+      line:SetScript("OnClick", function(self) if self.itemID then SearchFor(ItemName(tostring(self.itemID))) end end)
+      line:SetScript("OnEnter", function(self)
+        if not self.itemID then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if pcall(GameTooltip.SetItemByID, GameTooltip, self.itemID) then GameTooltip:Show() end
+      end)
+      line:SetScript("OnLeave", function() GameTooltip:Hide() end)
+      f.lines[i] = line
+    end
+    Overview.Place()
+  end
+
+  function Overview.Refresh()
+    if panel and ahOpen and db.settings.overview and panel:IsShown() then Safely(Draw) end
+  end
+
+  -- Many bag changes come at once: one redraw for all of them.
+  function Overview.Later()
+    if waiting or not ahOpen or not panel then return end
+    waiting = true
+    C_Timer.After(0.5, function()
+      waiting = false
+      Overview.Refresh()
+    end)
+  end
+
+  local ticking
+  local function Tick()
+    ticking = false
+    if not ahOpen then return end
+    Overview.Refresh()
+    ticking = true
+    C_Timer.After(30, Tick)
+  end
+
+  function Overview.Open()
+    if not AuctionHouseFrame then return end
+    if not db.settings.overview then
+      if panel then panel:Hide() end
+      return
+    end
+    Safely(function()
+      if not panel then Create() end
+      panel:Show()
+      Draw()
+    end)
+    if not ticking then
+      ticking = true
+      C_Timer.After(30, Tick)
+    end
   end
 end
 
@@ -1167,6 +1696,7 @@ frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("AUCTION_HOUSE_SHOW")
 frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 frame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+pcall(frame.RegisterEvent, frame, "BAG_UPDATE_DELAYED")
 -- registering an event this client does not have raises an error: that one is then not tracked
 for event in pairs(TradeEvents) do pcall(frame.RegisterEvent, frame, event) end
 
@@ -1184,6 +1714,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     ahOpen = true
     ahLocation = AuctionHouseLocation()
     EnsureButton()
+    Overview.Open()
     if db.settings.autoScan then
       C_Timer.After(AUTO_SCAN_DELAY, function()
         if ahOpen then
@@ -1192,6 +1723,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         end
       end)
     end
+  elseif event == "BAG_UPDATE_DELAYED" then
+    Overview.Later()
   elseif event == "AUCTION_HOUSE_CLOSED" then
     ahOpen = false
     if scan then
@@ -1275,8 +1808,8 @@ SlashCmdList.AHSNAPSHOT = function(input)
     if rest == "on" then db.settings.buyList = true
     elseif rest == "off" then
       db.settings.buyList = false
-      if buyFrame then buyFrame:Hide() end
     end
+    Overview.Refresh()
     local data = AHSnapshotPlanData
     local count = 0
     for _ in pairs(type(data) == "table" and data.items or {}) do count = count + 1 end
@@ -1288,6 +1821,23 @@ SlashCmdList.AHSNAPSHOT = function(input)
         age < 7200 and format("%d min", floor(age / 60)) or format("%d h", floor(age / 3600)),
         age > PLAN_MAX_AGE and " (too old to use: let the uploader run, then /reload)" or ""))
     end
+  elseif cmd == "overview" then
+    if rest == "on" then db.settings.overview = true
+    elseif rest == "off" then db.settings.overview = false
+    elseif rest == "reset" then db.panel = nil end
+    Overview.Place()
+    if ahOpen then Overview.Open() end
+    Print("The overview beside the auction house is " .. (db.settings.overview and "on." or "off."))
+  elseif cmd == "prices" then
+    if rest == "on" then db.settings.prices = true
+    elseif rest == "off" then db.settings.prices = false end
+    local data = AHSnapshotPlanData
+    local count = 0
+    for _ in pairs(type(data) == "table" and type(data.guide) == "table" and data.guide or {}) do count = count + 1 end
+    local age = count > 0 and GetServerTime() - (tonumber(data.made) or 0) or 0
+    Print(count == 0 and "No usual prices on this PC yet. They arrive with the uploader; type /reload after that."
+      or format("Usual prices on tooltips are %s: %d items, %d h old%s.", db.settings.prices and "on" or "off", count, floor(age / 3600),
+        age > GUIDE_MAX_AGE and " (too old to show: let the uploader run, then /reload)" or ""))
   elseif cmd == "trades" then
     if rest == "on" then db.settings.trackTrades = true
     elseif rest == "off" then db.settings.trackTrades = false end
@@ -1315,6 +1865,6 @@ SlashCmdList.AHSNAPSHOT = function(input)
       Print(format("This deletes all %d stored snapshots. Type /ahs clear yes to confirm.", #db.snapshots))
     end
   else
-    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | trades [on|off] | buys [on|off] | max <n> | clear")
+    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | trades [on|off] | buys [on|off] | prices [on|off] | overview [on|off|reset] | max <n> | clear")
   end
 end

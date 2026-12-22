@@ -21,7 +21,7 @@ _ORDER = {"BUY": 0, "LIST": 1, "WAIT": 2, "HOLD": 3, "SKIP": 4}
 _HOUSE = "Alliance"
 
 
-def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) -> dict:
+def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None, guide=()) -> dict:
     """Everything the page shows. Prices are copper; times are unix seconds."""
     at = int(plan.at.timestamp())
     items: dict[str, dict] = {}
@@ -60,6 +60,8 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
             "hotfixes": [{k: n[k] for k in ("day", "line", "named")} for n in sorted(hotfixes.touching(
                 conn, [i["name"] for i in order], plan.at.date()), key=lambda n: (n["day"], n["named"]), reverse=True)[:12]],
             "items": order, "holdings": held, "trades": _trades(conn, at), "credit": umbral.CREDIT,
+            "guide": [[g.name, g.buy, g.sell, g.week, g.sure, round((g.margin or 0) * 100), g.now, round(g.sold)]
+                      for g in sorted(guide, key=lambda g: -(g.margin or 0) * g.buy * min(g.sold, 200) * (g.sure > 1))],
             "commands": [], "pcs": []} | (extras or {})
 
 
@@ -140,9 +142,9 @@ def held_keys(conn: sqlite3.Connection, at: int) -> list[str]:
             and ledger.result(conn, k, at).position.units]
 
 
-def render(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) -> str:
+def render(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None, guide=()) -> str:
     # "<" escaped, so no text in the data can close the script element
-    data = json.dumps(page_data(conn, plan, extras), separators=(",", ":")).replace("<", "\\u003c")
+    data = json.dumps(page_data(conn, plan, extras, guide), separators=(",", ":")).replace("<", "\\u003c")
     return TEMPLATE_FILE.read_text(encoding="utf-8").replace("__DATA__", data)
 
 

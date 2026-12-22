@@ -120,7 +120,7 @@ def main() -> int:
     p2 = old_plan(conn, at=datetime(2026, 12, 20, 6, 0, tzinfo=TZ))
     check(line(p2, "12820").action == "HOLD", "outside the trading hours: hold")
     check(p2.trades[0].next_buy == "Sun 09:00" and p2.trades[0].next_list == "Sun 11:00", "next buy and list hours")
-    check({t.kind for t in plan.ACTIVE if not t.sell_only} == {"timed"}, "only the timed tests are bought by default")
+    check({t.kind for t in plan.ACTIVE} == {"timed"}, "only the timed tests are bought by default")
 
     print("swing trades")
     orb = "21151"                              # Rumsey Rum, one of the swing items
@@ -213,9 +213,9 @@ def main() -> int:
     rich = old_plan(sw, at=noon20, gold=1000)
     check(abs(rich.held_g - (6 * 10000 + 6 * 180) / 10000) < 1e-6, "gold in stock includes deposits of running listings")
     ore_t = int(at.timestamp())
-    check(not any(ln.key == "250070" for tp in p.trades for ln in tp.lines), "items no longer bought are not shown")
-    store.import_trades(conn, [f"1|{ore_t - 3600}|B|250070|20|180000|"])
-    ex = line(old_plan(conn, at=at), "250070")
+    check(not any(ln.key == "248815" for tp in p.trades for ln in tp.lines), "items no longer bought are not shown")
+    store.import_trades(conn, [f"1|{ore_t - 3600}|B|248815|20|50000|"])
+    ex = line(old_plan(conn, at=at), "248815")
     check(ex.action == "LIST" and ex.buy_limit is None and ex.units == 0, "while you hold some, they are priced to sell, never to buy")
     conn.execute("DELETE FROM trades")
     conn.commit()
@@ -367,7 +367,8 @@ def main() -> int:
     f, t = datetime(2026, 12, 25, 16, 0, tzinfo=TZ), datetime(2026, 12, 26, 16, 0, tzinfo=TZ)
     check(f"[{RUNE}] = " in lua and f"from = {int(f.timestamp())}, to = {int(t.timestamp())} " in lua, "weekend buying is one window in the game")
     early_lua = plan.game_file(timed(22, 10)).decode()
-    check('when = "Mon 14:30"' in lua and early_lua.count('when = "Tue 14:30"') == 3 and early_lua.count('when = "Mon 14:30"') == 1, "and the game says when to list it")
+    tue_ts, mon_ts = (int(datetime(2026, 12, d, 14, 30, tzinfo=TZ).timestamp()) for d in (22, 28))
+    check(f"when = {mon_ts}," in lua and early_lua.count(f"when = {tue_ts},") == 3 and early_lua.count(f"when = {mon_ts},") == 1, "and the game says when to list it")
     n22 = int(datetime(2026, 12, 22, 10, 0, tzinfo=TZ).timestamp())
     store.import_trades(tw, [f"1|{n22}|B|{CAT}|12|240000|"])
     o = line(timed(22, 14), CAT)
@@ -463,7 +464,7 @@ def main() -> int:
     t0 = int(at.timestamp())
     tr = store.connect(tmp / "t.sqlite")
     tr.execute("INSERT INTO items(key, item_id, name) VALUES ('11371', 11371, 'Dark Iron Bar')")
-    recs = [f"1|{t0 - 9 * 86400}|B|11370|80|240000|", f"2|{t0 - 9000}|B|11370|160|480000|",
+    recs = [f"1|{t0 - 16 * 86400}|B|11370|80|240000|", f"2|{t0 - 9000}|B|11370|160|480000|",
             f"3|{t0 - 8000}|P|11371|20|33400|1", f"4|{t0 - 7000}|S|n:Dark Iron Bar|5|165000|8250",
             f"5|{t0 - 7000}|S|n:Dark Iron Bar|5|165000|8250", "junk", f"6|{t0}|Q|1|1|1|", f"7|{t0}|B|1|0|1|"]
     check(store.import_trades(tr, recs) == 5 and store.import_trades(tr, recs) == 0,
@@ -472,7 +473,7 @@ def main() -> int:
     check(r.sold == 10 and r.posted == 20 and r.received == 2 * (165000 - 8250), "sales by name land on the item")
     check(r.position.units == 10 and round(r.position.unit_cost) == 24000
           and round(r.profit) == 2 * (165000 - 8250) - 10 * 24000,
-          "ore counts as bars at 8 to 1, first in first out; purchases over a week old are not held")
+          "ore counts as bars at 8 to 1, first in first out; purchases over two weeks old are not held")
 
     def with_trades(*rows):
         conn.execute("DELETE FROM trades")

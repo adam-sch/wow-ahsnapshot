@@ -12,7 +12,7 @@ from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, hotfixes, ledger, plan, plan_html, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, plan, plan_html, store, sync, umbral
 from .analysis import format_money
 
 
@@ -172,7 +172,12 @@ def _export_plan(conn, folder: Path) -> None:
     try:
         target.parent.mkdir(exist_ok=True)
         p = plan.make_plan(conn, gold=_plan_gold())
-        for path, text in ((target, plan.render(p) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, p, _page_extras(folder)))):
+        try:
+            usual = guide.build(conn, remember=True, also=_held(p))
+        except Exception as exc:
+            print(f"Warning: no usual prices this time ({exc})")
+            usual = []
+        for path, text in ((target, plan.render(p) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, p, _page_extras(folder), usual))):
             tmp = path.with_name(f"{path.name}.{socket.gethostname()}.tmp")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, path)
@@ -183,7 +188,8 @@ def _export_plan(conn, folder: Path) -> None:
     if not (folder / sync.DIST_DIR / sync.MANIFEST).is_file():      # nothing published yet: push does that first
         return
     try:       # the PCs get the buy list with the addon
-        data = plan.game_file(p, conn.execute("SELECT COALESCE(MAX(ts), 0) FROM trades").fetchone()[0])
+        data = plan.game_file(p, conn.execute("SELECT COALESCE(MAX(ts), 0) FROM trades").fetchone()[0], usual,
+                              conn.execute("SELECT ts, key FROM trades WHERE kind = 'B' AND ts > ?", (time.time() - 8 * 86400,)).fetchall())
     except Exception as exc:
         print(f"Warning: no buy list for the addon ({exc})")
         return
@@ -340,6 +346,21 @@ def _page_extras(folder: Path | None) -> dict:
     return extras
 
 
+def _held(p: plan.Plan) -> list[str]:
+    return [ln.key for tp in p.trades for ln in tp.lines if ln.held]
+
+
+def cmd_guide(args, conn):
+    rows = guide.build(conn)
+    if args.item:
+        rows = [g for g in rows if args.item.lower() in g.name.lower() or args.item == g.key]
+    print(f"{'':<34}{'buy at':>9}{'sell at':>9}{'weekly':>9}  sure    resell")
+    for g in sorted(rows, key=lambda g: (-g.sure, g.name)):
+        print(f"{g.name[:33]:<34}{plan._g(g.buy):>9}{plan._g(g.sell):>9}{plan._g(g.week or None):>9}  "
+              f"{guide.WORDS[g.sure]:<7} {f'{g.margin:+.0%}' if g.margin else '-'}")
+    print(f"{len(rows)} items. {umbral.CREDIT}")
+
+
 def _plan_gold(asked: float | None = None) -> float:
     return asked if asked is not None else float(sync.load_config().get("plan_gold") or 600)
 
@@ -365,7 +386,7 @@ def cmd_plan(args, conn):
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     if args.html:
-        Path(args.html).write_text(plan_html.render(conn, p, _page_extras(sync.sync_dir())), encoding="utf-8")
+        Path(args.html).write_text(plan_html.render(conn, p, _page_extras(sync.sync_dir()), guide.build(conn, p.at, also=_held(p))), encoding="utf-8")
 
 
 def cmd_hotfixes(args, conn):
@@ -985,6 +1006,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--brief", action="store_true",
                    help="only the lines to act on (BUY and LIST), a few lines long, e.g. for a phone notice")
     s.set_defaults(func=cmd_plan)
+
+    s = sub.add_parser("guide", parents=[common],
+                       help="the usual prices the addon shows on tooltips: buy at, sell at, ideal weekly sell")
+    s.add_argument("item", nargs="?", help="part of an item's name, or its ID (default: all of them)")
+    s.set_defaults(func=cmd_guide)
 
     s = sub.add_parser("hotfixes", parents=[common],
                        help="Blizzard's hotfix notes of the last days that touch the plan's items or the market")

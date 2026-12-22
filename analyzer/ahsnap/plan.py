@@ -86,7 +86,6 @@ class Trade:
     buy_slots: dict | None = None  # timed: {weekday: hours}, Pacific
     list_slots: dict | None = None
     misses: int = 2                # timed: dropped after this many failed evenings of the last four it lists on
-    sell_only: bool = False        # shown only while you hold it: not worth buying any more
     parked: bool = False           # left out of the plan unless asked for
     note: str = ""
     short: str = ""                # timed: the item's name on the week's calendar
@@ -107,8 +106,6 @@ SWINGS = (
     ("273050", "Blackmaw Pouch", 25, 88, 21),
     ("12223", "Meaty Bat Wing", 16, 81, 35),
 )
-# No longer bought, but still priced while you hold some.
-SELL_ONLY = (("11370", "Dark Iron Ore"), ("250070", "Bear Bruscitti"))
 # Raid consumables for the weekly trade: (key, name). All elixirs, flasks and potions that trade 70 g or
 # more a day and whose 24 hour deposit is at most 2% of the price; none was left out for its results.
 # Bought at Saturday's average market value and sold at the average of Tuesday's and Wednesday's (UTC
@@ -200,9 +197,7 @@ TRADES: tuple[Trade, ...] = (
     for key, name in WEEKLY) + tuple(
     Trade(f"swing_{key}", "swing", name, (Item(key, name, 10 ** 6),), SWING_BUDGET_G, TRADING_HOURS, TRADING_HOURS, parked=True,
           note=f"on 7 other houses: {buys} buys, {sold}% sold within 36 h, {gain:+d}% on average after fees")
-    for key, name, buys, sold, gain in SWINGS) + tuple(
-    Trade(f"sell_{key}", "swing", name, (Item(key, name, 0),), 0, TRADING_HOURS, TRADING_HOURS, sell_only=True)
-    for key, name in SELL_ONLY)
+    for key, name, buys, sold, gain in SWINGS)
 ACTIVE = tuple(t for t in TRADES if not t.parked)
 
 # hours whose prices set a spike trade's buy limit: the night and morning lows
@@ -238,6 +233,8 @@ class Line:
     listed: int = 0                # of those, posted and still running
     hours: int = LONG_H            # how long to list for
     deposit: float = 0.0           # copper per unit for one such listing, lost if it does not sell
+    target: int | None = None      # the price to wait for with what you hold, before the market is above it
+    put_up: int | None = None      # units to list now, when that is less than all you have not listed
     record: str = ""               # timed: how the trade did on its test evenings
     usual: float | None = None     # median market value of the last 3 days
     blocked: str = ""              # why it is not to be bought, whatever its price
@@ -261,7 +258,6 @@ class Plan:
     data_through: datetime | None
     gold: float
     held_g: float = 0.0            # gold in what you hold and its deposits, from your recorded trades
-    other_g: float = 0.0           # the part of it in items outside the plan
     weekend: "WeekendTest | None" = None
     notes_old: bool = False        # Blizzard's hotfix notes were not read in the last day
     free_g: float = 0.0            # gold left for purchases before any the plan suggests now
@@ -377,9 +373,6 @@ def make_plan(conn: sqlite3.Connection, at: datetime | None = None, gold: float 
             tp.next_buy, tp.next_list = _next_slot(at, WEEKLY_BUY), _next_slot(at, WEEKLY_SELL)
         elif t.kind == "swing":
             line = _swing(conn, t, t.items[0], at, at_ts, budget, plan)
-            if t.sell_only and not line.held:
-                plan.trades.pop()
-                continue
             tp.lines.append(line)
         else:
             per_item = budget / len(t.items)
@@ -393,11 +386,12 @@ def make_plan(conn: sqlite3.Connection, at: datetime | None = None, gold: float 
     read = hotfixes.checked(conn)
     plan.notes_old = read is None or (at - read).total_seconds() > 86400
     _guard(conn, plan, at_ts)
-    # gold in things outside the plan is not free either
+    # what you hold of anything else: its price to wait for, and its gold is not free either
     shown = {ln.key for tp in plan.trades for ln in tp.lines}
+    shown |= {t.items[0].key for t in trades if t.kind == "smelt"}
     for key in ledger.traded_keys(conn, at_ts - ledger.MAX_AGE * 86400):
-        if key not in shown:
-            plan.other_g += ledger.result(conn, key, at_ts).position.cost / 10000
+        if key not in shown and (line := _held(conn, key, at, at_ts)):
+            plan.trades.append(TradePlan(Trade(f"own_{key}", "own", line.name, (Item(key, line.name, 0),), 0, (), ()), [line]))
     _share_gold(plan)
     return plan
 
@@ -501,7 +495,7 @@ def _share_gold(plan: Plan) -> None:
     weekly = {ln.key for tp in plan.trades if tp.trade.kind == "weekly" for ln in tp.lines}
     held = {ln.key: ln.held * ((ln.unit_cost or 0) + ln.deposit) / 10000
             for ln in lines if ores.get(ln.key) not in own}
-    plan.held_g = sum(held.values()) + plan.other_g
+    plan.held_g = sum(held.values())
     left = max(0.0, plan.gold - plan.held_g) * 10000
     timed = {ln.key for tp in plan.trades if tp.trade.kind == "timed" for ln in tp.lines}
     quick = max(0.0, plan.gold * QUICK_SHARE - sum(v for k, v in held.items() if k not in weekly | timed)) * 10000
@@ -600,6 +594,11 @@ def _clock(hour: int) -> str:
     return f"{hour:02}:{'30' if hour in (9, 14) else '00'}"
 
 
+def _opens(start: int) -> int:
+    """The unix time a slot begins for the player: half past nine and half past two, see _clock()."""
+    return start + (1800 if _local(start).hour in (9, 14) else 0)
+
+
 def _in_slot(at: datetime, slots: dict) -> bool:
     return at.hour in slots.get(DAYS[at.weekday()], ())
 
@@ -670,7 +669,7 @@ def _timed(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, 
     evenings = record(conn, t, at)
     line.record = record_text(evenings)
     line.now_price, line.buy_limit = cur["mkt"] or cur["minp"], int(usual)
-    line.list_price = int(max(usual * TIMED_MARKUP, (break_even(line) or 0) * 1.02))
+    line.target = line.list_price = int(max(usual * TIMED_MARKUP, (break_even(line) or 0) * 1.02))
     line.units = max(0, _units(usual, budget, item.max_units) - line.held)
     lost = sum(not e.sold for e in evenings[-4:])
     if lost >= t.misses:
@@ -698,6 +697,22 @@ def _timed(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, 
     else:
         line.reason = f"buy from {_next_slot(at, t.buy_slots)}"
     return line
+
+
+def schedule(plan: Plan, days: int = 4) -> list[tuple[int, int, str, str]]:
+    """What to be back for: (from, to, "Buy" or "List", names) in unix seconds, for the panel in the game."""
+    out: dict[tuple[int, int, str], list[str]] = {}
+    for tp in plan.trades:
+        if tp.trade.kind != "timed" or not tp.lines:
+            continue
+        for what, slots in (("Buy", tp.trade.buy_slots), ("List", tp.trade.list_slots)):
+            if what == "Buy" and tp.lines[0].blocked:
+                continue
+            at = plan.at
+            while (run := _next_window(at, slots)) and run[0] < plan.at.timestamp() + days * 86400:
+                out.setdefault((_opens(run[0]), run[1], what), []).append(tp.trade.short or tp.lines[0].name)
+                at = _local(run[1])
+    return [(a, b, what, ", ".join(names)) for (a, b, what), names in sorted(out.items())]
 
 
 def week(plan: Plan) -> list[dict]:
@@ -768,6 +783,41 @@ def _weekly(conn, item: Item, at: datetime, at_ts: int, plan: Plan) -> Line:
     return line
 
 
+def _held(conn, key: str, at: datetime, at_ts: int) -> Line | None:
+    """Advice on something you hold that no trade of the plan covers: list it once the market is at its usual
+    selling price (guide.py), and name the price to wait for until then."""
+    from . import guide                      # it needs this module's settings
+    line = Line(key, key, "HOLD")
+    _own(conn, line, at_ts, SHORT_H)
+    if not line.held:
+        return None
+    name = conn.execute("SELECT name FROM items WHERE key = ?", (key,)).fetchone()
+    line.name = (name and name[0]) or key
+    g = guide.prices(conn, key, at)
+    cur = _latest(_points(conn, key, at_ts, 3))
+    if g is None or cur is None:
+        line.reason = "no usual price known: look at what others ask"
+        return line
+    line.stale_hours, line.now_price = _stale(cur, at_ts), cur["minp"]
+    vendor, unlisted = ledger.vendor_price(conn, key), line.held - line.listed
+    sold = (umbral.sales(conn, key) or {"sold_per_day": None})["sold_per_day"]
+    line.target = line.list_price = guide.target(g, line.unit_cost, line.lost)
+    hours = guide.list_hours(vendor, max(line.list_price, line.now_price - 1), line.unit_cost, line.lost)
+    line.hours, line.deposit = hours or SHORT_H, ledger.deposit(vendor, hours or SHORT_H)
+    if sold and unlisted > 0:                # no more than sell while it is up: the rest only costs deposits
+        line.put_up = unlisted = min(unlisted, max(0, max(1, int(sold * line.hours / 24)) - line.listed))
+    if unlisted <= 0:
+        line.reason = "all listed" if line.held <= line.listed else "your listings cover what sells: wait until they are gone"
+    elif at.hour in TRADING_HOURS and _too_old(line):
+        line.action, line.reason = "WAIT", f"prices are {line.stale_hours:.0f} h old: run fetch, then check again"
+    elif at.hour in TRADING_HOURS and line.now_price >= line.list_price and hours:
+        line.list_price = min(line.now_price - 1, max(line.target, int(g.sell * guide.TOP)))
+        line.action, line.reason = "LIST", f"{unlisted} at {_g(line.list_price)} for {line.hours} h: the price is up"
+    else:
+        line.reason = f"wait until the cheapest is {_g(line.list_price)}"
+    return line
+
+
 def _swing(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, plan: Plan) -> Line:
     pts = _points(conn, item.key, at_ts, SWING_LOOK_H / 24)
     cur = _latest(pts)
@@ -780,16 +830,16 @@ def _swing(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, 
     limit, target = prices
     vendor = ledger.vendor_price(conn, item.key)
     _own(conn, line, at_ts, LONG_H if ledger.deposit(vendor, LONG_H) <= LONG_LISTING_MAX * target else SHORT_H)
-    if vendor is None and not t.sell_only:
+    if vendor is None:
         line.action, line.reason = "SKIP", NO_VENDOR
         return line
-    if line.deposit > MAX_DEPOSIT * target and not t.sell_only:
+    if line.deposit > MAX_DEPOSIT * target:
         line.list_price, line.now_price = int(target), cur["mkt"] or cur["minp"]
         line.action, line.reason = "SKIP", f"too dear to list: {line.deposit / target:.0%} of its price every {line.hours} h"
         return line
     # never pay so much that the list price leaves less than the margin after the cut and one failed listing
     limit = min(limit, (target * (1 - CUT) - line.deposit) / (1 + SWING_MARGIN))
-    line.buy_limit = None if t.sell_only else max(0, int(limit))
+    line.buy_limit = max(0, int(limit))
     line.list_price, line.now_price = int(target), cur["mkt"] or cur["minp"]
     cap, sold = _sales_cap(conn, item.key, item.max_units, SWING_SHARE)
     cap = min(cap, int(SWING_SHARE * (cur["qty"] or 0)))
@@ -805,8 +855,6 @@ def _swing(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, 
         line.action, line.reason = "BUY", f"then list at {_g(target)} straight away for {line.hours} h"
     elif open_now and unlisted > 0:
         line.action, line.reason = "LIST", f"{unlisted} at {_g(target)} for {line.hours} h"
-    elif t.sell_only:
-        line.action, line.reason = "HOLD", "all listed" if line.held else "not bought any more"
     elif open_now:
         line.action = "WAIT"
         line.reason = (f"too many on sale: {stock_days:.0f} days of sales" if stock_days > MAX_STOCK_DAYS else
@@ -883,8 +931,10 @@ def _too_old(line: Line) -> bool:
 
 
 def _g(copper) -> str:
-    """Gold, with a third decimal under 1 g, so a rounded limit is never a silver too high."""
-    return "-" if copper is None else f"{copper / 10000:.{3 if 0 < abs(copper) < 9995 else 2}f}g"
+    """Gold, with a third decimal under 1 g and a fourth under 10 s, so a rounded limit is never a silver too high."""
+    if copper is None:
+        return "-"
+    return f"{copper / 10000:.{4 if 0 < abs(copper) < 995 else 3 if 0 < abs(copper) < 9995 else 2}f}g"
 
 
 ROUTINE = (
@@ -897,6 +947,8 @@ ROUTINE = (
 
 def to_list(line: Line) -> int:
     """Units this line is about listing: what it says to buy, or what you hold and have not listed."""
+    if line.action != "BUY" and line.put_up is not None:
+        return line.put_up
     return line.units if line.action == "BUY" else max(0, line.held - line.listed)
 
 
@@ -1003,7 +1055,7 @@ def alerts(plan: Plan) -> list[tuple[str, str]]:
             if ln.held > ln.listed and ln.list_price and (
                     ln.action == "LIST" or _in_window(plan.at, tp.trade.list_hours, tp.trade.list_days)):
                 out.append((f"list|{ln.key}", ("SMELT and " if tp.trade.kind == "smelt" else "")
-                            + f"LIST your {ln.held - ln.listed} {ln.name} at {_g(ln.list_price)} {ln.hours}h{_fee_short(ln)}"))
+                            + f"LIST your {ln.held - ln.listed if ln.put_up is None else ln.put_up} {ln.name} at {_g(ln.list_price)} {ln.hours}h{_fee_short(ln)}"))
     return out
 
 
@@ -1058,9 +1110,9 @@ def _next_window(at: datetime, slots: dict) -> tuple[int, int] | None:
     return None
 
 
-def game_file(plan: Plan, seen: int = 0) -> bytes:
-    """PlanData.lua for the addon: the buy limits it compares each scan with. Numbers only.
-    `seen` is the time of the newest trade the plan knows of: the addon takes off what you bought since."""
+def game_file(plan: Plan, seen: int = 0, guide=(), known=()) -> bytes:
+    """PlanData.lua for the addon: the buy limits it compares each scan with, the usual prices of guide.build(),
+    what you hold and when to be back. `known` are the (time, item) of the purchases it counts; `seen` is the time of the newest trade the plan knows of: the addon takes off what you bought since."""
     window = _next_window(plan.at, WEEKLY_BUY)
     rows = []
     for tp in plan.trades:
@@ -1077,17 +1129,54 @@ def game_file(plan: Plan, seen: int = 0) -> bytes:
                 fields += [f"list = {ln.list_price}", f"hours = {ln.hours}"]
             own = _next_window(plan.at, tp.trade.buy_slots) if timed else window if weekly else None
             if own and timed and fields:                 # the first time to list what is bought in that window
-                when = _next_slot(max(plan.at, _local(own[0])), tp.trade.list_slots)
-                fields += [f'when = "{when}"'] if when not in ("now", "-") else []
+                when = _next_window(max(plan.at, _local(own[0])), tp.trade.list_slots)
+                fields += [f"when = {_opens(when[0])}"] if when else []
             if own and ln.buy_limit and units > 0:
-                fields += [f"from = {own[0]}", f"to = {own[1]}"]
+                fields += [f"from = {_opens(own[0])}", f"to = {own[1]}"]
             if fields and ln.key.isdigit():
                 rows.append(f"[{ln.key}] = {{ {', '.join(fields)} }},")
     lines = ["-- Written by ahs.py; do not edit. Buy limits from the plan, in copper per unit.",
              "AHSnapshotPlanData = {", f"made = {int(plan.at.timestamp())},", f"seen = {seen},",
              f"free = {{ all = {int(plan.free_g * 10000)}, weekly = {int(plan.weekly_g * 10000)}, quick = {int(plan.quick_g * 10000)}, "
-             f"timed = {int(plan.timed_g * 10000)} }},", "items = {", *rows, "},", "}", ""]
+             f"timed = {int(plan.timed_g * 10000)} }},", "items = {", *rows, "},",
+             "guide = {", *_guide_rows(guide), "},", "own = {", *_own_rows(plan), "},",
+             "sched = {", *(f'{{ {a}, {b}, "{what}", "{_plain(names)}" }},' for a, b, what, names in schedule(plan)), "},",
+             "cheap = {", *_cheap_rows(guide), "},", "known = {", *(f'["{ts}|{_plain(key)}"] = true,' for ts, key in known), "},", "}", ""]
     return "\n".join(lines).encode("ascii")
+
+
+def _plain(text: str) -> str:
+    """Text that is safe between the quotes of a Lua string."""
+    return "".join(c for c in text if c.isascii() and c.isprintable() and c not in '"\\')
+
+
+def _guide_rows(guide) -> list[str]:
+    """[item ID] = { buy, sell, weekly, how sure, sold a day, return in % }"""
+    # a dip above the selling price is no price to buy at
+    return [f"[{g.key}] = {{ {g.buy if g.buy < g.sell else 0}, {g.sell}, {g.week}, {g.sure}, {max(1, round(g.sold)) if g.sold else 0}, {round((g.margin or 0) * 100)} }},"
+            for g in guide if g.key.isdigit()]
+
+
+def _cheap_rows(guide) -> list[str]:
+    """[item ID] = { buy, sell, 3-day price, most units }: what the panel may call cheap, as a test. Only with a
+    margin that came up on most days and at least medium confidence: with either left out, such buys lost money."""
+    return [f"[{g.key}] = {{ {g.buy}, {g.sell}, {int(g.usual)}, {max(1, int(g.sold * SWING_SHARE))} }},"
+            for g in guide if g.margin and g.sure >= 2 and g.key.isdigit()]
+
+
+def _own_rows(plan: Plan) -> list[str]:
+    out = []
+    for tp in plan.trades:
+        for ln in tp.lines:
+            if not ln.held or not ln.target or not ln.key.isdigit() or tp.trade.kind == "smelt":
+                continue
+            fields = [f"n = {ln.held - ln.listed}"] + ([f"cost = {ln.unit_cost:.0f}"] if ln.unit_cost else [])
+            fields += [f"lost = {ln.lost:.0f}", f"target = {ln.target}", f"hours = {ln.hours}"]
+            slot = _next_window(plan.at, tp.trade.list_slots) if tp.trade.kind == "timed" else None
+            if slot:
+                fields += [f"from = {_opens(slot[0])}", f"to = {slot[1]}"]
+            out.append(f"[{ln.key}] = {{ {', '.join(fields)} }},")
+    return out
 
 
 def keys(trades: tuple[Trade, ...] = TRADES) -> list[str]:

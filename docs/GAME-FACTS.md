@@ -18,6 +18,8 @@ proven facts only; for anything else, try one unit first.
 | Raid supplies are cheap at weekends and dear in midweek | **Not shown** | raids opened about 12-09, so three of the four test weekends came before them. Prices rose until then and fell after the hotfixes of 12-11 and 12-17 | 2026-12-21 |
 | Raid supplies are dearest from about 16:30 to 19:30, every day | One week of prices | 12-15 to 12-21, all seven days, +5% to +9% for the typical item. That is less than the fees and the spread for most of them; three items jump by more, and those and Dark Rune (cheap at weekends, perhaps) are being tested from 12-22 | 2026-12-21 |
 | A price in the feed labelled 14:00 was taken about 14:30 | Measured | compared with our own scans of the same hours | 2026-12-21 |
+| The addon can ask the game for the deposit of a listing (`CalculateCommodityDeposit`) | Documented, not seen yet | [API page](https://warcraft.wiki.gg/wiki/API_C_AuctionHouse.CalculateCommodityDeposit). The overview uses it when it answers, else our own rates. To do: compare the overview's deposit with the Sell tab once | 2026-12-21 |
+| About as many units of an item sell here as in an average US auction house | Assumed | TradeSkillMaster's regional sales figure; it decides how many units the overview says to list | |
 
 ## Hotfixes that moved our items
 

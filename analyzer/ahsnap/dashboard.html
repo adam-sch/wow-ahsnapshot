@@ -18,7 +18,7 @@ header{background:var(--band);color:#f3f5ee;padding-block:22px 26px}
 h1,h2,h3{font-family:"Iowan Old Style",Palatino,"Palatino Linotype",Georgia,serif;font-weight:600;line-height:1.12;margin:0;text-wrap:balance}
 h1{font-size:clamp(30px,4.4vw,44px);margin-top:22px}h2{font-size:26px;color:var(--head)}h3{font-size:21px;color:var(--head)}
 header p{margin:8px 0 0;color:#d3dfd0;max-width:80ch}
-button,select{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:6px 14px;cursor:pointer}
+button,select,input{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:6px 14px;cursor:pointer}
 button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--sell);outline-offset:2px}header button:focus-visible{outline-color:#fff}button,select{max-width:100%}
 #cmd{background:#0000002e;border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}
 #cmd p{margin:0;font-size:15px;grid-column:1/-1}#cmd code{font:14px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;background:#0000003d;border-radius:8px;padding:9px 12px}
@@ -84,6 +84,8 @@ header{padding-block:12px 14px}#cmd{padding:10px}#cmd p{font-size:14px}#cmd .tab
 <section id="explore"><div class="top"><h2>Price history</h2><div class="tabs range" role="group" aria-label="Chart range"></div></div>
 <div class="card"><label class="soft" for="pick">Item </label><select id="pick"></select><figure id="big" style="margin-top:12px"></figure>
 <h3 style="margin-top:20px">Its usual week</h3><p class="soft" id="typnote" style="margin:4px 0 0"></p><div id="typical"></div></div></section>
+<section id="guide"><h2>Price guide</h2><p>The same three prices the addon shows on tooltips, for every item whose price can be trusted. "Buy at" is a dip that comes back often, "sell at" is what a listing usually gets, and the weekly price is reached within 7 days about 2 times in 3. Confidence is measured: high was within 10% of the later price 3 times in 4, medium within 20% and low within 35% about 7 times in 10.</p>
+<label class="soft" for="find">Find an item </label><input id="find" type="search" autocomplete="off"><div class="table" style="margin-top:12px"><table class="stack"><thead><tr><th>Item<th>Buy at<th>Sell at<th>Ideal weekly sell<th>Cheapest now<th>Confidence<th>Resell</tr></thead><tbody></tbody></table></div><p id="more" class="soft" style="margin-top:8px"></p></section>
 <section id="qk"><h2>Test trades, waiting for their time or price</h2><p>Each keeps its own record from Dec 22 and is dropped when it stops working. At most half of the plan's gold goes into them.</p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>List at</span><span>7 days</span></div></div></section>
 <section id="fix"><h2>Hotfixes that touch your items</h2><p>From Blizzard's notes of the last two weeks. The plan won't buy an item for a week after a note names it.</p><div class="card"><ul></ul></div></section>
 <div class="two"><section id="log"><h2>Your latest trades</h2><p>They arrive after a /reload and an upload.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>When<th>What<th>Units<th>Each<th>Total</tr></thead><tbody></tbody></table></div></section>
@@ -196,6 +198,13 @@ yes.forEach(r=>put(r,sec.querySelector(".best tbody")));no.forEach(r=>put(r,sec.
 sec.querySelector("summary").textContent=`${no.length} more raid items, herbs and food: buying at their best hour did not reliably pay after fees`;
 const days=L.filter(r=>r.cheap),top=k=>{const m={};for(const r of days)m[r[k]]=(m[r[k]]||0)+1;return Object.entries(m).sort((a,b)=>b[1]-a[1])[0]};
 id("daynote").textContent=days.length?`Days run from 16:00 to 16:00 (17:00 in summer). ${top("cheap")[0].replace("-","–")} was the cheapest day for ${top("cheap")[1]} of ${days.length} items, ${top("dear")[0].replace("-","–")} the dearest for ${top("dear")[1]}. These items move together, so a few weeks count as a few tries, not dozens: treat days as a lead, not a rule. ${D.weekendTest[0].toUpperCase()+D.weekendTest.slice(1)}.`:""}
+
+/* price guide */
+{const G=D.guide||[],sec=id("guide"),body=sec.querySelector("tbody"),W=["","Low","Medium","High"];if(!G.length)sec.hidden=true;
+const show=q=>{body.replaceChildren();const L=G.filter(r=>r[0].toLowerCase().includes(q)),n=q?60:15;
+for(const r of L.slice(0,n))cells($("tr",body),[["Item",r[0]],["Buy at",r[1]?g(r[1]):"–"],["Sell at",r[2]?g(r[2]):"–"],["Ideal weekly sell",r[3]?g(r[3]):"–"],["Cheapest now",r[6]?g(r[6]):"–"],["Confidence",W[r[4]]],["Resell",r[5]>0?"+"+r[5]+"%":"not worth it"]]);
+id("more").textContent=L.length>n?`Showing ${n} of ${L.length}${q?"":", the best resellers first"}. Type a name to find the rest.`:L.length?`${L.length} items.`:"No item with that name has a price that can be trusted yet."};
+id("find").oninput=e=>show(e.target.value.trim().toLowerCase());show("")}
 
 /* price explorer */
 {const pick=id("pick"),L=[...D.items].filter(i=>i.t.length>1||i.d.length>1).sort((a,b)=>a.name.localeCompare(b.name));for(const i of L){const o=$("option",pick,"",i.name);o.value=i.key}

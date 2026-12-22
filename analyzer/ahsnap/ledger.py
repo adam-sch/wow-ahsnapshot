@@ -1,7 +1,7 @@
 """What you hold and what it cost, from the trades the addon records (table `trades`).
 
 Units are matched first in, first out. A purchase older than MAX_AGE days no longer counts as
-held: the plan's items trade within days, and units you used up yourself leave no trade record,
+held: most stock trades within days, and units you used up yourself leave no trade record,
 so without a limit they would count as held for ever and block new purchases.
 
 Deposits: the auction house keeps the deposit of what does not sell and returns it, unit by unit,
@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 
-MAX_AGE = 7                        # days a purchase counts as held
+MAX_AGE = 14                       # days a purchase counts as held
 # Deposit for a 24 hour listing, as a share of the vendor sell price; other durations in proportion.
 # Read off the game on 2026-12-21: 269 Dark Iron Ore (vendor price 5s) cost 8g 7s for 24 hours.
 DEPOSIT_24H = 0.60

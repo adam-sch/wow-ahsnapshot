@@ -3,6 +3,16 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (23:30): usual prices on tooltips, overview beside the auction house, addon 0.9.4
+
+- **Usual prices** (`guide.py`): buy at, sell at and ideal weekly sell for about 780 items, each with a confidence rating, worked out at every import from the feed's hours and our own scans. Three studies set the formulas, each judged on later days than it was set on; a fourth tested the finished code. All of it rests on one week of hourly prices.
+- **Overview** beside the auction house, in place of the small buy list. What it offers was chosen on data: listing on time earns most, buying whatever looks cheap loses money. "Cheap now" rows are a labelled test with strict conditions; stop them if the first 10 settled purchases lose money overall.
+- **Fixed on the way:** the plan told us to list the Dark Iron Ore at 50s with the market at 32s. Everything held now follows one rule: list once the market is at the item's usual selling price, else wait for a named price. Purchases count as held for 14 days, not 7.
+- **What a trial as the player found, all fixed and tested:** one absurd listing set the price; stock bought dear after the last import showed as profit; a purchase made on another PC could be advised twice; short listings were sized for a whole day's sales.
+- Waiting for the usual price beat listing at once by 8 to 27 points for medium and low items, and hardly for high ones. In 1 case of 6 the price never came back and waiting lost about 30%.
+- **Found, not fixed:** the time-left band of a listing is never 0 in 278,000 listings and a fifth are unknown, so the game probably counts 1 to 4, not 0 to 3. The deal finder's rule on expired listings then reads them one step off.
+- **Next:** check in the game: the panel's place with the bags open, a click on a row, the deposit it shows against the Sell tab. After 12-28, score the prices shown since 12-22 and choose the settings again on two weeks. Consider a way out for stock that stays under its price for days.
+
 ## 2026-12-21 (20:30): best times and days, plan rebuilt around four timed tests, addon 0.9.3
 
 - **Question:** when is each raid item cheapest and dearest, by hour and by day? Answered for the PvP Alliance house with three separate studies (hours, days, and when buyers empty the market), and now worked out afresh every hour for the dashboard's "Best times" table (`rhythm.py`).

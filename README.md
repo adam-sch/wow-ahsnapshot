@@ -35,6 +35,8 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 | `/ahs auto on\|off` | toggle the automatic scan on AH open |
 | `/ahs repeat on\|off` | while the AH stays open, scan again each time the 15-minute cooldown runs out (default on; needs auto-scan on; one chat line per scan) |
 | `/ahs buys on\|off` | after a scan, show what is on sale at or under your plan's limits (default on); also says how old the list is |
+| `/ahs overview on\|off\|reset` | the panel beside the auction house (default on); `reset` moves it back to its place |
+| `/ahs prices on\|off` | usual prices on item tooltips (default on); also says how old they are |
 | `/ahs trades on\|off` | record your own auction house trades (default on); `/ahs trades` shows the latest five |
 | `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1.5 MB there, so move them out with `import`/`push`) |
 | `/ahs clear yes` | delete stored snapshots (import them first!) |
@@ -210,9 +212,21 @@ Purchases are cut to the gold that is left after what you hold, best return firs
 
 **Dashboard:** `plan.html` is one self-contained page, with a plan for each of the next seven days. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` puts the upload commands for the gaming PCs at its top, ready to copy.
 
-**In the game** (addon 0.9.0 and later): with plan export on, every `import` also publishes the buy limits with the addon (once `push` has published the addon itself). The list shares out the gold the plan has free, so buying all of it stays within it. After a scan, the addon lists what is on sale at or under your limits, in chat and in a panel beside the auction house window; click a row to search for it. Item tooltips show the limit and the list price. `/ahs buys off` hides it. New limits load on `/reload`, and a list older than 36 hours is ignored. The addon never buys anything.
+**In the game:** with plan export on, every `import` also publishes `PlanData.lua` with the addon (once `push` has published the addon itself): the plan's buy limits, the usual prices, what you hold and when to be back. The uploader brings it to each PC and `/reload` loads it. Data older than 36 hours gives no advice; usual prices are shown for 72 hours, with their age. On a Horde character or in a neutral auction house nothing is advised, because the prices are the Alliance's. The addon never buys, posts or cancels anything.
 
-When the addon has recorded your trades, the plan takes what you already hold off the amount to buy, and works out your break-even price from what you paid. Purchases older than 7 days no longer count as held, because units you use yourself leave no record. Trades arrive with the uploads after a `/reload`, so the plan can lag behind what you just did.
+- **Tooltips** (0.9.4) show three prices for about 780 items, with how sure they are, the price at the last scan, and what reselling leaves after fees:
+  - *Buy at*: a dip that comes back often (within 2 days for about 8 items in 10).
+  - *Sell at*: what a listing usually gets (within 2 days for about 7 in 10).
+  - *Ideal weekly sell*: reached within 7 days for about 2 in 3. Hold the stock and list it when the price is near; relisting every day costs more in deposits than it gains.
+  - *Confidence* comes from how well the last ten days' prices were foreseen by the days before them. High: within 10% of the next two days' price in about 3 cases of 4. Medium: within 20%, and low: within 35%, in about 7 of 10. Greens and blues that hardly trade, random-suffix gear and items with wild prices are left out. `ahs.py guide [item]` prints the same list, and the dashboard has it too.
+- **The overview** (0.9.4) opens beside the auction house. Drag it anywhere; click an item to search for it; `/ahs overview off` hides it, `reset` puts it back. It shows:
+  - *List now*: what is in your bags at or over its price, with the price, the time and the profit after the cut, using the game's own deposit figure where it gives one. Never more than sells while the listing is up, and never over 1.3 times the usual selling price, however dear the others are.
+  - *Buy up to*: the plan's purchases, and *Buy only if it drops* while their buying hours last.
+  - *Cheap now*: up to three other items at a price they usually bounce back from, a labelled test (in the backtest about 1 in 4 lost).
+  - *Wait for a better price*: the rest of your stock and the price to wait for.
+  - What comes next, listings of yours that are undercut, and what you sold today.
+
+When the addon has recorded your trades, the plan takes what you already hold off the amount to buy, and works out your break-even price from what you paid. Purchases older than 14 days no longer count as held, because units you use yourself leave no record. Trades arrive with the uploads after a `/reload`, so the plan can lag behind what you just did.
 
 Limits are worked out again on every run from the last days of prices. Amounts are capped at 30% of what sells in a day (TradeSkillMaster's figure) and at a gold budget per trade. Hours are Pacific, and a trading day runs from 04:00 to 03:59. `fetch --history` also downloads the hourly history of the plan's items. These are patterns from a few weeks of one realm's prices, not a guarantee: a patch or a hotfix can change them overnight.
 
@@ -284,6 +298,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Percentiles match an independent calculation.
 - Purchases, posts and sales are recorded once each, also when the server is slow or a mail is taken twice.
 - Items on sale at or under the plan's limits are reported.
+- The overview and the tooltips are checked in every state: no scan yet, an old or damaged file, stock bought dear, absurd listings, a crash, nothing on sale, a client without some functions.
 - Scans saved by older versions are repacked at login into a file the game can load.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.
@@ -297,6 +312,8 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
 
 `tests/plan_test.py` builds hourly and daily prices with a known afternoon spike, evening jump, weekend dip and smelting spread, and checks the timed trades and their record, the best-times test (also on random prices, which must not look like a pattern), the swing rule, deposits, the plan's limits, list prices, trading hours and days, sales caps, holdings and break-even prices from recorded trades, alerts, and the `plan` and `trades` commands.
+
+`tests/guide_test.py` checks the three usual prices, the weekly price in a falling market, how confidence is set and kept, what is left out, and the file the addon reads.
 
 `tests/page_test.py` opens the dashboard in Chrome or Chromium, in four states, and fails on any script error (skipped where there is no browser).
 
