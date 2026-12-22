@@ -273,7 +273,7 @@ def uploader_checks(ps, checks: list) -> None:
         url = f"http://127.0.0.1:{server.server_port}/import"
         sync.publish_dist(share, root=tmp / "src", use_git=False, machine="HUB", notify=url)
         watcher = subprocess.Popen(cmd + ["-File", conv(me), "-ShareDir", conv(share), "-WowDir", conv(wow), "-InstallPath", conv(me),
-                                          "-Watch", "-WatchSeconds", "150"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                          "-Watch", "-WatchSeconds", "240"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
         def within(seconds, test) -> float | None:
             began = time.time()
@@ -282,6 +282,12 @@ def uploader_checks(ps, checks: list) -> None:
                     return time.time() - began
                 time.sleep(0.5)
             return None
+
+        def raw_now() -> bytes:
+            try:
+                return next((share / "raw").glob("*_ACCT.lua")).read_bytes()
+            except (OSError, StopIteration):
+                return b""
 
         def save(data: bytes) -> None:           # by Windows, like the game: a file changed from WSL gives no signal there
             target = conv(sv / "AHSnapshot.lua")
@@ -306,6 +312,26 @@ def uploader_checks(ps, checks: list) -> None:
             save(b"AHSnapshotDB = { saved = 25 }")
             checks.append(("the next call goes through", within(40, lambda: len(told) >= 3) is not None
                            and within(20, lambda: not json.loads(status_file.read_text(encoding="utf-8-sig"))["errors"]) is not None))
+            # a second user of the same PC watches the same game folder
+            other_me = home / "other" / "ahs-upload.ps1"
+            other_me.parent.mkdir()
+            other_me.write_bytes(SCRIPT.read_bytes())
+            # its own name for the staging file, as another Windows user has
+            second = subprocess.Popen(cmd + ["-Command", f"$env:USERNAME='second'; & '{conv(other_me)}' -ShareDir '{conv(share)}' -WowDir '{conv(wow)}' "
+                                             f"-InstallPath '{conv(other_me)}' -Watch -WatchSeconds 45"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(12)
+            clean = True
+            for n in range(5):
+                want = b"AHSnapshotDB = { both = %d, pad = 7 }" % n
+                save(want)
+                clean &= within(20, lambda: raw_now() == want) is not None
+                time.sleep(3)
+                for f in (share / "status").glob("*.json"):
+                    clean &= not json.loads(f.read_text(encoding="utf-8-sig"))["errors"]
+            out2 = second.communicate(timeout=90)[0]
+            checks.append(("two users of one PC see the same save: one sends it, the other steps aside, no error",
+                           clean and "Cannot create" not in out2 and not list((share / "raw").glob("*.tmp"))))
             newer = SCRIPT.read_bytes() + b"\r\n# newer\r\n"
             sync.publish_dist(share, root=make_source(tmp / "src", lua=b"-- addon new\n", script=newer), use_git=False, machine="HUB")
             save(b"AHSnapshotDB = { saved = 3 }")

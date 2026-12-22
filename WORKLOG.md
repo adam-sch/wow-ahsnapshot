@@ -3,6 +3,11 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-22 (10:50): the chain is live
+
+- The service on port 3600 runs `ahs.py serve`, and `config --notify-url` is set, so an upload starts its import. Both HAMBOX users have changed over by themselves (seen in `ahs.py status`); a save at 10:34 went out on Windows' signal. HAMPOST still needs the setup line once.
+- With both HAMBOX users signed in, both sent the same save at once and one logged an error (it recovered within a minute). The slower one now steps aside; tested with two watchers on one game folder.
+
 ## 2026-12-21 (23:40): a saved scan starts the whole chain, addon 0.9.5
 
 - On `/reload` or logout the game writes its file; Windows wakes the uploader (no polling), which sends the file and calls the analysis PC. That imports it (about 20 seconds), and the uploader fetches the new prices. Tested end to end with Windows PowerShell and a stand-in game folder: 3 seconds from the save to the call.

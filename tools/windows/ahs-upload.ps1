@@ -93,18 +93,35 @@ function Assert-ShareDir {
   }
 }
 
+function Test-SameFile($src, $dest) {
+  $d = Get-Item -LiteralPath $dest -ErrorAction SilentlyContinue
+  $null -ne $d -and $d.Length -eq $src.Length -and $d.LastWriteTimeUtc -eq $src.LastWriteTimeUtc
+}
+
 function Copy-IfChanged($src, $dest) {
-  if (Test-Path -LiteralPath $dest) {
-    $d = Get-Item -LiteralPath $dest
-    if ($d.Length -eq $src.Length -and $d.LastWriteTimeUtc -eq $src.LastWriteTimeUtc) {
-      Write-Output "unchanged  $($src.FullName)"
-      return
-    }
+  if (Test-SameFile $src $dest) {
+    Write-Output "unchanged  $($src.FullName)"
+    return
   }
   # copy under a temporary name, then rename, so the analysis PC never reads half a file
   $tmp = "$dest.$env:COMPUTERNAME.$env:USERNAME.tmp"     # two Windows users may copy at the same moment
-  Copy-Item -LiteralPath $src.FullName -Destination $tmp -Force
-  Move-Item -LiteralPath $tmp -Destination $dest -Force
+  try {
+    Copy-Item -LiteralPath $src.FullName -Destination $tmp -Force
+    Move-Item -LiteralPath $tmp -Destination $dest -Force
+  } catch {
+    # two signed-in users see the same save: when the other one was faster, there is nothing left to do
+    $why = $_
+    foreach ($n in 1..10) {
+      if (Test-SameFile $src $dest) {
+        Write-Output "unchanged  $($src.FullName) (another user of this PC has just sent it)"
+        return
+      }
+      Start-Sleep -Milliseconds 500
+    }
+    throw $why
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+  }
   $Run.Copied++
   Write-Output ("copied     {0} -> {1} ({2:N0} KB)" -f $src.FullName, $dest, ($src.Length / 1KB))
 }
