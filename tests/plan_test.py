@@ -178,7 +178,7 @@ def main() -> int:
     sw.execute("DELETE FROM trades")
     vendor(sw, orb, 200)                       # 24 h: 120 copper, under 2% of 1.49g
     o = line(plan.make_plan(sw, at=noon20), orb)
-    check(o.hours == 24 and o.deposit == 120 and "for 24 h: about 0.18g" in plan.fee_text(o), "a cheap deposit: list for 24 h")
+    check(o.hours == 24 and o.deposit == 120 and "for 24 h: about 0.180g" in plan.fee_text(o), "a cheap deposit: list for 24 h")
     vendor(sw, orb, 900)                       # 24 h: 540 copper; 8 h: 180
     o = line(plan.make_plan(sw, at=noon20), orb)
     check(o.hours == 8 and o.deposit == 180 and o.action == "BUY", "a dear one: 8 h")
@@ -318,7 +318,7 @@ def main() -> int:
     check(line(pt, "12820").units == 20 and line(pt, "12820").held == 10, "units already held come off the amount to buy")
     check(line(pt, "11370").units == 96 - 80 and line(pt, "11371").held == 10
           and "break even at 2.36g" in line(pt, "11371").reason, "bars: what you hold and what your own ore cost")
-    check("you hold 10, bought at 0.90g (break even 0.95g)" in plan.render(pt), "the plan shows your holding and its cost")
+    check("you hold 10, bought at 0.900g (break even 0.947g)" in plan.render(pt), "the plan shows your holding and its cost")
     with_trades(f"1|{t0 - 7200}|B|12820|30|300000|")
     full = line(plan.make_plan(conn, at=at), "12820")
     check(full.units == 0 and full.action == "LIST" and "already hold" in full.reason, "holding the full amount: no more buying")
@@ -351,8 +351,8 @@ def main() -> int:
     check(first["t"][0] <= int(start.timestamp()) and len({datetime.fromtimestamp(t, TZ).weekday() for t in first["t"]}) == 7,
           "page: a full week of hourly prices, every weekday in it")
     check(page.startswith("<!DOCTYPE html>") and "__DATA__" not in page and "umbralmarket.com/forever" in page
-          and "http" not in page.split("<script>")[1].replace("http://www.w3.org/2000/svg", "").replace(umbral.CREDIT, "")
-          .replace("https:", ""), "page: exported next to plan.txt, credited, and loads nothing from outside")
+          and "://" not in page.split("<script>")[1].replace("http://www.w3.org/2000/svg", "").replace(umbral.CREDIT, ""),
+          "page: exported next to plan.txt, credited, and loads nothing from outside")
     store.import_trades(conn, [f"1|{int(at.timestamp()) - 7200}|B|13934|10|15000|",
                                f"2|{int(at.timestamp()) - 3600}|P|13934|4|2000|3"])
     conn.execute("INSERT OR REPLACE INTO items(key, item_id, name) VALUES ('13934', 13934, 'Steak </script>')")
@@ -365,6 +365,19 @@ def main() -> int:
     check("Steak </script>" not in plan_html.render(conn, plan.make_plan(conn, at=at)), "page: names cannot break out of the script")
     conn.execute("DELETE FROM trades")
     conn.commit()
+
+    print("buy list for the addon")
+    lua = plan.game_file(own(datetime(2026, 12, 21, 12, 10, tzinfo=TZ))).decode()
+    f, t = datetime(2026, 12, 25, 16, 0, tzinfo=TZ), datetime(2026, 12, 27, 0, 0, tzinfo=TZ)
+    check(f"made = {int(datetime(2026, 12, 21, 12, 10, tzinfo=TZ).timestamp())}," in lua
+          and f"from = {int(f.timestamp())}, to = {int(t.timestamp())} " in lua, "weekend items carry the next buying window")
+    sat = plan.game_file(own(datetime(2026, 12, 19, 10, 0, tzinfo=TZ))).decode()
+    check(f"from = {int(datetime(2026, 12, 18, 16, 0, tzinfo=TZ).timestamp())}" in sat, "on Saturday, the window that is open")
+    rich = plan.game_file(plan.make_plan(conn, at=at)).decode()
+    check("[12820] = { limit = 10000, units = " in rich and 'pot = "quick", list = 12500, hours = 24 }' in rich and "free = { weekly = " in rich and "list = " not in lua,
+          "other items carry what to list at")
+    poor_lua = plan.game_file(plan.make_plan(conn, at=at, gold=0.5)).decode()
+    check("limit = " not in poor_lua, "no gold left: nothing to buy")
 
     print("cli")
     out = subprocess.run([sys.executable, str(ROOT / "analyzer" / "ahs.py"), "plan", "--db", str(tmp / "a.sqlite"),

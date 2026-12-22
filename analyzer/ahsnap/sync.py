@@ -377,8 +377,11 @@ def _write_atomic(target: Path, data: bytes, machine: str) -> None:
     os.replace(tmp, target)
 
 
+PLAN_DATA = f"{ADDON_FOLDER}/PlanData.lua"     # the addon's buy list: rewritten from the plan, not from the repo
+
+
 def publish_dist(folder: Path, root: Path = REPO_ROOT, use_git: bool = True,
-                 machine: str | None = None) -> DistResult:
+                 machine: str | None = None, plan_data: bytes | None = None) -> DistResult:
     """Keep <folder>/dist in step with this checkout's addon and uploader script.
 
     Files are written under a temporary name and renamed, and only when their contents
@@ -389,6 +392,11 @@ def publish_dist(folder: Path, root: Path = REPO_ROOT, use_git: bool = True,
     result = DistResult(folder / DIST_DIR)
     files, origin = dist_sources(root, use_git)
     result.source = f"commit {origin['commit'][:7]}" if origin["commit"] else "files on disk"
+    if PLAN_DATA in files:
+        try:       # without new data, what is published stays
+            files[PLAN_DATA] = plan_data or (folder / DIST_DIR / PLAN_DATA).read_bytes()
+        except OSError:
+            pass
     if f"{ADDON_FOLDER}/{ADDON_FOLDER}.toc" not in files or UPLOADER not in files:
         result.skipped = f"addon .toc or {UPLOADER} not found in {root}"
         return result
@@ -448,7 +456,7 @@ def find_local_addons(roots: list[str] | None = None) -> list[Path]:
 
 
 def install_local_addon(root: Path = REPO_ROOT, use_git: bool = True, roots: list[str] | None = None,
-                        machine: str | None = None) -> list[LocalInstall]:
+                        machine: str | None = None, plan_data: bytes | None = None) -> list[LocalInstall]:
     """Bring the addon in this PC's own game install up to this checkout's version.
 
     The PC that runs `push` (the hub) has no uploader task to update its addon, so `push`
@@ -460,6 +468,8 @@ def install_local_addon(root: Path = REPO_ROOT, use_git: bool = True, roots: lis
     files, _ = dist_sources(root, use_git)
     prefix = ADDON_FOLDER + "/"
     addon = {name[len(prefix):]: data for name, data in files.items() if name.startswith(prefix)}
+    if plan_data and "PlanData.lua" in addon:
+        addon["PlanData.lua"] = plan_data
     toc = addon.get(f"{ADDON_FOLDER}.toc")
     if toc is None:
         return []
@@ -495,6 +505,9 @@ def install_local_addon(root: Path = REPO_ROOT, use_git: bool = True, roots: lis
 # --------------------------------------------------------------------------- status
 
 STATUS_DIR = "status"
+
+
+DIST_GRACE = 2 * 3600      # seconds a PC may be behind the newest dist before `status` says so
 
 
 @dataclass
@@ -554,7 +567,12 @@ def read_pc_status(folder: Path) -> StatusReport:
         if manifest:
             if data.get("updates") is False:
                 pc.behind.append("updates turned off")
-            if (data.get("dist") or {}).get("published") != manifest.get("published"):
+            seen, now = (data.get("dist") or {}).get("published"), manifest.get("published")
+            late = _parse_time(now) and pc.last_run and (pc.last_run - _parse_time(now)).total_seconds()
+            # the buy list is published every hour: a PC that has not run since then is not behind,
+            # unless it has missed several runs or lacks the addon's current version
+            version = (data.get("dist") or {}).get("addon_version")
+            if seen != now and (version != report.dist_version or late is None or late < -DIST_GRACE):
                 pc.behind.append("has not checked the latest dist")
             if not addons:
                 pc.behind.append("addon not installed")

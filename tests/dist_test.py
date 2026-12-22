@@ -363,6 +363,33 @@ def status_checks(checks: list) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def plan_data_checks(checks: list) -> None:
+    """The addon's buy list is published with it and survives a publish without new data."""
+    tmp = Path(tempfile.mkdtemp(prefix="ahs-plan-"))
+    try:
+        src = make_source(tmp / "src")
+        (src / sync.ADDON_SRC / "PlanData.lua").write_bytes(b"AHSnapshotPlanData = nil\n")
+        share = tmp / "share"
+        share.mkdir()
+        file = share / sync.DIST_DIR / sync.PLAN_DATA
+        sync.publish_dist(share, root=src, use_git=False, machine="HUB")
+        plain = file.read_bytes()
+        r = sync.publish_dist(share, root=src, use_git=False, machine="HUB", plan_data=b"-- list 1\n")
+        listed = {f["path"]: f["sha256"] for f in sync.read_manifest(share / sync.DIST_DIR / sync.MANIFEST)["addon"]["files"]}
+        checks.append(("a new buy list replaces only its file, with its hash in the manifest",
+                       plain == b"AHSnapshotPlanData = nil\n" and r.written == [sync.PLAN_DATA]
+                       and listed["PlanData.lua"] == sha(b"-- list 1\n")))
+        r = sync.publish_dist(share, root=src, use_git=False, machine="HUB")
+        checks.append(("publishing the addon again keeps the buy list", not r.written and file.read_bytes() == b"-- list 1\n"))
+        game = tmp / "WoW" / "_forever_" / "Interface" / "AddOns" / sync.ADDON_FOLDER
+        game.mkdir(parents=True)
+        (game / "AHSnapshot.toc").write_bytes(TOC)
+        sync.install_local_addon(src, use_git=False, roots=[str(tmp / "WoW")], machine="HUB", plan_data=b"-- list 1\n")
+        checks.append(("the hub's own game gets it too", (game / "PlanData.lua").read_bytes() == b"-- list 1\n"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def local_install_checks(checks: list) -> None:
     """push also updates the addon in the hub PC's own game install."""
     tmp = Path(tempfile.mkdtemp(prefix="ahs-local-"))
@@ -407,6 +434,7 @@ def main() -> None:
         uploader_checks(ps, checks)
     status_checks(checks)
     local_install_checks(checks)
+    plan_data_checks(checks)
     for name, ok in checks:
         print(f"  [{'ok' if ok else 'FAIL'}] {name}")
     if not ps:

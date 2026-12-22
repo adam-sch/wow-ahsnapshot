@@ -11,6 +11,8 @@
 --   autoScan     (default on)  scan when the auction house is opened        /ahs auto on|off
 --   repeatScan   (default on)  scan again every 15 minutes while it stays   /ahs repeat on|off
 --                              open; needs autoScan on. Prints one line per scan.
+--   buyList      (default on)  after a scan, show what is at or under     /ahs buys on|off
+--                              your plan's buy limits (see AHSnapshotPlanData below)
 --   trackTrades  (default on)  record your own auction house trades        /ahs trades on|off
 --   maxSnapshots (default 30)  snapshots kept in the game file             /ahs max <n>
 --
@@ -39,6 +41,13 @@
 -- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
 -- with an empty table and overwrites the file on the next save, so every scan in it is lost. Stored
 -- as plain tables, 13 to 15 scans were enough. InitDB packs the scans older versions saved.
+--
+-- AHSnapshotPlanData (PlanData.lua, since 0.9.0) is written by the analyzer, not by the game:
+--   { made = <epoch>, seen = <epoch of the newest trade it knows>, free = { weekly = <copper>, quick = <copper> },
+--     items = { [itemID] = { limit = <copper per unit>, units = N, list = <copper or nil>,
+--     hours = <listing time>, pot = "weekly" or "quick", from = <epoch or nil>, to = <epoch or nil> } } }
+-- free is the gold left for each kind of purchase; the list never adds up to more.
+-- from/to: the item is only worth buying in that window. The addon never buys anything.
 --
 -- itemKey is "itemID", or "itemID:<suffix>" for random-suffix gear, e.g. "15216:of the Bear".
 --
@@ -101,7 +110,8 @@ local MAX_TRADES = 2000            -- own trades kept in the game file
 -- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
 local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
 
-local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, maxSnapshots = 30 }
+local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, maxSnapshots = 30 }
+local PLAN_MAX_AGE = 36 * 3600 -- an older plan gives no advice: its limits follow the last days
 
 local db
 local ahOpen = false
@@ -134,6 +144,7 @@ local function FormatDuration(seconds)
   return format("%d:%02d", floor(seconds / 60), seconds % 60)
 end
 
+local ShowBuys       -- defined with the UI below
 local UpdateButton   -- defined with the UI below
 local ScheduleRepeat -- defined after RequestScan
 
@@ -443,6 +454,81 @@ local function BelowVendor(key, bucket)
   return { key = key, units = units, cost = cost, vendor = vendor, dearest = dearest, profit = profit }
 end
 
+---------------------------------------------------------------------------
+-- Buy list
+---------------------------------------------------------------------------
+
+-- The plan's entry for an item, or nil when there is none or the plan is too old to follow.
+local function PlanFor(itemID)
+  local data = AHSnapshotPlanData
+  if type(data) ~= "table" or type(data.items) ~= "table" then return nil end
+  if GetServerTime() - (tonumber(data.made) or 0) > PLAN_MAX_AGE then return nil end
+  local plan = data.items[itemID]
+  return type(plan) == "table" and plan or nil
+end
+
+-- What you bought that the plan does not know of yet: units by item ID, and copper spent in all.
+local function UnseenBuys()
+  local units, spent = {}, 0
+  local seen = max(tonumber(AHSnapshotPlanData.seen) or 0, GetServerTime() - 7 * 86400)
+  for i = #db.trades, 1, -1 do
+    local t, kind, item, quantity, amount = db.trades[i]:match("^%d+|(%d+)|(%a)|([^|]*)|(%d+)|(%d*)")
+    if t and tonumber(t) <= seen then break end
+    if kind == "B" then
+      units[item] = (units[item] or 0) + tonumber(quantity)
+      spent = spent + (tonumber(amount) or 0)
+    end
+  end
+  return units, spent
+end
+
+-- What the market offers at or under the plan's limit: { key, units, cheapest, plan }, or nil.
+local function PlanOffer(key, bucket)
+  local itemID = tonumber(key)            -- plain items only: the plan holds no random suffixes
+  local plan = itemID and PlanFor(itemID)
+  if not plan or not plan.limit or plan.limit <= 0 then return nil end
+  local now = GetServerTime()
+  if (plan.from and now < plan.from) or (plan.to and now >= plan.to) then return nil end
+  local units, cheapest = 0, nil
+  for i = 1, #bucket, 2 do
+    if bucket[i] <= plan.limit then
+      units = units + bucket[i + 1]
+      if not cheapest or bucket[i] < cheapest then cheapest = bucket[i] end
+    end
+  end
+  if units == 0 then return nil end
+  return { key = key, units = units, cheapest = cheapest, plan = plan }
+end
+
+-- Share the plan's free gold over the offers, the furthest under their limits first. Returns the ones
+-- worth buying, each with `wanted` units; together they cost no more than the gold the plan has free.
+local function ShareGold(offers)
+  local list = {}
+  for _, offer in pairs(offers) do list[#list + 1] = offer end
+  if #list == 0 then return list end
+  local bought, spent = UnseenBuys()
+  local free = type(AHSnapshotPlanData.free) == "table" and AHSnapshotPlanData.free or {}
+  local all = (tonumber(free.weekly) or 0) - spent
+  local quick = (tonumber(free.quick) or 0) - spent
+  table.sort(list, function(a, b)
+    local ra, rb = a.cheapest / a.plan.limit, b.cheapest / b.plan.limit
+    if ra ~= rb then return ra < rb end
+    return a.key < b.key
+  end)
+  local out = {}
+  for _, offer in ipairs(list) do
+    local plan = offer.plan
+    local purse = plan.pot == "weekly" and all or math.min(all, quick)
+    offer.wanted = math.min(offer.units, (plan.units or 0) - (bought[offer.key] or 0), floor(purse / plan.limit))
+    if offer.wanted > 0 then
+      all = all - offer.wanted * plan.limit
+      if plan.pot ~= "weekly" then quick = quick - offer.wanted * plan.limit end
+      out[#out + 1] = offer
+    end
+  end
+  return out
+end
+
 -- Every auction of a thin single-unit item as "buyout:band,..." (cheapest first), or nil if the
 -- key doesn't qualify. bucket holds (unit price, 1) pairs in the same order as bands.
 -- The price floor applies to the most expensive auction, so a cheap deal never hides the key.
@@ -543,6 +629,7 @@ local function Finalize(state)
   UpdateButton()
   local out, listings, count, index = {}, {}, 0, 1
   local floors = {}
+  local offers = {}
   local function Step()
     if scan ~= state then return end
     local last = math.min(index + SUMMARY_BATCH - 1, #state.keys)
@@ -552,6 +639,8 @@ local function Finalize(state)
       out[key] = Summarize(bucket)
       listings[key] = EncodeListings(bucket, state.bands[key])
       floors[#floors + 1] = BelowVendor(key, bucket)
+      local fine, offer = pcall(PlanOffer, key, bucket)      -- a damaged plan file must not cost the scan
+      if fine then offers[key] = offer end
       count = count + 1
     end
     index = last + 1
@@ -586,6 +675,8 @@ local function Finalize(state)
     Finish(snapshot, format("Saved snapshot #%d: %d auctions, %d items. Stored on logout or /reload.",
       #db.snapshots + 1, state.auctions, count))
     table.sort(floors, function(a, b) return a.profit > b.profit end)
+    local shown, problem = pcall(ShowBuys, offers, floors)   -- the scan is saved already; never undo that
+    if not shown then Print("Could not show the buy list: " .. tostring(problem)) end
     for i = 1, math.min(3, #floors) do
       local f = floors[i]
       local entry = db.items[f.key]
@@ -990,6 +1081,101 @@ local function EnsureButton()
   UpdateButton()
 end
 
+-- Buy list panel, to the right of the auction house window.
+local BUY_ROWS = 12
+local buyFrame
+
+local function SearchFor(name)
+  -- as if you had typed the name yourself; the layout can differ between clients
+  pcall(function()
+    AuctionHouseFrame:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy)
+    AuctionHouseFrame.SearchBar:SetSearchText(name)
+    AuctionHouseFrame.SearchBar:StartSearch()
+  end)
+end
+
+local function EnsureBuyFrame()
+  if buyFrame or not AuctionHouseFrame then return buyFrame end
+  buyFrame = CreateFrame("Frame", "AHSnapshotBuyList", AuctionHouseFrame, "BasicFrameTemplateWithInset")
+  buyFrame:SetSize(330, 60 + BUY_ROWS * 34)
+  buyFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 8, 0)
+  buyFrame.heading = buyFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  buyFrame.heading:SetPoint("TOP", buyFrame, "TOP", 0, -5)
+  buyFrame.rows = {}
+  for i = 1, BUY_ROWS do
+    local row = CreateFrame("Button", nil, buyFrame)
+    row:SetSize(302, 32)
+    row:SetPoint("TOPLEFT", buyFrame, "TOPLEFT", 14, -30 - (i - 1) * 34)
+    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.text:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.text:SetJustifyH("LEFT")
+    row:SetScript("OnClick", function(self) if self.name then SearchFor(self.name) end end)
+    buyFrame.rows[i] = row
+  end
+  return buyFrame
+end
+
+local function ItemName(key)
+  local entry = db.items[key]
+  return entry and entry.n or ("item " .. key)
+end
+
+-- Report what is worth buying after a scan: in chat, and in the panel while the window is open.
+function ShowBuys(offers, floors)
+  if not db.settings.buyList then
+    if buyFrame then buyFrame:Hide() end
+    return
+  end
+  local list = ShareGold(offers)
+  local lines = {}
+  for i, offer in ipairs(list) do
+    local plan = offer.plan
+    local tail = plan.list and format("list at %s for %d h", Silver(plan.list), plan.hours or 24) or "keep for Tuesday 16:00"
+    if i <= 5 then
+      Print(format("|cff66dd66BUY|r %s: up to %d at %s or less (cheapest %s), then %s.",
+        ItemName(offer.key), offer.wanted, Silver(plan.limit), Silver(offer.cheapest), tail))
+    end
+    lines[#lines + 1] = { name = ItemName(offer.key), text = format("|cff66dd66%s|r\nbuy %d at %s or less, %s",
+      ItemName(offer.key), offer.wanted, Silver(plan.limit), tail) }
+  end
+  if #list > 5 then Print(format("...and %d more on the list next to the auction house.", #list - 5)) end
+  for i = 1, math.min(3, #floors) do
+    local f = floors[i]
+    lines[#lines + 1] = { name = ItemName(f.key), text = format("|cffffd100%s|r\nunder vendor price: %d at %s or less, %.2fg profit",
+      ItemName(f.key), f.units, Silver(f.dearest), f.profit / 10000) }
+  end
+  if not ahOpen or not EnsureBuyFrame() then return end
+  if #lines == 0 then
+    buyFrame:Hide()
+    return
+  end
+  buyFrame.heading:SetText("Worth buying now")
+  for i, row in ipairs(buyFrame.rows) do
+    row.name = lines[i] and lines[i].name
+    row.text:SetText(lines[i] and lines[i].text or "")
+    if lines[i] then row:Show() else row:Hide() end
+  end
+  buyFrame:Show()
+end
+
+-- One line on item tooltips: the plan's limit and list price.
+local function AddTooltipLine(tooltip, itemID)
+  local plan = db and db.settings.buyList and itemID and PlanFor(itemID)
+  if not plan or not tooltip.AddLine then return end
+  local parts = {}
+  if plan.limit then parts[#parts + 1] = "buy at " .. Silver(plan.limit) .. " or less" end
+  if plan.list then parts[#parts + 1] = "list at " .. Silver(plan.list) end
+  if #parts > 0 then tooltip:AddLine("AH plan: " .. table.concat(parts, ", "), 0.4, 0.87, 0.4) end
+end
+
+local function HookTooltips()
+  if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+      pcall(AddTooltipLine, tooltip, data and data.id)
+    end)
+  end
+end
+
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
@@ -1007,6 +1193,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if arg1 == ADDON_NAME then
       InitDB()
       HookTrades()
+      pcall(HookTooltips)
       frame:UnregisterEvent("ADDON_LOADED")
     end
   elseif not db then
@@ -1102,6 +1289,23 @@ SlashCmdList.AHSNAPSHOT = function(input)
     Print("Repeat scans every 15 minutes while the AH is open are " .. (db.settings.repeatScan and "on" or "off")
       .. ((db.settings.repeatScan and not db.settings.autoScan) and " (they need auto-scan on: /ahs auto on)." or "."))
     ScheduleRepeat()
+  elseif cmd == "buys" then
+    if rest == "on" then db.settings.buyList = true
+    elseif rest == "off" then
+      db.settings.buyList = false
+      if buyFrame then buyFrame:Hide() end
+    end
+    local data = AHSnapshotPlanData
+    local count = 0
+    for _ in pairs(type(data) == "table" and data.items or {}) do count = count + 1 end
+    if count == 0 then
+      Print("No buy list on this PC yet. It arrives with the uploader; type /reload after that.")
+    else
+      local age = GetServerTime() - (tonumber(data.made) or 0)
+      Print(format("Buy list is %s: %d items, %s old%s.", db.settings.buyList and "on" or "off", count,
+        age < 7200 and format("%d min", floor(age / 60)) or format("%d h", floor(age / 3600)),
+        age > PLAN_MAX_AGE and " (too old to use: let the uploader run, then /reload)" or ""))
+    end
   elseif cmd == "trades" then
     if rest == "on" then db.settings.trackTrades = true
     elseif rest == "off" then db.settings.trackTrades = false end
@@ -1129,6 +1333,6 @@ SlashCmdList.AHSNAPSHOT = function(input)
       Print(format("This deletes all %d stored snapshots. Type /ahs clear yes to confirm.", #db.snapshots))
     end
   else
-    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | trades [on|off] | max <n> | clear")
+    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | trades [on|off] | buys [on|off] | max <n> | clear")
   end
 end

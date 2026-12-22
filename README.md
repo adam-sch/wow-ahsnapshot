@@ -34,6 +34,7 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 | `/ahs cancel` | abandon the snapshot being recorded |
 | `/ahs auto on\|off` | toggle the automatic scan on AH open |
 | `/ahs repeat on\|off` | while the AH stays open, scan again each time the 15-minute cooldown runs out (default on; needs auto-scan on; one chat line per scan) |
+| `/ahs buys on\|off` | after a scan, show what is on sale at or under your plan's limits (default on); also says how old the list is |
 | `/ahs trades on\|off` | record your own auction house trades (default on); `/ahs trades` shows the latest five |
 | `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1.5 MB there, so move them out with `import`/`push`) |
 | `/ahs clear yes` | delete stored snapshots (import them first!) |
@@ -175,7 +176,7 @@ python ahs.py plan              # what to buy and list now
 python ahs.py plan --gold 300   # budgets scale with the gold you trade with (default 600)
 python ahs.py config --plan-gold 200   # a lasting limit, what you hold included
 python ahs.py plan --at "2026-12-20 09:00" --out plan.txt
-python ahs.py plan --html plan.html   # a page with price charts against the buy limits
+python ahs.py plan --html plan.html   # the dashboard: what to do now, holdings, a week and six weeks of prices
 python ahs.py plan --brief      # only the BUY and LIST lines, short enough for a phone notice
 python ahs.py plan --alert      # for an hourly check: only what became worth doing, once per item and day
 python ahs.py plan --all        # also the parked trades
@@ -200,6 +201,10 @@ python ahs.py config --plan-export on   # every 'import' also writes <shared fol
 The weekly trade rests on four weekends (11-21 to 12-12) on eight houses, with the items taken as a group, not picked for their results: a basket bought by these rules gained in 31 of 32 cases, after the cut and one lost deposit per item. The swing and spike items were chosen and tested on the same single week, so they are on trial and get at most 40% of the gold. Other people may be using the same ideas.
 
 Purchases are cut to the gold that is left after what you hold, best return first.
+
+**Dashboard:** `plan.html` is one self-contained page. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` puts the upload commands for the gaming PCs at its top, ready to copy.
+
+**In the game** (addon 0.9.0 and later): with plan export on, every `import` also publishes the buy limits with the addon (once `push` has published the addon itself). The list shares out the gold the plan has free, so buying all of it stays within it. After a scan, the addon lists what is on sale at or under your limits, in chat and in a panel beside the auction house window; click a row to search for it. Item tooltips show the limit and the list price. `/ahs buys off` hides it. New limits load on `/reload`, and a list older than 36 hours is ignored. The addon never buys anything.
 
 When the addon has recorded your trades, the plan takes what you already hold off the amount to buy, and works out your break-even price from what you paid. Purchases older than 7 days no longer count as held, because units you use yourself leave no record. Trades arrive with the uploads after a `/reload`, so the plan can lag behind what you just did.
 
@@ -272,7 +277,7 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Items load late, bid-only auctions, nonexistent items, and suffix gear are handled.
 - Percentiles match an independent calculation.
 - Purchases, posts and sales are recorded once each, also when the server is slow or a mail is taken twice.
-- Items on sale under their vendor price are reported.
+- Items on sale under their vendor price, or at or under the plan's limits, are reported.
 - Scans saved by older versions are repacked at login into a file the game can load.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.

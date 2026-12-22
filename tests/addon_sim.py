@@ -51,7 +51,11 @@ function FrameMT:UnregisterEvent(e) self.events[e] = nil end
 function FrameMT:SetScript(k, fn) self.scripts[k] = fn end
 function FrameMT:SetSize() end
 function FrameMT:SetPoint() end
-function FrameMT:SetText(t) self.text = t end
+function FrameMT:SetText(t) self.shown_text = t end
+function FrameMT:Show() self.visible = true end
+function FrameMT:Hide() self.visible = false end
+function FrameMT:SetJustifyH() end
+function FrameMT:CreateFontString() return setmetatable({ events = {}, scripts = {} }, FrameMT) end
 function FrameMT:Enable() self.enabled = true end
 function FrameMT:Disable() self.enabled = false end
 function CreateFrame(kind, name, parent)
@@ -585,6 +589,62 @@ def floor_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> l
             ("a few silver under the vendor price is not worth a line", errors2 == 0 and not small)]
 
 
+def buy_list_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> list[tuple[str, bool]]:
+    """What is on sale at or under the plan's limits is shown after a scan, and never when it should not be."""
+    def run(plan: str, bought: int = 0, setup: str = ""):
+        lua, sim = new_runtime()
+        sim.epoch = epoch
+        sim.baseNames = lua.table_from({**base_names, 12820: "Winterfall Firewater"})
+        sim.vendor = lua.table_from(VENDOR)
+        lua.execute(plan.replace("NOW", str(epoch)))
+        lua.execute(setup)
+        if bought:
+            lua.globals().C_AuctionHouse.StartCommoditiesPurchase(12820, bought)
+            lua.globals().C_AuctionHouse.ConfirmCommoditiesPurchase(12820, bought)
+            sim.fire("COMMODITY_PURCHASE_SUCCEEDED")
+        rows = make_auctions(random.Random(seed), False, gear_price)
+        rows += [dict(itemID=12820, name="Winterfall Firewater", quality=1, count=n, buyout=p * n, band=2, key="12820",
+                      link="|cffffffff|Hitem:12820::|h[Winterfall Firewater]|h|r") for n, p in ((30, 13000), (40, 13800), (99, 13801))]
+        sim.auctions = to_lua(lua, rows)
+        sim.loaded = lua.table_from({13926: True, 15216: True, 12359: True})
+        sim.fire("AUCTION_HOUSE_SHOW")
+        sim.run(60)
+        frame = lua.globals().AHSnapshotBuyList
+        return ([x for x in sim.log.values() if "BUY|r" in x], frame if frame and frame.visible else None, lua, sim)
+
+    plan = ("AHSnapshotPlanData = { made = NOW - 3600, seen = NOW - 90000, free = { weekly = 2000000, quick = 1000000 }, "
+            'items = { [12820] = { limit = 13800, units = 50, pot = "quick", list = 16500, hours = 24%s } } }')
+    buys, frame, lua, sim = run(plan % "")
+    checks = [("units at or under the limit are reported, up to the plan's number, with what to list at",
+               len(sim.errors) == 0 and len(buys) == 1 and "Winterfall Firewater: up to 50 at 1g 38s 0c or less (cheapest 1g 30s 0c), "
+               "then list at 1g 65s 0c for 24 h." in buys[0]),
+              ("the panel beside the auction house shows it", frame is not None and "buy 50 at" in frame.rows[1].text.shown_text
+               and frame.rows[2].name is None)]
+    buys, _, _, _ = run(plan % "", bought=35)
+    checks.append(("what you bought since the plan was made comes off the number", len(buys) == 1 and "up to 15 at" in buys[0]))
+    buys, _, _, _ = run((plan % "").replace("quick = 1000000", "quick = 300000"))
+    checks.append(("never more than the plan's free gold", len(buys) == 1 and "up to 21 at" in buys[0]))
+    two = (plan % "").replace("items = {", 'items = { [12359] = { limit = 20000, units = 5, pot = "weekly" },')
+    buys, _, _, _ = run(two)
+    checks.append(("the gold is shared: the better buy first, and the quick trades have a pot of their own",
+                   len(buys) == 2 and "Thorium Bar" in buys[0] and "up to 0" not in "".join(buys)))
+    for label, p in (("a plan over 36 h old gives no advice", (plan % "").replace("NOW - 3600", "NOW - 140000")),
+                     ("before its buying window an item is not shown", plan % ", from = NOW + 5000, to = NOW + 9000"),
+                     ("after its buying window neither", plan % ", from = NOW - 9000, to = NOW - 5000"),
+                     ("nothing under the limit: no line", (plan % "").replace("13800", "12999")),
+                     ("no plan file: no line", "AHSnapshotPlanData = nil"),
+                     ("a damaged plan file breaks nothing", "AHSnapshotPlanData = { items = 5 }"),
+                     ("a damaged entry breaks nothing", "AHSnapshotPlanData = { made = NOW, items = { [12820] = 'x', [12359] = { limit = 'y' } } }")):
+        buys, frame, _, sim = run(p)
+        checks.append((label, not buys and frame is None and len(sim.errors) == 0
+                       and not any("Error while" in x for x in sim.log.values())))
+    _, _, lua, sim = run(plan % "")
+    lua.globals().SlashCmdList.AHSNAPSHOT("buys off")
+    checks.append(("/ahs buys off hides the panel and says how old the list is", not lua.globals().AHSnapshotBuyList.visible
+                   and any("Buy list is off: 1 items, 6" in x for x in sim.log.values())))
+    return checks
+
+
 def trade_checks(epoch: int) -> list[tuple[str, bool]]:
     """The addon records what the player buys, posts and sells, once each, from hooks and events."""
     lua, sim = new_runtime()
@@ -906,6 +966,7 @@ def main() -> None:
     checks.extend(unreadable_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(repeat_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(trade_checks(int(start.timestamp())))
+    checks.extend(buy_list_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(floor_checks(args.seed, base_names, gear_price, int(start.timestamp())))
 
     out = Path(args.out)

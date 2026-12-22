@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import ledger, umbral
 from .plan import (ACTIVE, CUT, TRIAL, WEEKLY_BUY, WEEKLY_SELL, Line, Plan, SPIKE_PEAK_HOURS, _next_slot, _points,
-                   break_even, fee_text, to_list)
+                   break_even, to_list)
 
 HOURLY_DAYS = 8                    # a full week of hourly prices, however late in the day it is
 DAILY_DAYS = 45
@@ -35,9 +36,12 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
                 "limit": None if sells else ln.buy_limit,
                 "list": None if tp.trade.kind == "smelt" and not sells else ln.list_price,
                 "units": ln.units, "held": ln.held, "listed": ln.listed, "cost": ln.unit_cost, "even": break_even(ln),
-                "hours": ln.hours, "fee": fee_text(ln), "toList": to_list(ln), "gain": _gain(ln), "reason": ln.reason,
+                "hours": ln.hours, "deposit": to_list(ln) * ln.deposit, "toList": to_list(ln), "gain": _gain(ln), "reason": ln.reason,
                 "kind": tp.trade.kind, "nextList": tp.next_list, "note": tp.trade.note if ln.action != "SKIP" else ""}
     held = _holdings(conn, at, items)
+    for i in items.values():      # how many of the last 72 hours the cheapest listing was at the list price or above
+        lows = [x for x in i.pop("lows") if x]
+        i["reached"] = [sum(x >= i["list"] for x in lows), len(lows)] if i["list"] and lows else None
     order = sorted(items.values(), key=lambda i: (_ORDER.get(i["action"], 9), (i["now"] or 1e12) / (i["limit"] or 1)))
     buys = [i["name"] for i in order if i["action"] == "BUY"]
     lists = [i["name"] for i in order if i["action"] == "LIST"]
@@ -46,7 +50,7 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
              else "Nothing to buy or list right now")
     results = [ledger.result(conn, k, at) for k in ledger.traded_keys(conn)]
     return {"title": title, "at": at, "through": int(plan.data_through.timestamp()) if plan.data_through else None,
-            "gold": plan.gold, "stock": round(plan.held_g), "trial": TRIAL,
+            "gold": plan.gold, "stock": plan.held_g, "free": max(0.0, plan.gold - plan.held_g), "trial": TRIAL,
             "profit": sum(r.profit for r in results), "fees": sum(r.lost_deposits for r in results),
             "soldUnits": sum(r.matched for r in results),
             "weekend": _next_slot(plan.at, WEEKLY_BUY), "sell": _next_slot(plan.at, WEEKLY_SELL),
@@ -60,9 +64,10 @@ def page_data(conn: sqlite3.Connection, plan: Plan, extras: dict | None = None) 
 def _history(conn: sqlite3.Connection, key: str, at: int) -> dict:
     """The item's market value: by the hour for a week, and by the day for six weeks."""
     hours = [p for p in _points(conn, key, at, HOURLY_DAYS) if p["mkt"]]
-    days = [d for d in umbral.daily(conn, key, house=_HOUSE, since=at - DAILY_DAYS * 86400) if d["mkt"]]
+    today = datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d")     # daily rows are UTC days; this one isn't over
+    days = [d for d in umbral.daily(conn, key, house=_HOUSE, since=at - DAILY_DAYS * 86400) if d["mkt"] and d["day"] < today]
     return {"t": [p["ts"] for p in hours], "p": [p["mkt"] for p in hours],
-            "low": hours[-1]["minp"] if hours else None,
+            "low": hours[-1]["minp"] if hours else None, "lows": [p["minp"] for p in hours if p["ts"] > at - 72 * 3600],
             "d": [d["day"] for d in days], "dp": [d["mkt"] for d in days]}
 
 
@@ -79,7 +84,7 @@ def _holdings(conn: sqlite3.Connection, at: int, items: dict[str, dict]) -> list
             items[key] = history | {
                 "key": key, "name": (name and name[0]) or key, "action": "HOLD", "now": history["low"], "limit": None,
                 "list": None, "units": 0, "held": r.position.units, "listed": r.listed, "cost": r.position.unit_cost,
-                "even": break_even(_as_line(r)), "hours": 24, "fee": "", "toList": 0, "gain": None,
+                "even": break_even(_as_line(r)), "hours": 24, "deposit": 0, "toList": 0, "gain": None,
                 "reason": "not in the plan", "kind": "own", "nextList": "", "note": ""}
         low, cost = items[key]["low"], r.position.unit_cost
         out.append({"key": key, "units": r.position.units, "listed": r.listed, "cost": cost,
@@ -100,7 +105,7 @@ def _trades(conn: sqlite3.Connection, at: int) -> list[dict]:
         "SELECT t.ts, t.kind, COALESCE(i.name, t.key), t.qty, t.amount, t.extra FROM trades t "
         "LEFT JOIN items i ON i.key = t.key WHERE t.ts <= ? ORDER BY t.ts DESC, t.seq DESC LIMIT ?", (at, RECENT_TRADES))
     return [{"ts": ts, "kind": kind, "name": name, "qty": qty,
-             "each": None if amount is None else amount if kind == "P" else amount / qty,
+             "each": None if amount is None else amount if kind == "P" else (amount - (extra or 0)) / qty,
              "total": None if amount is None else amount * qty if kind == "P" else amount - (extra or 0)}
             for ts, kind, name, qty, amount, extra in rows]
 

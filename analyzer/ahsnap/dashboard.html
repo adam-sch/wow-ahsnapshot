@@ -19,14 +19,14 @@ h1,h2,h3{font-family:"Iowan Old Style",Palatino,"Palatino Linotype",Georgia,seri
 h1{font-size:clamp(30px,4.4vw,44px);margin-top:22px}h2{font-size:26px;color:var(--head)}h3{font-size:21px;color:var(--head)}
 header p{margin:8px 0 0;color:#d3dfd0;max-width:80ch}
 button,select{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:6px 14px;cursor:pointer}
-button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--sell);outline-offset:2px}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--sell);outline-offset:2px}header button:focus-visible{outline-color:#fff}button,select{max-width:100%}
 #cmd{background:#0000002e;border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}
 #cmd p{margin:0;font-size:15px;grid-column:1/-1}#cmd code{font:14px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;background:#0000003d;border-radius:8px;padding:9px 12px}
 #cmd button{background:#f3f5ee;color:#1f3a28;border:0;font-weight:600;min-width:104px}
 .tabs{display:flex;flex-wrap:wrap;gap:6px}.tabs button{min-height:40px;padding:4px 14px}
 .tabs [aria-pressed=true]{background:var(--head);color:var(--card);border-color:var(--head)}
 #cmd .tabs{grid-column:1/-1}#cmd .tabs button{background:transparent;color:#f3f5ee;border:1px solid #ffffff59;font-weight:400;min-width:0}#cmd .tabs [aria-pressed=true]{background:#f3f5ee;color:#1f3a28}
-#week{position:relative;height:98px;margin-top:22px;font-size:14px}
+#week i{font-style:normal}@media(max-width:820px){#week i{display:none}}#week{position:relative;height:80px;margin-top:22px;font-size:14px}
 #week>*{position:absolute}#week .day{top:26px;height:26px;border-left:1px solid #ffffff40;padding-left:5px;color:#d3dfd0;line-height:26px}
 #week .track{top:26px;left:0;right:0;height:26px;background:#ffffff14;border-radius:4px}
 #week .slot{top:26px;height:26px;border-radius:4px}#week .buy{background:#8fc49a}#week .sel{background:#cfa9de}
@@ -38,9 +38,10 @@ section>p{margin:4px 0 12px;color:var(--soft);max-width:75ch}
 #stats div{padding:14px 18px;border-left:1px solid var(--line)}#stats div:first-child{border-left:0}
 #stats b{display:block;font-size:27px;line-height:1.2;font-variant-numeric:tabular-nums}#stats span{color:var(--soft);font-size:15px}
 .top{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;justify-content:space-between;margin-bottom:12px}
-#do{display:grid;gap:14px}article{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:8px 28px;padding:18px 20px;border:2px solid var(--price)!important}
-.tag{display:inline-block;background:var(--price);color:light-dark(#fff,#10170f);font:600 14px/1 system-ui,sans-serif;border-radius:4px;padding:5px 8px;margin-bottom:8px}.tag.l{background:var(--sell);color:light-dark(#fff,#1b1022)}
-dl{display:flex;flex-wrap:wrap;gap:6px 24px;margin:10px 0 6px}dt{font-size:14px;color:var(--soft)}dd{margin:0;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+#do{display:grid;gap:14px}article{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:8px 28px;padding:18px 20px;border:2px solid var(--price)!important}article.l{border-color:var(--sell)!important}
+details>article{border:0!important;padding-top:6px}details .tag,details h3{display:none}
+.tag{display:inline-block;background:light-dark(#37804f,#5fa877);color:light-dark(#fff,#10170f);font:600 14px/1 system-ui,sans-serif;border-radius:4px;padding:5px 8px;margin-bottom:8px}.tag.l{background:var(--sell);color:light-dark(#fff,#1b1022)}
+dl{display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 6px}dt{font-size:14px;color:var(--soft)}dd{margin:0;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
 article p,details p{margin:4px 0 0}.soft{color:var(--soft);font-size:15px}.bad{color:var(--bad)}
 figure{margin:0;position:relative}svg{display:block;width:100%;height:220px;touch-action:pan-y}#explore svg{height:300px}
 svg text{font:13px system-ui,sans-serif;fill:var(--soft)}
@@ -49,44 +50,48 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th{f
 th,td{padding:10px 14px;border-top:1px solid var(--line)}tr:first-child th{border-top:0}th:first-child,td:first-child{text-align:left}td:first-child{font-weight:600}
 .row{display:grid;grid-template-columns:minmax(0,3.2fr) minmax(0,3fr) repeat(3,minmax(0,1.2fr)) 110px;gap:2px 16px;align-items:center;padding:8px 18px;font-variant-numeric:tabular-nums}
 .row span{text-align:right}.row .away{text-align:left;color:var(--soft);font-size:15px}.row svg{height:34px;pointer-events:none}
-.cols{color:var(--soft);font-size:14px}.cols span:nth-child(-n+2){text-align:left}
-details{border-top:1px solid var(--line)}summary{cursor:pointer;list-style:none;min-height:48px}summary::-webkit-details-marker{display:none}summary:hover{background:var(--shade)}
+.cols{color:var(--soft);font-size:14px;position:sticky;top:0;z-index:1;background:var(--card);border-radius:12px 12px 0 0}.row .ok{color:light-dark(#2f7546,#5fa877)}.row span:not(.away),.stack td:not(:first-child){white-space:nowrap}summary b::after{content:"\a0›";color:var(--soft);font-weight:400}.cols span:nth-child(-n+2){text-align:left}
+details{border-top:1px solid var(--line)}@media(max-width:680px){.stack tbody tr:first-child{border-top:0!important}}summary{cursor:pointer;list-style:none;min-height:48px}summary::-webkit-details-marker{display:none}summary:hover{background:var(--shade)}
 details>div{padding:4px 18px 16px}
-#explore .card{padding:16px 18px}#typical{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:6px;height:150px}
-#typical div{display:grid;grid-template-rows:1fr 1fr 22px;text-align:center;font-size:14px}#typical i{display:block;border-radius:4px 4px 0 0;background:var(--sell);align-self:end;margin-inline:18%}
-#typical .dn i{align-self:start;border-radius:0 0 4px 4px;background:var(--price)}#typical .dn i{grid-row:2}#typical small{font-size:13px;color:var(--soft)}
+#explore .card{padding:16px 18px}#typical{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:6px;height:180px}
+#typical div{display:grid;grid-template-rows:1fr 1fr auto;text-align:center;font-size:14px}#typical i{display:block;border-radius:4px 4px 0 0;background:var(--sell);align-self:end;margin-inline:18%}
+#typical .dn i{align-self:start;border-radius:0 0 4px 4px;background:var(--price)}#typical .dn i{grid-row:2}#typical small{display:block;font-size:13px;color:var(--soft)}
 #typical em{font-style:normal;grid-row:3}
 .two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:34px 28px}
+@media(max-width:1080px){.two{grid-template-columns:minmax(0,1fr)}}
 footer{padding-block:24px 36px;color:var(--soft);font-size:15px}footer p{max-width:80ch;margin:0 0 8px}a{color:var(--head)}
-@media(max-width:820px){article,.two{grid-template-columns:minmax(0,1fr)}article{padding:16px}#stats{grid-template-columns:repeat(2,minmax(0,1fr))}#stats div:nth-child(3){border-left:0}#stats div:nth-child(n+3){border-top:1px solid var(--line)}
-.row{grid-template-columns:repeat(3,minmax(0,1fr)) 84px;padding-inline:14px}.row b{grid-column:1/4}.row svg{grid-column:4;grid-row:1/3}.row .away{display:none}.row span{text-align:left}.cols{display:none}
+@media(max-width:820px){article,.two{grid-template-columns:minmax(0,1fr)}article{padding:16px}#stats b{font-size:22px;white-space:nowrap}
+.row{grid-template-columns:minmax(0,2.6fr) repeat(3,minmax(0,1fr)) 90px;padding-inline:14px}.row .away,.cols span:nth-child(2){display:none}.none span{display:none}.none .away{display:block;grid-column:2/5}}
+@media(max-width:680px){#stats{grid-template-columns:repeat(2,minmax(0,1fr))}#stats div{padding:10px 14px}#stats div:nth-child(3){border-left:0}#stats div:nth-child(n+3){border-top:1px solid var(--line)}
+.row{grid-template-columns:repeat(3,minmax(0,1fr)) 84px}.row b,.none .away{grid-column:1/4}.row svg{grid-column:4;grid-row:1/3}.row span{text-align:left}.cols span:first-child{display:none}
 .stack thead{display:none}.stack tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px 14px;border-top:1px solid var(--line)}.stack td{border:0;padding:3px 0;text-align:left}.stack td:first-child{grid-column:1/-1}.stack td::before{content:attr(data-l);display:block;font-size:13px;color:var(--soft)}.stack td:first-child::before{content:none}
-#cmd{grid-template-columns:minmax(0,1fr)}#week{font-size:13px}}
+header{padding-block:12px 14px}#cmd{padding:10px}#cmd p{font-size:14px}#cmd .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}#cmd .tabs button{flex:none}#cmd code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cmd button{min-width:84px}h1{margin-top:16px;font-size:26px}}
 </style></head><body>
 <header>
-<div id="cmd"><div class="tabs" id="cmdtabs" role="group" aria-label="Which command"></div><p id="cmdhow"></p><code id="cmdtext"></code><button id="copy">Copy</button></div>
+<div id="cmd"><div class="tabs" id="cmdtabs" role="group" aria-label="Which command"></div><p id="cmdhow"></p><code id="cmdtext"></code><button id="copy" aria-live="polite">Copy</button></div>
 <h1 id="title"></h1><p id="when"></p>
 <div id="week" role="img"></div>
 </header>
 <main>
+<section id="act"><div class="top"><h2>Do now</h2><div class="tabs range" role="group" aria-label="Chart range"></div></div><div id="do"></div></section>
 <div id="stats" class="card"></div>
-<section><div class="top"><h2>Do now</h2><div class="tabs range" role="group" aria-label="Chart range"></div></div><div id="do"></div></section>
-<section id="hold"><h2>What you hold</h2><p>From the trades your addon recorded. "If sold now" is at the cheapest price on the market, after the 5% cut.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>Units<th>Listed<th>Cost each<th>Break even<th>Cheapest now<th>If sold now</tr></thead><tbody></tbody></table></div></section>
-<section id="wk"><h2>Weekend basket</h2><p id="wp"></p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>Up to</span><span>7 days</span></div></div></section>
+<section id="hold"><h2>What you hold</h2><p>From the trades your addon recorded in the last 7 days. "Profit now" is what you would gain at the cheapest price on the market, after the 5% cut.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>Units<th>Listed<th>Cost each<th>Break even<th>Cheapest now<th>Profit now</tr></thead><tbody></tbody></table></div></section>
 <section id="explore"><div class="top"><h2>Price history</h2><div class="tabs range" role="group" aria-label="Chart range"></div></div>
 <div class="card"><label class="soft" for="pick">Item </label><select id="pick"></select><figure id="big" style="margin-top:12px"></figure>
 <h3 style="margin-top:20px">Its usual week</h3><p class="soft" id="typnote" style="margin:4px 0 0"></p><div id="typical"></div></div></section>
-<section id="qk"><h2>Quick trades, waiting for a lower price</h2><p>On trial. At most 40% of your gold goes in these.</p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>List at</span><span>7 days</span></div></div></section>
+<section id="wk"><h2>Weekend basket</h2><p id="wp"></p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>Up to</span><span>7 days</span></div></div></section>
+<section id="qk"><h2>Quick trades, waiting for a lower price</h2><p>On trial. New buys stop when 40% of your gold is in these.</p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>List at</span><span>7 days</span></div></div></section>
 <div class="two"><section id="log"><h2>Your latest trades</h2><p>They arrive after a /reload and an upload.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>When<th>What<th>Units<th>Each<th>Total</tr></thead><tbody></tbody></table></div></section>
 <section id="pcs"><h2>Your PCs</h2><p>When each last sent its scans.</p><div class="table"><table><thead><tr><th>PC and user<th>Last upload<th>Addon</tr></thead><tbody></tbody></table></div></section></div>
 </main>
-<footer><p id="trial"></p><p>Prices are gold per unit, the average of the cheapest 15% of units on the market, unless it says cheapest. A limit is worked out again every hour from the last 3 days. The auction house keeps your deposit on what does not sell or is cancelled; the limits allow for one failed listing.</p>
+<footer><p id="trial"></p><p>Prices are gold per unit, the average of the cheapest 15% of units on the market, unless it says cheapest. A limit is worked out again every hour from the last 3 days. The auction house keeps your deposit on what does not sell or is cancelled; the limits of the quick trades allow for one failed listing.</p>
 <p>Data by <a href="https://umbralmarket.com/forever">Umbral Market</a>. For personal use.</p></footer>
 <script>{
 const D=__DATA__,TZ="America/Los_Angeles",WD=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],id=x=>document.getElementById(x);
 const $=(t,p,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;p&&p.append(e);return e};
 const S=(p,t,o,x)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const k in o)e.setAttribute(k,o[k]);if(x!=null)e.textContent=x;p.append(e);return e};
-const g=(c,sign)=>{const v=c/1e4,a=Math.abs(v),s=a.toFixed(a>=100||!a?0:a<.1?3:2);return(v<0&&+s?"−":sign&&+s?"+":"")+s+" g"};
+const g=(c,sign)=>{const a=Math.round(Math.abs(c)),h=Math.round(a/100),x=a>=99.5e4?Math.round(a/1e4).toLocaleString("en-US")+"g":a>=9950?Math.floor(h/100)+"g"+(h%100?" "+h%100+"s":""):a>=100?Math.floor(a/100)+"s"+(a%100?" "+a%100+"c":""):a+"c";return(c<0&&a?"−":sign&&a?"+":"")+x};
+const cap=c=>g(c>=99.5e4?Math.floor(c/1e4)*1e4:c>=9950?Math.floor(c/100)*100:Math.floor(c)); // a limit is never rounded up
 const F={},f=(ts,o)=>(F[JSON.stringify(o)]??=new Intl.DateTimeFormat("en-US",{timeZone:TZ,hourCycle:"h23",...o})).format(ts*1e3);
 const hm=ts=>f(ts,{weekday:"short",hour:"2-digit",minute:"2-digit"}),hour=ts=>+f(ts,{hour:"2-digit"}),wday=ts=>f(ts,{weekday:"short"});
 const ago=s=>s<90?"just now":s<5400?Math.round(s/60)+" min ago":s<129600?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago",nowS=()=>Date.now()/1e3;
@@ -97,31 +102,35 @@ const by=Object.fromEntries(D.items.map(i=>[i.key,i]));
 {const tabs=id("cmdtabs"),box=id("cmd");if(!D.commands.length)box.hidden=true;
 const show=n=>{const c=D.commands[n];[...tabs.children].forEach((b,i)=>b.setAttribute("aria-pressed",i===n));id("cmdhow").textContent=c.how;id("cmdtext").textContent=c.text;id("copy").textContent="Copy"};
 D.commands.forEach((c,n)=>{$("button",tabs,"",c.name).onclick=()=>show(n)});if(D.commands.length)show(0);
-id("copy").onclick=async()=>{const t=id("cmdtext"),b=id("copy");let ok=false;try{await navigator.clipboard.writeText(t.textContent);ok=true}catch{const r=document.createRange();r.selectNodeContents(t);const s=getSelection();s.removeAllRanges();s.addRange(r);try{ok=document.execCommand("copy")}catch{}}
-b.textContent=ok?"Copied":"Press Ctrl+C";setTimeout(()=>b.textContent="Copy",2500)}}
+id("copy").onclick=async()=>{const t=id("cmdtext"),b=id("copy");let ok=false;try{await Promise.race([navigator.clipboard.writeText(t.textContent),new Promise((_,no)=>setTimeout(no,800))]);ok=true}catch{const r=document.createRange();r.selectNodeContents(t);const s=getSelection();s.removeAllRanges();s.addRange(r);try{ok=document.execCommand("copy")}catch{}}
+b.textContent=ok?"Copied":"Press Ctrl+C";clearTimeout(b.t);b.t=setTimeout(()=>b.textContent="Copy",ok?2500:8000)}}
 
 /* head */
-id("title").textContent=D.title;id("trial").textContent=D.trial;
+id("trial").textContent=D.trial;
 {const w=id("week"),X=(d,h)=>(d*24+h)/168*100,put=(c,l,wd,x)=>{const e=$("div",w,c,x);e.style.left=l+"%";if(wd!=null)e.style.width=wd+"%";return e};put("track",0,100);
 const slots=(o,c)=>{const r=[];for(const d of WD)if(o[d]){const[a,b]=o[d],s=X(WD.indexOf(d),a),e=X(WD.indexOf(d),b),l=r.at(-1);l&&s-l[1]<7?l[1]=e:r.push([s,e])}for(const[a,b]of r)put("slot "+c,a,b-a);return r};
 const b=slots(D.buySlots,"buy"),s=slots(D.sellSlots,"sel");WD.forEach((d,i)=>put("day",X(i,0),100/7,d));
-put("lab",s[0][0],null,"Sell raid supplies");const bl=put("lab",0,null,"Buy raid supplies");bl.style.left="auto";bl.style.right=100-b[0][1]+"%";for(const e of w.querySelectorAll(".day")){const x=parseFloat(e.style.left)+1;if([...b,...s].some(q=>x>q[0]&&x<q[1]))e.style.color="#1d2a20"}
+const first=o=>{const d=WD.find(d=>o[d]);return` ${d} ${o[d][0]}:00`};for(const[q,o,x]of[[s,D.sellSlots,"Sell"],[b,D.buySlots,"Buy"]]){const e=put("lab",q[0][0],null,x);$("i",e,""," raid supplies from");e.append(first(o))}for(const e of w.querySelectorAll(".day")){const x=parseFloat(e.style.left)+1;if([...b,...s].some(q=>x>q[0]&&x<q[1]))e.style.color="#1d2a20"}
 const n=put("now",0),nl=put("nowlab",0,null,"Now");
-const tick=()=>{const t=nowS(),x=X(WD.indexOf(wday(t)),hour(t)+(+f(t,{minute:"2-digit"}))/60),age=D.through?(t-D.through)/3600:0;n.style.left=`calc(${x}% - 1px)`;nl.style.left=`clamp(0px,calc(${x}% - 15px),calc(100% - 34px))`;
-id("when").textContent=`Prices from ${D.through?hm(D.through):"?"} Pacific`+(age>3?`, ${age>48?Math.round(age/24)+" days":Math.round(age)+" hours"} old: check in game before you buy.`:".")+` Next weekend buys: ${D.weekend==="now"?"open now, until Saturday midnight":D.weekend}. Next raid sales: ${D.sell==="now"?"open now, until Thursday 16:00":D.sell}.`};
+const live=(o,t=nowS())=>{const d=WD.indexOf(wday(t)),h=hour(t);for(let n=0;n<8;n++){const k=WD[(d+n)%7],q=o[k];if(q&&(n||h<q[1]))return!n&&h>=q[0]?"now":`${k} ${q[0]}:00`.replace(" 9:"," 09:")}};
+const tick=()=>{D.weekend=live(D.buySlots);D.sell=live(D.sellSlots);const old=nowS()-D.at>3*3600||[D.buySlots,D.sellSlots].some(o=>live(o)!==live(o,D.at));id("title").textContent=(old?"Out of date: ":"")+D.title;document.querySelectorAll("[data-ts]").forEach(e=>e.textContent=ago(nowS()-e.dataset.ts));
+id("wp").textContent=D.weekend==="now"&&old?"Weekend buying is open, but these prices are from before. Reload the page.":D.weekend==="now"?"Open until Saturday midnight. What to buy is under Do now; these are above their limit, blocked or out of gold.":`Don't buy yet: the limits move until ${D.weekend}. Green means under its limit today. "Up to" is the most to buy of one item. You have ${g(D.free*1e4)} free now, more once your stock sells.`;const t=nowS(),x=X(WD.indexOf(wday(t)),hour(t)+(+f(t,{minute:"2-digit"}))/60),age=D.through?(t-D.through)/3600:0;n.style.left=`calc(${x}% - 1px)`;nl.style.left=`clamp(0px,calc(${x}% - 15px),calc(100% - 34px))`;
+id("when").textContent=(D.through?`Prices from ${hm(D.through)} Pacific`+(age>3?`, ${age>48?Math.round(age/24)+" days":Math.round(age)+" hours"} old: check in game first.`:"."):"No prices yet.")+(D.weekend==="now"?" Weekend buying is open until Saturday midnight.":"")+(D.sell==="now"?" Raid sales are open until Thursday 16:00.":"")};
 tick();setInterval(tick,6e4);w.setAttribute("aria-label",`Trading week, Pacific time. Buy raid supplies Friday 16:00 to Saturday midnight. Sell them Tuesday 16:00 to Thursday 16:00.`)}
 
 /* figures */
-{const v=D.holdings.reduce((a,h)=>a+(h.gain||0),0),st=[[g(D.stock*1e4),`in stock, of ${D.gold} g for the plan`],[g(v,1),"if you sold it all now",v<0],[D.soldUnits||D.fees?g(D.profit,1):"none yet","profit from sales of recorded buys",D.profit<0],[g(D.fees),"lost on listings that ran out"]];
+{const v=D.holdings.reduce((a,h)=>a+(h.gain||0),0),st=[[g(D.stock*1e4),`in stock, of ${D.gold} g`],[g(v,1),"profit if sold now",v<0],[D.soldUnits||D.fees?g(D.profit,1):"none yet","profit so far",D.profit<0],[g(D.fees),"lost on deposits"]];
 for(const[a,b,bad]of st){const d=$("div",id("stats"));$("b",d,bad?"bad":"",a);$("span",d,"",b)}}
 
 /* charts */
 let range=store.get("range")==="6w"?"6w":"7d";const charts=[];
-const line=(i,r)=>{if(r==="7d"){const e=D.at,s=e-7*86400;return i.t.map((t,n)=>[t,i.p[n]]).filter(p=>p[0]>=s)}return i.d.map((d,n)=>[Date.parse(d+"T20:00:00Z")/1e3,i.dp[n]])};
+const line=(i,r)=>{if(r==="7d"){const e=D.at,s=e-7*86400;return i.t.map((t,n)=>[t,i.p[n]]).filter(p=>p[0]>=s)}return i.d.map((d,n)=>[Date.parse(d+"T12:00:00Z")/1e3,i.dp[n]])};
+const hi0=i=>Math.max(...i.p.slice(-1),...i.dp.slice(-1),i.list||0,i.limit||0);
 const draw=([i,svg,tip])=>{
- const W=svg.clientWidth,H=svg.clientHeight,L=52,R=W-(i.limit!=null||i.list!=null||i.even!=null?88:10),T=12,B=H-26,P=line(i,range),wk=range==="7d";svg.replaceChildren();tip.style.visibility="hidden";if(!W)return;
+ const W=svg.clientWidth,H=svg.clientHeight,slim=W<520,L=hi0(i)>=1e6?66:slim?44:50,T=12,B=H-26,P=line(i,range),wk=range==="7d";svg.replaceChildren();tip.style.visibility="hidden";if(!W)return;
  if(P.length<2){S(svg,"text",{x:L,y:H/2},"No price history yet.");return}
- const refs=[];if(i.list!=null)refs.push([i.list,"var(--sell)","list "+g(i.list)]);if(i.held&&i.even!=null)refs.push([i.even,"var(--ink)","even "+g(i.even)]);if(i.limit!=null)refs.push([i.limit,"var(--price)","limit "+g(i.limit)]);
+ const refs=[];if(i.list!=null)refs.push([i.list,"var(--sell)","list at "+g(i.list)]);if(i.held&&i.even!=null)refs.push([i.even,"var(--ink)","break even "+g(i.even)]);const lim=i.limit!=null&&i.action!=="LIST";if(lim)refs.push([i.limit,"var(--price)","pay up to "+cap(i.limit)]);
+ const tw=s=>{const e=S(svg,"text",{},s),w=e.getComputedTextLength();e.remove();return w},R=W-(slim||!refs.length?8:14+Math.max(...refs.map(r=>tw(r[2]))));
  const v=P.map(p=>p[1]),so=[...v].sort((a,b)=>a-b),rv=refs.map(r=>r[0]),hi=Math.max(so[Math.floor((so.length-1)*.99)],...rv)*1.06,lo=Math.min(so[0],...rv)*.94;
  const t0=wk?D.at-7*86400:P[0][0],t1=wk?D.at:P.at(-1)[0],x=t=>L+(t-t0)/(t1-t0)*(R-L),y=c=>B-(Math.min(c,hi)-lo)/(hi-lo)*(B-T);
  if(wk){const h0=Math.ceil(t0/3600)*3600,run=(test,fill)=>{let s=null;for(let t=h0;t<=t1+3600;t+=3600){const on=t<=t1&&test(t);if(on&&s==null)s=t;if(!on&&s!=null){S(svg,"rect",{x:x(s),y:T,width:Math.max(0,x(Math.min(t,t1))-x(s)),height:B-T,fill});s=null}}};
@@ -129,47 +138,49 @@ const draw=([i,svg,tip])=>{
   if(i.kind==="weekly"){run(slot(D.buySlots),"var(--zone)");run(slot(D.sellSlots),"var(--sellzone)")}if(i.kind==="spike")run(t=>hour(t)>=D.rush[0]&&hour(t)<D.rush[1],"var(--shade)");
   const mids=[];for(let t=h0;t<=t1;t+=3600)if(hour(t)===0)mids.push(t);
   for(const m of mids)S(svg,"line",{x1:x(m),x2:x(m),y1:T,y2:B,stroke:"var(--line)"});
-  const ed=[t0,...mids,t1];for(let n=0;n<ed.length-1;n++){const a=x(ed[n]),b=x(ed[n+1]),m=(ed[n]+ed[n+1])/2;if(b-a>(W<520?24:46))S(svg,"text",{x:(a+b)/2,y:H-7,"text-anchor":"middle"},W<520?wday(m):wday(m)+" "+f(m,{day:"numeric"}))}}
- else{let last=-99;for(const p of P)if(wday(p[0])==="Mon"){S(svg,"line",{x1:x(p[0]),x2:x(p[0]),y1:T,y2:B,stroke:"var(--line)"});if(x(p[0])-last>58){S(svg,"text",{x:x(p[0]),y:H-7,"text-anchor":"middle"},f(p[0],{month:"short",day:"numeric"}));last=x(p[0])}}}
- for(const k of[0,.5,1]){const c=lo+(hi-lo)*k;S(svg,"text",{x:L-7,y:y(c)+4,"text-anchor":"end"},(c/1e4).toFixed(c<1e3?3:2))}
- if(i.limit!=null&&i.kind!=="weekly")S(svg,"rect",{x:L,y:y(i.limit),width:R-L,height:B-y(i.limit),fill:"var(--zone)"});
+  const ed=[t0,...mids,t1];const long=(R-L)/7>tw("Wed 20")+8;let end=0;for(let n=0;n<ed.length-1;n++){const a=x(ed[n]),b=x(ed[n+1]),m=(ed[n]+ed[n+1])/2,s=wday(m)+(long?" "+f(m,{day:"numeric"}):""),w=tw(s),c=Math.min((a+b)/2,W-w/2);if((n||b-a>w)&&c-w/2>end+3){S(svg,"text",{x:c,y:H-7,"text-anchor":"middle"},s);end=c+w/2}}}
+ else{let last=-99;for(const p of P)if(wday(p[0])==="Mon"){S(svg,"line",{x1:x(p[0]),x2:x(p[0]),y1:T,y2:B,stroke:"var(--line)"});if(x(p[0])-last>58&&x(p[0])+tw("Dec 28")/2<=W){S(svg,"text",{x:x(p[0]),y:H-7,"text-anchor":"middle"},f(p[0],{month:"short",day:"numeric"}));last=x(p[0])}}}
+ const raw=(hi-lo)/4,mg=10**Math.floor(Math.log10(raw)),st=[1,2,5,10].map(k=>k*mg).find(s=>s>=raw),dp=Math.max(0,-Math.floor(Math.log10(st/1e4)+1e-9)),ax=c=>c>=1e4?+(c/1e4).toFixed(dp)+"g":hi>=300?+(c/100).toFixed(1)+"s":Math.round(c)+"c";for(let c=Math.ceil(lo/st)*st;c<=hi;c+=st){S(svg,"line",{x1:L,x2:R,y1:y(c),y2:y(c),stroke:"var(--line)","stroke-width":.6});S(svg,"text",{x:L-7,y:y(c)+4,"text-anchor":"end"},ax(c))}
+ if(lim&&i.kind!=="weekly")S(svg,"rect",{x:L,y:y(i.limit),width:R-L,height:B-y(i.limit),fill:"var(--zone)"});
  for(const[c,col]of refs)S(svg,"line",{x1:L,x2:R,y1:y(c),y2:y(c),stroke:col,"stroke-width":1.5,"stroke-dasharray":"5 4"});
  let d="",pr=null;for(const p of P){d+=(pr==null||p[0]-pr>(wk?4*3600:2.5*86400)?"M":"L")+x(p[0]).toFixed(1)+" "+y(p[1]).toFixed(1);pr=p[0]}
  S(svg,"path",{d,fill:"none",stroke:"var(--price)","stroke-width":2,"stroke-linejoin":"round"});const e=P.at(-1);S(svg,"circle",{cx:x(e[0]),cy:y(e[1]),r:4.5,fill:"var(--price)",stroke:"var(--card)","stroke-width":2});
- const lab=refs.map(r=>[y(r[0])+4,r[2]]).sort((a,b)=>a[0]-b[0]);for(let n=1;n<lab.length;n++)lab[n][0]=Math.max(lab[n][0],lab[n-1][0]+15);const over=lab.length?lab.at(-1)[0]-B:0;for(const l of lab)S(svg,"text",{x:R+8,y:l[0]-Math.max(0,over),style:"fill:var(--ink)"},l[1]);
+ const lab=refs.map(r=>[y(r[0])+4,r[2]]).sort((a,b)=>a[0]-b[0]);for(let n=1;n<lab.length;n++)lab[n][0]=Math.max(lab[n][0],lab[n-1][0]+15);const over=lab.length?lab.at(-1)[0]-B:0;for(const l of lab)S(svg,"text",{x:slim?L+4:R+8,y:l[0]-Math.max(0,over)-(slim?9:0),style:"fill:var(--ink);paint-order:stroke;stroke:var(--card);stroke-width:4px"},l[1]);
  const c=S(svg,"line",{y1:T,y2:B,stroke:"var(--ink)",visibility:"hidden"});
  svg.onpointermove=ev=>{const m=ev.clientX-svg.getBoundingClientRect().left,p=P.reduce((a,b)=>Math.abs(x(b[0])-m)<Math.abs(x(a[0])-m)?b:a),q=x(p[0]);c.setAttribute("x1",q);c.setAttribute("x2",q);c.setAttribute("visibility","visible");
   tip.textContent=(wk?hm(p[0]):f(p[0],{weekday:"short",month:"short",day:"numeric"}))+"  "+g(p[1]);tip.style.visibility="visible";tip.style.left=Math.max(0,Math.min(W-tip.offsetWidth,q-tip.offsetWidth/2))+"px"};
- svg.onpointerleave=()=>{c.setAttribute("visibility","hidden");tip.style.visibility="hidden"}};
+ svg.onpointerdown=svg.onpointermove;svg.onpointerleave=ev=>{if(ev.pointerType==="touch")return;c.setAttribute("visibility","hidden");tip.style.visibility="hidden"}};
 const ro=new ResizeObserver(es=>es.forEach(e=>{const c=charts.find(c=>c[1]===e.target);c&&draw(c)}));
 const chart=(i,fig)=>{const svg=S(fig,"svg",{role:"img","aria-label":`${i.name}: price history`}),c=[i,svg,$("div",fig,"tip")];charts.push(c);ro.observe(svg);return c};
-const spark=(i,p)=>{const P=line(i,"7d"),s=S(p,"svg",{viewBox:"0 0 110 34",preserveAspectRatio:"none","aria-hidden":"true"});if(P.length<2)return;const v=P.map(q=>q[1]),a=Math.min(...v),b=Math.max(...v),t0=D.at-7*86400;
- S(s,"path",{d:P.map((q,n)=>(n?"L":"M")+((q[0]-t0)/(7*86400)*108+1).toFixed(1)+" "+(31-(q[1]-a)/(b-a||1)*28).toFixed(1)).join(""),fill:"none",stroke:"var(--price)","stroke-width":1.5,"vector-effect":"non-scaling-stroke"})};
+const spark=(i,p)=>{const P=line(i,"7d"),s=S(p,"svg",{viewBox:"0 0 110 34",preserveAspectRatio:"none","aria-hidden":"true"});if(P.length<2)return;const v=P.map(q=>q[1]),a=Math.min(...v),b=Math.max(...v),t0=Math.min(P[0][0],D.at-86400);
+ S(s,"path",{d:P.map((q,n)=>(n?"L":"M")+((q[0]-t0)/(D.at-t0)*106+1).toFixed(1)+" "+(31-(q[1]-a)/(b-a||1)*28).toFixed(1)).join(""),fill:"none",stroke:"var(--price)","stroke-width":1.5,"vector-effect":"non-scaling-stroke"})};
 document.querySelectorAll(".range").forEach(r=>{for(const[k,n]of[["7d","7 days"],["6w","6 weeks"]]){const b=$("button",r,"",n);b.dataset.k=k;b.onclick=()=>{range=k;store.set("range",k);mark();charts.forEach(draw)}}});
 const mark=()=>document.querySelectorAll(".range button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===range));mark();
 
 /* do now */
 const acts=D.items.filter(i=>i.action==="BUY"||i.action==="LIST");
-for(const i of acts){const a=$("article",id("do"),"card"),l=$("div",a),buy=i.action==="BUY";$("div",l,"tag"+(buy?"":" l"),buy?`Buy up to ${i.units}`:`List ${i.toList}`);$("h3",l,"",i.name);
- const dl=$("dl",l),kv=(k,v)=>{const d=$("div",dl);$("dt",d,"",k);$("dd",d,"",v)};if(i.now!=null)kv("Now",g(i.now));if(buy)kv("Pay at most",g(i.limit));if(i.list!=null)kv("List at",g(i.list));
- if(buy)$("p",l,"",`Costs about ${g(i.units*i.now)}.`+(i.gain?` Makes about ${g(i.gain)} if it all sells.`:""));
- if(i.held)$("p",l,"",`You hold ${i.held}`+(i.listed?`, ${i.listed} listed`:"")+(i.cost?`. They cost ${g(i.cost)} each; you break even at ${g(i.even)}.`:".")+(!buy&&i.gain>0?` Makes about ${g(i.gain)} if it all sells.`:""));
- if(i.kind==="weekly"&&buy)$("p",l,"","Keep it, then list it from Tuesday 16:00.");else if(i.list!=null)$("p",l,"",`List ${buy||i.kind!=="spike"?"straight away":"now"} for ${i.hours} hours.`);
- if(i.fee)$("p",l,"soft",i.fee[0].toUpperCase()+i.fee.slice(1)+".");chart(i,$("figure",a))}
-if(!acts.length)$("p",id("do"),"card","Nothing is under its limit and nothing of yours needs listing.").style.padding="18px";
+const many=acts.length>4,buys=acts.filter(i=>i.action==="BUY"),host=many?$("div",id("do"),"table list"):id("do");if(!acts.length)id("act").querySelector(".range").hidden=true;
+if(many){if(buys.length)$("p",id("do"),"soft",`${buys.length} buys, about ${g(buys.reduce((a,i)=>a+i.units*i.now,0))} in all. Open a row for its chart.`).style.margin="0";id("do").prepend(id("do").lastChild);
+ const h=$("div",host,"row cols");for(const x of["Item","Against its limit","Now",buys.length===acts.length?"Buy at":"At","Do","7 days"])$("span",h,"",x)}
+for(const i of acts){const buy=i.action==="BUY";let box=host;if(many){box=$("details",host);const m=$("summary",box,"row");$("b",m,"",i.name);$("span",m,"away",buy?Math.round((1-i.now/i.limit)*100)+"% under":"");$("span",m,"",i.now==null?"–":cap(i.now));$("span",m,"",buy?cap(i.limit):g(i.list));$("span",m,"",buy?"Buy "+i.units:"List "+i.toList);spark(i,m)}
+ const a=$("article",box,many?"":"card"+(buy?"":" l")),l=$("div",a);$("div",l,"tag"+(buy?"":" l"),buy?`Buy up to ${i.units}`:`List ${i.toList}`);$("h3",l,"",i.name);
+ const dl=$("dl",l),kv=(k,v)=>{const d=$("div",dl);$("dt",d,"",k);$("dd",d,"",v)};if(i.now!=null)kv("Now",cap(i.now));if(buy)kv("Pay at most",cap(i.limit));if(i.list!=null)kv("List at",g(i.list));
+ if(i.held&&i.even)kv("Break even",g(i.even));if(buy)kv("Costs",g(i.units*i.now));if(i.gain>0)kv("Profit if sold",g(i.gain,1));
+ $("p",l,"",(i.held?`You hold ${i.held}${i.listed?`, ${i.listed} listed`:""}. `:"")+(i.kind==="weekly"&&buy?"Keep it, then list it from Tuesday 16:00.":i.list!=null?i.kind==="spike"&&i.nextList!=="now"?`List it from ${i.nextList}, for ${i.hours} hours.`:`List ${buy?"straight away":"now"} for ${i.hours} hours.`:"")+(i.reached?` The cheapest listing was at that price or above in ${i.reached[0]} of the last ${i.reached[1]} hours.`:""));
+ $("p",l,"soft",i.deposit<100?"The deposit is next to nothing.":`Deposit about ${g(i.deposit)}, lost on what does not sell.`);chart(i,$("figure",a))}
+if(!acts.length)$("p",id("do"),"card",D.through?"Nothing to buy or list right now.":"No prices yet.").style.padding="18px";
 
 /* holdings */
 const cells=(tr,v)=>v.forEach(([l,x,c])=>{const t=$("td",tr,c||"",x);t.dataset.l=l});
 if(!D.holdings.length)id("hold").hidden=true;
-for(const h of D.holdings)cells($("tr",id("hold").querySelector("tbody")),[["Item",by[h.key].name],["Units",h.units],["Listed",h.listed||"–"],["Cost each",h.cost?g(h.cost):"?"],["Break even",h.even?g(h.even):"?"],["Cheapest now",h.low?g(h.low):"?"],["If sold now",h.gain==null?"?":g(h.gain,1),h.gain<0?"bad":""]]);
+for(const h of D.holdings)cells($("tr",id("hold").querySelector("tbody")),[["Item",by[h.key].name],["Units",h.units],["Listed",h.listed||"–"],["Cost each",h.cost?g(h.cost):"?"],["Break even",h.even?g(h.even):"?"],["Cheapest now",h.low?g(h.low):"?"],["Profit now",h.gain==null?"?":g(h.gain,1),h.gain<0?"bad":""]]);
 
 /* watch lists */
-const rows=(sec,L,last)=>{const box=id(sec).querySelector(".list");if(!L.length)id(sec).hidden=true;for(const i of L){const d=$("details",box),m=$("summary",d,"row");$("b",m,"",i.name);const o=i.limit&&i.now?i.now/i.limit-1:null;
- $("span",m,"away",o==null?i.reason:o>0?Math.max(1,Math.round(o*100))+"% above":i.reason.startsWith("too")||i.reason.startsWith("under")?i.reason:o>-.005?"at its limit":Math.round(-o*100)+"% under");for(const v of[i.now,i.limit])$("span",m,"",v==null?"–":g(v));$("span",m,"",last(i));spark(i,m);
+const rows=(sec,L,last)=>{const box=id(sec).querySelector(".list");if(!L.length)id(sec).hidden=true;for(const i of L){const d=$("details",box),o=i.limit&&i.now?i.now/i.limit-1:null,no=/^(too|under)/.test(i.reason),m=$("summary",d,"row"+(o==null||no?" none":""));$("b",m,"",i.name);
+ $("span",m,"away",o==null?i.reason.replace(/ \(.*/,""):o>0?Math.max(1,Math.round(o*100))+"% above":i.reason.startsWith("too")||i.reason.startsWith("under")?i.reason:o>-.005?"at its limit":Math.round(-o*100)+"% under");$("span",m,o!=null&&o<=0&&!no?"ok":"",i.now==null?"–":cap(i.now));$("span",m,"",i.limit==null?"–":cap(i.limit));$("span",m,"",last(i));spark(i,m);
  const n=$("div",d);if(i.note)$("p",n,"soft",i.note[0].toUpperCase()+i.note.slice(1)+".");d.addEventListener("toggle",()=>{if(d.open&&!d.dataset.c){d.dataset.c=1;chart(i,$("figure",n))}})}};
 const idle=D.items.filter(i=>!acts.includes(i)&&i.kind!=="own"&&!i.held);
 rows("wk",idle.filter(i=>i.kind==="weekly"),i=>i.units||"–");rows("qk",idle.filter(i=>i.kind!=="weekly"),i=>i.list==null?"–":g(i.list));
-id("wp").textContent=D.weekend==="now"?"Open now, until Saturday midnight. Buy a mix, keep it, and list it from Tuesday 16:00 to Thursday 16:00.":`Raid supplies are cheapest from ${D.weekend} to Saturday midnight and dearest from Tuesday 16:00 to Thursday 16:00. Don't buy yet: the limits keep moving until then.`;
 
 /* price explorer */
 {const pick=id("pick"),L=[...D.items].filter(i=>i.t.length>1||i.d.length>1).sort((a,b)=>a.name.localeCompare(b.name));for(const i of L){const o=$("option",pick,"",i.name);o.value=i.key}
@@ -177,17 +188,19 @@ const c=L.length?chart(L[0],id("big")):null;
 const typical=i=>{const box=id("typical");box.replaceChildren();const m=Object.fromEntries(i.d.map((d,n)=>[d,i.dp[n]])),sum=WD.map(()=>[0,0]),day=(d,n)=>new Date(Date.parse(d)+n*864e5).toISOString().slice(0,10),end=i.d.at(-1);
  for(const d of i.d){const w=[-3,-2,-1,0,1,2,3].map(n=>m[day(d,n)]);if(w.some(v=>v==null))continue;const a=w.reduce((x,y)=>x+y)/7,k=.5**((Date.parse(end)-Date.parse(d))/6048e5),q=sum[(new Date(d).getUTCDay()+6)%7];q[0]+=k*(m[d]/a-1);q[1]+=k}
  const r=sum.map(q=>q[1]?q[0]/q[1]:null),mx=Math.max(.05,...r.map(v=>Math.abs(v||0)));
- id("typnote").textContent=r.every(v=>v==null)?"Not enough days of prices yet.":"Its price each day against that week's average, over six weeks. Recent weeks count more. Each day runs from 16:00 the day before to 16:00.";
+ id("typnote").textContent=r.every(v=>v==null)?"Not enough days of prices yet.":"Each day (16:00 to 16:00) against that week's average, over six weeks. Recent weeks count more. Purple is dearer, green is cheaper.";
  if(r.some(v=>v!=null))r.forEach((v,n)=>{const e=$("div",box,v<0?"dn":"");const b=$("i",e);b.style.height=Math.abs(v||0)/mx*100+"%";const t=$("em",e,"",WD[n]+" ");$("small",t,"",v==null?"–":(v>=0?"+":"−")+Math.abs(v*100).toFixed(0)+"%")})};
 const go=k=>{const i=by[k];if(!i||!c)return;pick.value=k;c[0]=i;c[1].setAttribute("aria-label",i.name+": price history");draw(c);typical(i);store.set("item",k)};
 pick.onchange=()=>go(pick.value);if(c){const s=store.get("item");go(L.some(i=>i.key===s)?s:(D.holdings[0]?.key&&L.some(i=>i.key===D.holdings[0].key)?D.holdings[0].key:L[0].key))}else id("explore").hidden=true}
 
 /* trades and PCs */
 if(!D.trades.length)id("log").hidden=true;
-for(const t of D.trades)cells($("tr",id("log").querySelector("tbody")),[["Item",t.name],["When",hm(t.ts)],["What",{B:"bought",P:"listed",S:"sold"}[t.kind]],["Units",t.qty],["Each",t.each==null?"?":g(t.each)],["Total",t.total==null?"?":g(t.total)]]);
+for(const t of D.trades.slice(0,6))cells($("tr",id("log").querySelector("tbody")),[["Item",t.name],["When",hm(t.ts)],["What",{B:"bought",P:"listed",S:"sold"}[t.kind]],["Units",t.qty],["Each",t.each==null?"?":g(t.each)],["Total",t.total==null?"?":g(t.total)]]);
 if(!D.pcs.length)id("pcs").hidden=true;
-for(const p of D.pcs){const r=$("tr",id("pcs").querySelector("tbody"));$("td",r,"",p.name);$("td",r,"",p.last?ago(nowS()-p.last):"needs first-time setup");$("td",r,p.ok?"":"bad",p.addon?p.addon+(p.ok?"":" (old)"):"?")}
+for(const p of D.pcs){const r=$("tr",id("pcs").querySelector("tbody"));$("td",r,"",p.name);{const u=$("td",r,"",p.last?ago(nowS()-p.last):"needs first-time setup");if(p.last)u.dataset.ts=p.last}$("td",r,p.ok?"":"bad",p.addon?p.addon+(p.ok?"":" (old)"):"?")}
 
 /* the hub's own copy is rewritten every hour */
-if(location.protocol!=="https:"&&location.hostname!=="claude.ai")setInterval(()=>{if(document.visibilityState==="visible"&&!document.querySelector("details[open]"))location.reload()},6e5);
+if(/^(file|http):$/.test(location.protocol))setInterval(async()=>{if(document.visibilityState!=="visible"||document.querySelector("details[open]"))return;
+ if(location.protocol==="http:"){try{if((await fetch(location.href,{method:"HEAD",cache:"no-store"})).ok)location.reload()}catch{}return}
+ const e=document.createElement("script");e.src=location.href.split(/[?#]/)[0]+"?"+Date.now();e.onload=()=>location.reload();e.onerror=()=>e.remove();document.head.append(e)},6e5);
 }</script></body></html>

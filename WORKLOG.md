@@ -3,6 +3,14 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-21 (late): dashboard, in-game buy list, addon 0.9.0
+
+- **Dashboard** (`analyzer/ahsnap/dashboard.html` and `plan_html.py`): upload commands to copy, the trading week, what to do now, holdings, price history of every plan item (8 days by the hour, 6 weeks by the day, usual week), the weekend basket, latest trades and each PC's last upload. Prices are written as in the game (10s 66c), limits rounded down.
+  - Three reviews (numbers, design, breakage) are worked in. Notable: a Dark Rune bought at night is no longer "list straight away"; an old copy says so in its title; holdings outside the plan count as gold in use.
+  - `config --share-windows` sets the path for the commands.
+- **Buy list in the game:** each `import` writes `PlanData.lua` (limits, amounts, buying window) and publishes it with the addon. The uploader needed no change. After a scan the addon compares every auction with the limits: chat lines, a panel beside the window, tooltips. Tested in the simulator only; check the panel and the click-to-search in game.
+- `ahs.py status` allows a PC 2 hours before it calls it behind, since the buy list is published every hour.
+
 ## 2026-12-21 (night): weekly raid consumables, vendor-price alert, addon 0.8.0
 
 - **Weekly pattern** (daily prices of 8 houses, 11-10 to 12-21, after the 5% cut and one lost deposit per item; days are UTC, so "Saturday" is Friday 16:00 to Saturday 16:00 Pacific):

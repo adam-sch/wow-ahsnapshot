@@ -166,6 +166,15 @@ def _export_plan(conn, folder: Path) -> None:
         print(f"Warning: trading plan not written to {target} ({exc})")
         return
     print(f"Trading plan written to {target} and {target.with_suffix('.html').name}")
+    if not (folder / sync.DIST_DIR / sync.MANIFEST).is_file():      # nothing published yet: push does that first
+        return
+    try:       # the PCs get the buy list with the addon
+        data = plan.game_file(p, conn.execute("SELECT COALESCE(MAX(ts), 0) FROM trades").fetchone()[0])
+    except Exception as exc:
+        print(f"Warning: no buy list for the addon ({exc})")
+        return
+    _publish_dist(folder, data)
+    _install_local_addon(data)
 
 
 def _report_fetch(results) -> None:
@@ -231,24 +240,26 @@ def cmd_fetch(args, conn):
     print(umbral.CREDIT)
 
 
-def _publish_dist(folder: Path) -> None:
+def _publish_dist(folder: Path, plan_data: bytes | None = None) -> None:
     """Keep <folder>/dist (addon + uploader for the gaming PCs) in step with this checkout."""
     try:
-        r = sync.publish_dist(folder)
+        r = sync.publish_dist(folder, plan_data=plan_data)
     except (OSError, ValueError) as exc:   # never let it stop the snapshot push
         print(f"{folder / sync.DIST_DIR}\n  could not update: {exc}")
         return
     if r.skipped:
         print(f"{r.folder}\n  not updated: {r.skipped}")
+    elif r.manifest_written and r.written == [sync.PLAN_DATA]:
+        print(f"{r.folder}\n  published a new buy list for the addon")
     elif r.manifest_written:
         print(f"{r.folder}\n  published addon {r.version} and uploader from {r.source}"
               f" ({len(r.written)} files changed, {len(r.removed)} removed)")
 
 
-def _install_local_addon() -> None:
+def _install_local_addon(plan_data: bytes | None = None) -> None:
     """Update the addon in this PC's own game install (the PC running push has no uploader)."""
     try:
-        results = sync.install_local_addon()
+        results = sync.install_local_addon(plan_data=plan_data)
     except (OSError, ValueError) as exc:
         print(f"Local addon not updated: {exc}")
         return
@@ -269,8 +280,10 @@ def cmd_push(args, conn):
     if problem:
         sys.exit(f"Shared folder not reachable: {folder}\n  {problem}")
     if not args.no_dist:
+        published = folder / sync.DIST_DIR / sync.PLAN_DATA
+        data = published.read_bytes() if published.is_file() else None
         _publish_dist(folder)
-        _install_local_addon()
+        _install_local_addon(data)
     if args.from_db:
         r = sync.push_database(conn, folder)
         print(f"{args.db}\n  {r.written} snapshots copied to {folder}, {r.already_there} were already there")
@@ -298,7 +311,7 @@ def _page_extras(folder: Path | None) -> dict:
         extras["commands"] = [
             {"name": "Send my scans", "text": run,
              "how": "In game, type /reload. Then paste this in PowerShell (a normal window, not as administrator)."},
-            {"name": "First time on a PC or Windows user", "text": run + " -Install",
+            {"name": "First time on this PC", "text": run + " -Install",
              "how": "Once for each Windows user. It uploads every 30 minutes from then on and keeps the addon up to date."},
             {"name": "Reload the game", "text": "/reload", "how": "Paste in the game's chat, so it writes your scans and trades to disk."}]
     if folder and not sync.folder_problem(folder):

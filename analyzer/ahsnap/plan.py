@@ -207,7 +207,10 @@ class Plan:
     at: datetime                   # local Pacific time the plan is for
     data_through: datetime | None
     gold: float
-    held_g: float = 0.0            # gold in what you hold, from your recorded trades
+    held_g: float = 0.0            # gold in what you hold and its deposits, from your recorded trades
+    other_g: float = 0.0           # the part of it in items outside the plan
+    free_g: float = 0.0            # gold left for purchases before any the plan suggests now
+    quick_g: float = 0.0           # the part of it the quick trades may use
     trades: list[TradePlan] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)   # keys with too little data
 
@@ -326,6 +329,11 @@ def make_plan(conn: sqlite3.Connection, at: datetime | None = None, gold: float 
             if line.stale_hours is not None:
                 newest = max(newest, at_ts - int(line.stale_hours * 3600))
     plan.data_through = _local(newest) if newest else None
+    # gold in things outside the plan is not free either
+    shown = {ln.key for tp in plan.trades for ln in tp.lines}
+    for key in ledger.traded_keys(conn, at_ts - ledger.MAX_AGE * 86400):
+        if key not in shown:
+            plan.other_g += ledger.result(conn, key, at_ts).position.cost / 10000
     _share_gold(plan)
     return plan
 
@@ -357,9 +365,10 @@ def _share_gold(plan: Plan) -> None:
     weekly = {ln.key for tp in plan.trades if tp.trade.kind == "weekly" for ln in tp.lines}
     held = {ln.key: ln.held * ((ln.unit_cost or 0) + ln.deposit) / 10000
             for ln in lines if ores.get(ln.key) not in own}
-    plan.held_g = sum(held.values())
+    plan.held_g = sum(held.values()) + plan.other_g
     left = max(0.0, plan.gold - plan.held_g) * 10000
     quick = max(0.0, plan.gold * QUICK_SHARE - sum(v for k, v in held.items() if k not in weekly)) * 10000
+    plan.free_g, plan.quick_g = left / 10000, min(left, quick) / 10000
     weekly_lines = {id(ln) for tp in plan.trades if tp.trade.kind == "weekly" for ln in tp.lines}
     buys = [ln for ln in lines if ln.action == "BUY" and ln.now_price]
     # the weekly trade first (it has the best record), its items by how far they are under their limit
@@ -387,7 +396,7 @@ def _latest(points) -> dict | None:
 
 
 def _stale(p, at_ts) -> float | None:
-    return None if p is None else round((at_ts - p["ts"]) / 3600, 1)
+    return None if p is None else round((at_ts - p["ts"]) / 3600, 3)
 
 
 def _single(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, plan: Plan) -> Line:
@@ -475,7 +484,9 @@ def _weekly(conn, item: Item, at: datetime, at_ts: int, plan: Plan) -> Line:
     cap = min(cap, int(SWING_SHARE * (cur["qty"] or 0)))
     # at least one of the dear flasks, however small the budget
     line.units = max(0, min(cap, max(1, _units(limit, plan.gold * WEEKLY_ITEM_SHARE, cap))) - line.held)
-    if _in_slot(at, WEEKLY_SELL) and line.held:
+    if _in_slot(at, WEEKLY_SELL) and line.held and _too_old(line):
+        line.action, line.reason = "WAIT", f"prices are {line.stale_hours:.0f} h old: run fetch, then check again"
+    elif _in_slot(at, WEEKLY_SELL) and line.held:
         even = break_even(line) or 0
         line.list_price = int(max((cur["minp"] or price) - 1, even * 1.02))
         unlisted = line.held - line.listed
@@ -613,7 +624,8 @@ def _too_old(line: Line) -> bool:
 
 
 def _g(copper) -> str:
-    return "-" if copper is None else f"{copper / 10000:.2f}g"
+    """Gold, with a third decimal under 1 g, so a rounded limit is never a silver too high."""
+    return "-" if copper is None else f"{copper / 10000:.{3 if 0 < abs(copper) < 9995 else 2}f}g"
 
 
 ROUTINE = (
@@ -754,6 +766,47 @@ def new_alerts(conn: sqlite3.Connection, plan: Plan) -> str:
         conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                          [(f"plan_alert|{i}", day) for i, _ in fresh])
     return "\n".join([f"AH {plan.at:%a %H:%M}"] + [text for _, text in fresh]) if fresh else ""
+
+
+def _next_window(at: datetime, slots: dict) -> tuple[int, int] | None:
+    """(start, end) of the current or next run of hours in `slots`, as unix seconds. Slots that are only
+    a night apart (Friday evening, Saturday from the morning) are one run."""
+    base = at.replace(minute=0, second=0, microsecond=0)
+    hours = [base + timedelta(hours=h) for h in range(-48, 9 * 24)]
+    runs: list[list[datetime]] = []
+    for t in (t for t in hours if _in_slot(t, slots)):
+        if runs and t - runs[-1][1] <= timedelta(hours=12):
+            runs[-1][1] = t
+        else:
+            runs.append([t, t])
+    for start, end in runs:
+        if end + timedelta(hours=1) > at:
+            return int(start.timestamp()), int((end + timedelta(hours=1)).timestamp())
+    return None
+
+
+def game_file(plan: Plan, seen: int = 0) -> bytes:
+    """PlanData.lua for the addon: the buy limits it compares each scan with. Numbers only.
+    `seen` is the time of the newest trade the plan knows of: the addon takes off what you bought since."""
+    window = _next_window(plan.at, WEEKLY_BUY)
+    rows = []
+    for tp in plan.trades:
+        for ln in tp.lines:
+            weekly = tp.trade.kind == "weekly"
+            purse = plan.free_g if weekly else plan.quick_g
+            each = (ln.buy_limit or 0) + ln.deposit
+            units = min(ln.units, int(purse * 10000 // each)) if each else 0
+            fields = [f"limit = {ln.buy_limit}", f"units = {units}", f'pot = "{"weekly" if weekly else "quick"}"'] if ln.buy_limit and units > 0 else []
+            if ln.list_price and not weekly:
+                fields += [f"list = {ln.list_price}", f"hours = {ln.hours}"]
+            if weekly and window and fields:
+                fields += [f"from = {window[0]}", f"to = {window[1]}"]
+            if fields and ln.key.isdigit():
+                rows.append(f"[{ln.key}] = {{ {', '.join(fields)} }},")
+    lines = ["-- Written by ahs.py; do not edit. Buy limits from the plan, in copper per unit.",
+             "AHSnapshotPlanData = {", f"made = {int(plan.at.timestamp())},", f"seen = {seen},",
+             f"free = {{ weekly = {int(plan.free_g * 10000)}, quick = {int(plan.quick_g * 10000)} }},", "items = {", *rows, "},", "}", ""]
+    return "\n".join(lines).encode("ascii")
 
 
 def keys(trades: tuple[Trade, ...] = TRADES) -> list[str]:
