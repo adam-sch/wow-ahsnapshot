@@ -372,6 +372,10 @@ def main() -> int:
     o = line(timed(22, 14), CAT)
     check(o.action == "LIST" and o.held == 12 and o.list_price == int(20000 / 0.95 * 1.02), "14:30: list it, never under break even")
     check("LIST your 12 Item" in plan.new_alerts(tw, timed(22, 14)).replace("Scroll of Cat Familiar", "Item"), "with a phone alert")
+    tw.execute("UPDATE trades SET amount = 120000")
+    o = line(timed(22, 17), CAT)
+    check(o.action == "LIST" and o.list_price == 14999 and "already up" in o.reason, "the price is already over the list price: list now, 1 copper under the cheapest")
+    tw.execute("UPDATE trades SET amount = 240000")
     check("list 12 on Wed 14:30" in line(timed(22, 17), CAT).reason and line(timed(22, 11), CAT).units == 8, "what you hold comes off the amount")
     w = plan.week(timed(25, 10))
     check(len(w) == 7 and [(r["what"], r["when"]) for r in w[0]["rows"]] == [("Buy", "09:30-12:30"), ("List", "14:30"), ("Buy", "16:00-24:00")]

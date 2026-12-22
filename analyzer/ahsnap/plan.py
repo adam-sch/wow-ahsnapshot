@@ -677,8 +677,13 @@ def _timed(conn, t: Trade, item: Item, at: datetime, at_ts: int, budget: float, 
         line.blocked, line.units = f"dropped: {line.record}", 0
     unlisted = line.held - line.listed
     buying, listing = _in_slot(at, t.buy_slots), _in_slot(at, t.list_slots)
-    if (buying or listing) and _too_old(line):
+    # the price is already there: don't wait for the afternoon with what you hold
+    early = at.hour in TRADING_HOURS and unlisted > 0 and (cur["minp"] or 0) > line.list_price
+    if (buying or listing or early) and _too_old(line):
         line.action, line.reason = "WAIT", f"prices are {line.stale_hours:.0f} h old: run fetch, then check again"
+    elif early:
+        line.list_price = cur["minp"] - 1
+        line.action, line.reason = "LIST", f"{unlisted} at {_g(line.list_price)} for {line.hours} h: the price is already up"
     elif listing and unlisted > 0:
         line.action, line.reason = "LIST", f"{unlisted} at {_g(line.list_price)} for {line.hours} h"
     elif line.blocked:
