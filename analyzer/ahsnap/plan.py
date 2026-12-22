@@ -1075,9 +1075,10 @@ def game_file(plan: Plan, seen: int = 0) -> bytes:
                       if ln.buy_limit and units > 0 else [])
             if ln.list_price and not weekly:
                 fields += [f"list = {ln.list_price}", f"hours = {ln.hours}"]
-            if timed and fields and tp.next_list not in ("now", "-"):
-                fields.append(f'when = "{tp.next_list}"')
             own = _next_window(plan.at, tp.trade.buy_slots) if timed else window if weekly else None
+            if own and timed and fields:                 # the first time to list what is bought in that window
+                when = _next_slot(max(plan.at, _local(own[0])), tp.trade.list_slots)
+                fields += [f'when = "{when}"'] if when not in ("now", "-") else []
             if own and ln.buy_limit and units > 0:
                 fields += [f"from = {own[0]}", f"to = {own[1]}"]
             if fields and ln.key.isdigit():
