@@ -11,6 +11,9 @@ work can resume from any machine.
   - A basket of the 20 most traded, bought only under the 3-day price and with at most 6 days of stock, sold Wednesday/Thursday: up in 31 of 32 house-weeks (here +11%, +83%, +50%, +4%). The plan leaves Firewater out of the basket, since the afternoon trade has it.
   - Buying on Monday for Wednesday is close to a coin flip (+3%), on Tuesday it loses.
   - Doubts: four weekends that share patches and a young economy; the weekdays were found in the same data; Christmas weekend is next.
+  - Hotfix check: the 12-17 hotfix halved consumable prices (-48% on 12-21 against 12-01 to 12-14). The weekday pattern is there without that week too (this house, before 12-17: Sat -13%, Tue +4%, Wed +7%). The four basket weekends were bought before it. Two of them (11-28, 12-05) fell in a price boom; the calmer two gave about 0-20% on most houses, so expect that.
+  - The quick trades were tested only on 12-17 to 12-21, right after the hotfix: one more reason to keep them on trial.
+  - Bear Bruscitti differs: lowest Saturday and Sunday on average, dearest Sunday 16:00 to Monday 16:00, with spikes of a few hours on weekend evenings.
 - **Search with fees** (a separate study of 646 items): 33 new swing items chosen on US houses made about +21% a trade on EU houses, random ones -6%, all in the same week. Two of its rules are in the plan now: 15% margin, and nothing with more than 6 days of stock. The new items are not added until they are tested on a new week.
 - **Under vendor price:** Blinding Powder (vendor 1s 25c) was on sale for less in 21 of 54 of our scans, worth 2-16 g each time since 12-19. Addon 0.8.0 reports such items right after a scan.
 - **Phone alerts:** the hub's `ahs-plan-push.timer` now runs `fetch` and `plan --alert` at 09:35 and hourly from 10:05 to 23:05 Pacific, in place of the 09:05 notice. Don't run `plan --alert` by hand: it marks that day's items as announced.
