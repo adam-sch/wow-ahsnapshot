@@ -278,8 +278,9 @@ def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> H
     h.price = max(h.target, h.now - 1) if slot else min(h.now - 1, top)
     h.hours = guide.list_hours(vendor, max(h.price, h.target), h.cost, h.lost, 8 if slot or at.hour >= LEAVING_HOUR else 2)
     dear, h.hours = not h.hours, h.hours or 2
-    h.units = min(free, max(1, guide.own_units(guide.item_flow(conn, key, pts, at_ts), h.hours)))
-    h.deposit = h.units * ledger.deposit(vendor, h.hours)
+    fee = ledger.deposit(vendor, h.hours)
+    h.units = min(free, guide.list_units(guide.item_flow(conn, key, pts, at_ts), h.hours, fee, h.price * (1 - CUT) - (h.cost or 0) - h.lost))
+    h.deposit = h.units * fee
     if free <= 0:
         h.action, h.why = "UP", "all listed"
     elif dear and h.now >= NEAR * h.target:
@@ -429,7 +430,8 @@ def game_file(board: Board, known=(), scans=()) -> bytes:
         if i.key.isdigit():      # a dip above the selling price is no price to buy at
             rows["guide"].append(f"[{i.key}] = {{ {i.buy if i.buy < i.sell else 0}, {i.sell}, {i.high}, {i.sure}, {i.flow:.1f}, "
                                  f"{i.high_at}, {i.tue}, {i.tue_at}, {i.sat}, {i.sat_at}, {i.day}, {i.start}"
-                                 + (f", {i.won:.2f}, " + ", ".join(map(str, i.peaks)) if i.peaks else "") + " },")
+                                 + (f", {i.won:.2f}, " + ", ".join(map(str, i.peaks)) if i.peaks else ", nil" * 6 if i.stock else "")
+                                 + (f", {i.stock}" if i.stock else "") + " },")
     for s in board.layers:
         if s.key.isdigit():
             rows["layers"].append(f"[{s.key}] = {{ {s.usual}, {s.units} }},")

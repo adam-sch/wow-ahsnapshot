@@ -7,7 +7,8 @@ the deposits? Sold in five visits a day with 2-hour listings 2% under the going 
 written independently, differ in how fast listings sell: what is called high won 66 to 76% of the time and
 brought 8 to 16% on average, 0% if only half the units that left the market count; low won 36 to 39% and lost 9 to
 14%. A lost trade cost about a quarter of the stake. Most of it is the price against the last day's: high needs a
-dip of 10%, others called high won about half the time. The level moves with the market: say "in the test week".
+dip of 10%, others called high won about half the time. With over twice the usual amount on sale such buys won 41%
+and lost 8% (82 cases of 5 g and more, 2026-12-15 to 12-21), against 66% and +9% for the others: those are low. The level moves with the market: say "in the test week".
 
 Sell: would the units one seller can place be bought within 8 hours, when listed now at a price and relisted at
 that price when a 2-hour listing runs out? "Bought" is read from the hourly scans: the cheapest price rose above
@@ -25,6 +26,7 @@ keep both formulas the same as in AHSnapshot.lua (tests/chance_test.py compares 
 from __future__ import annotations
 
 import math
+import statistics
 
 # start, level among the peaks, price against the market, price over "sell at", stock, nobody under us, record, 17:00-21:00
 SELL = (-0.67, 0.54, -6.00, -1.80, -0.54, 0.50, 0.44, -0.30)
@@ -41,6 +43,8 @@ BUY_HIGH, BUY_MEDIUM = 0.65, 0.60
 BUY_DIP = 0.90                     # high only at this share of the last day's price or less: others won about half the time
 BUY_FLOOR = 0.65                   # a price under this share of the last day's has broken: no rating
 BUY_MIN = 50000                    # 5 g: the gains of smaller trades could not be believed
+GLUT, GLUT_CHANCE = 2.0, 0.40      # times the usual units on sale: more is coming than goes; and what is left of the chance
+STOCK_H, STOCK_SEEN = 72, 20       # the usual: the median of so many hours, with at least so many prices
 BUY_CAP, BUY_BOOK = 1500000, 0.3   # copper in one trade, and at most this share of what is on sale
 
 
@@ -119,13 +123,20 @@ def steady(pts, flow_h: float, price_at) -> tuple[int, int] | None:
     return round(usual), round(100 * (-0.28 + 3.3 * min(0.3, max(0.0, up)) - 0.36 * min(4.0, max(-1.0, stock))))
 
 
-def buy(price: float, usual: float, start: float) -> float | None:
-    """The chance that buying at `price` (the average of the units to buy) makes gold within three days."""
+def stock(pts) -> int:
+    """The units usually on sale, from the last three days without the latest price; 0 when not known."""
+    seen = [p.qty for p in pts[:-1] if p.ts > pts[-1].ts - STOCK_H * 3600]
+    return round(statistics.median(seen)) if len(seen) >= STOCK_SEEN else 0
+
+
+def buy(price: float, usual: float, start: float, glut: bool = False) -> float | None:
+    """The chance that buying at `price` (the average of the units to buy) makes gold within three days.
+    `glut`: over GLUT times the usual units are on sale."""
     if not usual or price < BUY_FLOOR * usual:
         return None
     d = math.log(price / usual)
     chance = 1 / (1 + math.exp(-(start / 100 - (BUY_UNDER * max(d, -0.2) if d < 0 else BUY_OVER * min(d, 0.25)))))
-    return chance if price <= BUY_DIP * usual else min(BUY_MEDIUM, chance)
+    return min(chance, GLUT_CHANCE if glut else 1.0 if price <= BUY_DIP * usual else BUY_MEDIUM)
 
 
 def buy_shown(chance: float) -> int:

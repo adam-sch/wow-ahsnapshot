@@ -36,6 +36,7 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 | `/ahs repeat on\|off` | while the AH stays open, scan again each time the 15-minute cooldown runs out (default on; needs auto-scan on; one chat line per scan) |
 | `/ahs buys on\|off` | after a scan, show what is worth buying, in chat and in the overview (default on) |
 | `/ahs overview on\|off\|reset` | the panel beside the auction house (default on); `reset` moves it back to its place |
+| `/ahs welcome on\|off` | the greeting at login (default on); `/ahs welcome` alone shows one |
 | `/ahs prices on\|off` | usual prices on item tooltips (default on); also says how old they are |
 | `/ahs trades on\|off` | record your own auction house trades (default on); `/ahs trades` shows the latest five |
 | `/ahs max <n>` | how many snapshots to keep in the game file (default 30, oldest dropped first; each is ~1.5 MB there, so move them out with `import`/`push`) |
@@ -210,7 +211,7 @@ In a replay of four days (12-19 to 12-22) with 600 gold, the quick trades and ad
   - *Buy at*: a dip that comes back often (within 2 days for about 8 items in 10).
   - *Sell at*: what a listing usually gets (within 2 days for about 7 in 10).
   - *Highest in 7 days*, *Peak Tuesday night* and *Peak Saturday night*, each with its time: what was asked for about two hours running. A scan with hardly any of the item on sale, or a price over five times the usual, does not count. A night is 17:00 to midnight, and the nights use the last two weeks only.
-  - *Buy confidence*: the chance that buying now, at the price of your scan, makes gold within three days after all fees, and the price at which that chance is high. Left out while the item is one of the evening or Faire buys, which have their own limit.
+  - *Buy confidence*: the chance that buying now, at the price of your scan, makes gold within three days after all fees, and the price at which that chance is high. Low when over twice the usual amount is on sale. Left out while the item is one of the evening or Faire buys, which have their own limit.
   - *Sell confidence*: the chance that a listing 1 copper under the cheapest, or one at "sell at", sells within 8 hours when it is put up again each time it runs out. It says nothing about profit, but a price that loses gold on what you paid is marked "at a loss".
   - Both need a scan of the last hour and a price file of the last 12 hours; with an older scan only the price for a high buy confidence is shown.
   - *Price confidence* comes from how well the last ten days' prices were foreseen by the days before them. High: within 10% of the next two days' price in about 3 cases of 4. Medium: within 20%, and low: within 35%, in about 7 of 10. Greens and blues that hardly trade, random-suffix gear and items with wild prices are left out.
@@ -220,7 +221,11 @@ In a replay of four days (12-19 to 12-22) with 600 gold, the quick trades and ad
   - *List now*: what is in your bags at or over its price, with the price, the time, the chance to sell within 8 hours and the profit after the cut. *List after a new scan* when the last one is over 30 minutes old.
   - *Good price, but not in your bags*: the same for stock that is in the bank or the mail.
   - *Wait for a better price*: the rest of your stock and the price to wait for; when that has not come for days, what selling now would bring.
-  - Listings of yours that are undercut, and what you sold today.
+  - Your listings, as the game lists them: how many are still up, which are undercut, which are so far over the market that they will hardly sell, and what sold but has not reached your mailbox. It asks the game when the auction house opens and after each scan. The count is left out until it has the answer.
+  - *Selling*, while an item is in the Sell view: the chance to sell at the price you typed (put up again when it runs out), how many are cheaper, what the next one asks when nobody is, how many are enough, the deposit, and what you make or lose. It changes as you type.
+  - *Buying*, while an item is open to buy: the price worth paying (that of the opportunities above or of a high buy confidence, never just a usual dip), how many are there at that price right now and how many are enough; what the amount you chose costs and from which price it pays; and a warning before you confirm more than 5 hours of all the trade in it.
+- **How much to list:** what one seller surely gets rid of, and more as long as all the deposits together stay under 10% of the profit on that sure part. In a replay of a week, 27% of a stock sold in three days this way, against 11% before, for about the same gold.
+- **A greeting at login:** the orc or the dwarf of the auction hall drops in for ten seconds. A click or opening the auction house sends them away; `/ahs welcome off` stops them. After an update they appear from the next full start of the game.
 
 When the addon has recorded your trades, your break-even price comes from what you paid. Purchases older than 30 days no longer count as held, because units you use yourself leave no record. Hours are Pacific. These are patterns from a few weeks of one realm's prices, not a guarantee: a patch or a hotfix can change them overnight.
 
@@ -301,6 +306,8 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 - Purchases, posts and sales are recorded once each, also when the server is slow or a mail is taken twice.
 - Dumped stacks and other opportunities are found in a scan, and nothing that only looks cheap.
 - The overview and the tooltips are checked in every state: no scan yet, an old or damaged file, stock bought dear, absurd listings, a crash, nothing on sale, a client without some functions.
+- The Sell and Buy checks follow the price and the amount typed, and a changed game window costs only those rows.
+- The greeting shows at a login only, never repeats one of the last twelve lines, and stays away in combat.
 - Scans saved by older versions are repacked at login into a file the game can load.
 
 `tests/sync_test.py` simulates two gaming PCs pushing to a shared folder and checks that the analysis PC's import has no duplicates, handles corrupt or half-copied files, and matches a direct import exactly. It also checks raw game-file drops and `push --from-db`.

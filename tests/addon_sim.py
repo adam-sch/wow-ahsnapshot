@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import random
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -794,7 +795,7 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     sim.fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
     sim.fire("BAG_UPDATE_DELAYED")
     sim.run(1)
-    checks.append(("your own listing is the cheapest: match it, don't undercut it", "  35 of 70 Rumsey Rum | 50s each" in sim.overview().split("\n")
+    checks.append(("your own listing is the cheapest: match it, don't undercut it", "  70 Rumsey Rum | 50s each" in sim.overview().split("\n")
                    and "Your listings: 1 still up" in sim.overview()))
     lua.globals().SlashCmdList.AHSNAPSHOT("overview off")
     hidden = sim.overview() is None
@@ -838,8 +839,7 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
                    and "BUY" not in late and "waiting for the scan" in late))
 
     _, text, _, sim = start(setup="SIM.deposit = function(id, code, units) return id == 21151 and 9999999 or 1 end")
-    checks.append(("the game's own deposit is used: too dear, so wait", "Rumsey Rum | at 49s 99c" in text
-                   and "the deposit is too dear for this price" in text))
+    checks.append(("the game's own deposit is used: too dear, so wait", "Rumsey Rum | until " in text and "now 50s; the deposit eats the profit" in text))
     _, text, _, _ = start(setup="SIM.money = 350000")
     checks.append(("never more than you can pay for", "  26 Winterfall Firewater | up to 1g 38s each" in text))
     _, text, _, sim = start(plan=base.replace("made = NOW - 3600", "made = NOW - 150000"))
@@ -912,6 +912,118 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     checks.append(("kept for its day: not listed before", "LIST NOW" not in text and "  70 Rumsey Rum | list " in text))
     _, text, _, _ = start(setup=buy(FISH, 100, 100 * 1000) + f"; AHSnapshotDB.quick = {{ [13934] = {{ t = {epoch + 100}, sell = 1370 }} }}", bags=[[FISH, 900, False]])
     checks.append(("a dumped stack goes back up at once, at the price it had before", "LIST NOW" in text and "Mightfish Steak | 13s 70c each" in text and "what it cost before" in text))
+    # just posted: no longer to be found in the bank or the mail
+    away = [[FISH, 100, False]]
+    posted = "AHSnapshotDB.trades[1] = '1|" + str(epoch - 60) + "|P|21151|70|4999|1'"
+    checks.append(("what you just posted is not looked for in the bank", "Rumsey Rum: bank or mail?" in start(bags=away)[1]
+                   and "bank or mail" not in start(bags=away, setup=posted)[1]))
+    # how much to list: 0.25 x 40 an hour is 10 for sure; with a deposit of 2.5c on a profit of 10.3s a unit the rest goes too
+    slow = base.replace("[21151] = { 3800, 4400, 5400, 1, 300 }", "[21151] = { 3800, 4400, 5400, 1, 40 }")
+    _, text, _, _ = start(plan=slow)
+    checks.append(("a cheap deposit: list all of it, not only what surely sells", "  70 Rumsey Rum | 49s 99c each" in text))
+    _, text, _, _ = start(plan=slow, setup="function C_AuctionHouse.CalculateCommodityDeposit(id, code, units) return 25 * units end")
+    checks.append(("a dearer deposit: as many as 10% of the sure profit pays for", "  41 of 70 Rumsey Rum | 49s 99c each" in text))
+
+    # the auctions as the game lists them
+    owned = """
+      SIM.owned, SIM.asked = {}, 0
+      function C_AuctionHouse.QueryOwnedAuctions(sorts) SIM.asked = SIM.asked + #sorts; C_Timer.After(0.2, function() SIM.fire("OWNED_AUCTIONS_UPDATED") end) end
+      function C_AuctionHouse.GetNumOwnedAuctions() return #SIM.owned end
+      function C_AuctionHouse.GetOwnedAuctionInfo(i) return SIM.owned[i] end
+      function C_AuctionHouse.HasFullOwnedAuctionResults() return not SIM.partial end
+      local function A(id, n, price, status, left) SIM.owned[#SIM.owned + 1] = { auctionID = #SIM.owned, itemKey = { itemID = id }, quantity = n, buyoutAmount = price,
+        status = status, timeLeftSeconds = left } end
+      A(21151, 20, 5000, 0, 3000) A(21151, 5, 4000, 1) A(11370, 4, 6000, 0, 40000) A(11370, 200, 5000, 0, 40000)
+      """
+    recorded = "AHSnapshotDB.trades[1] = '1|" + str(epoch - 9000) + "|P|21151|45|5000|2'; AHSnapshotDB.trades[2] = '2|" + str(epoch - 9000) + "|P|999|1|100|2'"
+    _, text, lua, sim = start(setup=owned + recorded)
+    checks.append(("your auctions come from the game: what sold is not still up, the first end is the real one",
+                   "Your listings: 3 still up | first ends " in text and "Sold, the money comes by mail: 1 | 1g 90s" in text and sim.asked == 2 and len(sim.errors) == 0))
+    checks.append(("before that, from your own posts", "Your listings: 2 still up" in start(setup=recorded)[1]))
+    checks.append(("a list the game has not sent whole: no count, it could include what sold", "Your listings" not in start(setup=owned + recorded + "; SIM.partial = true")[1]))
+    checks.append(("a price for the whole stack is read as one", "Undercut: Rumsey Rum" not in text and "Undercut: Rumsey Rum" not in
+                   start(setup=owned + recorded + "; SIM.owned[1].buyoutAmount = 100000")[1]))
+    ore = "AHSnapshotDB.trades[1] = '1|" + str(epoch - 9000) + "|P|11370|200|5000|3'; AHSnapshotDB.trades[2] = '2|" + str(epoch - 9000) + "|P|11370|9|30|3'"
+    near = base.replace("3500, 3700, 4600, 1, 900", "2800, 3100, 4600, 1, 900")
+    checks.append(("a listing far over a market at its usual price is named, one a little over only as undercut",
+                   "Unlikely to sell: 200 Dark Iron Ore | 50s, now 31s" in start(plan=near, setup=owned + ore)[1] and "Unlikely" not in text
+                   and "Unlikely" not in start(plan=near, setup=owned + "SIM.owned[4].timeLeftSeconds = 7000")[1]))
+    sim.fire("AUCTION_HOUSE_CLOSED")
+    sim.fire("AUCTION_HOUSE_SHOW")
+    checks.append(("after closing, the old list is not shown as current", "Sold, the money" not in sim.overview()))
+    sim.run(5)
+    sim.fire("AUCTION_HOUSE_CLOSED")
+    lua.execute("AuctionHouseFrame.AuctionsFrame = CreateFrame('Frame'); AuctionHouseFrame.AuctionsFrame:Show()")
+    sim.fire("AUCTION_HOUSE_SHOW")
+    sim.run(5)
+    checks.append(("never asked for while the Auctions tab is open", sim.asked == 4))
+
+    # what the game's Sell and Buy views show
+    views = """
+      local ah = AuctionHouseFrame
+      ah.CommoditiesSellFrame, ah.ItemSellFrame, ah.CommoditiesBuyFrame = CreateFrame("Frame"), CreateFrame("Frame"), CreateFrame("Frame")
+      SIM.sell = { id = 21151, n = 40, price = 4999, code = 1 }
+      SIM.offers = { { unitPrice = 3000, quantity = 1, numOwnerItems = 0 }, { unitPrice = 4800, quantity = 899, numOwnerItems = 300 }, { unitPrice = 5000, quantity = 90, numOwnerItems = 0 } }
+      for _, f in ipairs({ ah.CommoditiesSellFrame, ah.ItemSellFrame }) do
+        function f:GetItem() return { itemID = SIM.sell.id, IsValid = function() return true end } end
+        function f:GetQuantity() return SIM.sell.n end
+        function f:GetDuration() return SIM.sell.code end
+        f.PriceInput = { GetAmount = function() return SIM.sell.price end }
+      end
+      function ah.CommoditiesBuyFrame:GetItemID() return SIM.sell.id end
+      ah.CommoditiesBuyFrame.BuyDisplay = { GetQuantitySelected = function() return SIM.sell.n end }
+      function C_AuctionHouse.GetNumCommoditySearchResults() return #SIM.offers end
+      function C_AuctionHouse.GetCommoditySearchResultInfo(_, i) return SIM.offers[i] end
+      function C_AuctionHouse.HasFullCommoditySearchResults() return true end
+      function C_AuctionHouse.CalculateItemDeposit() return 700 end
+      function SIM.look() AHSnapshotOverview.scripts.OnUpdate(AHSnapshotOverview, 1); return SIM.overview() end
+      """
+    _, text, lua, sim = start(setup=views)
+    look, ah = lua.eval("SIM.look"), lua.globals().AuctionHouseFrame
+    checks.append(("no Sell or Buy view open: no such rows", "SELLING" not in look() and "BUYING" not in look()))
+    ah.CommoditiesSellFrame.Show(ah.CommoditiesSellFrame)
+    def desk(n):
+        return look().split("\n")[1:1 + n]
+    checks.append(("the Sell view, right under the scan: who is cheaper without your own, the deposit and what you make",
+                   desk(4) == ["SELLING Rumsey Rum", "  40 at 49s 99c", "      600 cheaper | 2 h of trade", "      deposit 1s | you make 4g 10s if all sell"]))
+    sim.sell.price = 3700
+    checks.append(("as soon as another price is typed: a loss", "A LOSS of 84s" in look() and "      1 cheaper | under 1 h of trade" in look()))
+    sim.sell.price = 0
+    checks.append(("no price yet: nothing", "SELLING" not in look()))
+    sim.sell.price = 2990
+    checks.append(("cheapest of all: what the next one asks", "      nobody is cheaper | next is 30s" in look()))
+    sim.sell.price, sim.sell.id, sim.sell.n = 4000, ORE, 228
+    lua.execute("SIM.offers = { { unitPrice = 4001, quantity = 9000, numOwnerItems = 0 } }")
+    sim.vendor[ORE] = 2000
+    text = look()
+    checks.append(("more than LIST NOW would say, and a deposit that eats the profit: both said",
+                   "SELLING Dark Iron Ore" in text and ", too dear | you make " in text or " is enough for 2 h | the rest may not sell" in text))
+    sim.sell.id, sim.sell.n = RUM, 40
+    lua.execute("SIM.offers = { { unitPrice = 3000, quantity = 1, numOwnerItems = 0 }, { unitPrice = 4800, quantity = 899, numOwnerItems = 300 }, { unitPrice = 5000, quantity = 90, numOwnerItems = 0 } }")
+    ah.CommoditiesSellFrame.Hide(ah.CommoditiesSellFrame)
+    ah.CommoditiesBuyFrame.Show(ah.CommoditiesBuyFrame)
+    checks.append(("the Buy view: a price it often dips to is no reason to buy; what yours would cost, and when that pays",
+                   desk(3) == ["BUYING Rumsey Rum", "  no good price known", "      40 cost 19g | break even at 50s 8c"]))
+    sim.sell.n = 700
+    checks.append(("more than was offered: no cost made up", "cost" not in "".join(desk(3))))
+    lua.execute("SIM.offers[2].quantity = 9000")
+    sim.sell.n = 1500
+    checks.append(("more than the market takes: said before you confirm", "  1500 IS A LOT: 5 h of trade | hard to resell" in look()))
+    sim.sell.id, sim.sell.n = FIRE, 10
+    lua.execute("SIM.offers = { { unitPrice = 13000, quantity = 90, numOwnerItems = 0 } }")
+    checks.append(("one of tonight's buys, in its hours: its limit and how many are enough", desk(3) == ["BUYING Winterfall Firewater", "  worth up to 1g 38s each | 90 there, 50 is enough", "      10 cost 13g | break even at 1g 36s 85c"]
+                   or desk(2)[1] == "  worth up to 1g 38s each | 90 there, 30 is enough"))
+    lua.execute("SIM.offers[1].unitPrice = 14000")
+    sim.fire("COMMODITY_SEARCH_RESULTS_UPDATED", FIRE)
+    sim.run(1)
+    checks.append(("the cheap ones are gone: said at once", "  worth up to 1g 38s each | none now, cheapest 1g 40s" in sim.overview()))
+    sim.epoch += 9100
+    sim.fire("BAG_UPDATE_DELAYED")
+    sim.run(1)
+    checks.append(("after its hours its limit no longer counts", "BUYING" in sim.overview() and "worth up to" not in sim.overview()))
+    lua.execute("AuctionHouseFrame.CommoditiesBuyFrame.BuyDisplay = nil")
+    checks.append(("a changed game window costs only these rows", "BUYING" not in look() and "Scanned" in look() and len(sim.errors) == 0))
+
     _, text, _, sim = start(setup="C_Container = nil; GetMoney = nil; HasNewMail = nil; C_AuctionHouse.CalculateCommodityDeposit = nil")
     checks.append(("a client without these functions still shows the rest", text is not None and "BUY" in text and len(sim.errors) == 0))
     return checks
@@ -1031,6 +1143,84 @@ def trade_checks(epoch: int) -> list[tuple[str, bool]]:
     return checks
 
 
+def welcome_checks() -> list[tuple[str, bool]]:
+    """The greeting: at a login only, never twice the same, always something to say, and nothing when it can't be shown."""
+    source = (ADDON.parent / "Welcome.lua").read_text(encoding="utf-8")
+
+    def start(before: str = "", with_file: bool = True):
+        lua, sim = new_runtime()
+        lua.execute(WELCOME_MOCK + before + ("\n" + source if with_file else ""))
+        return lua, sim
+
+    def window(lua):
+        return lua.globals().AHSnapshotWelcomeWindow
+
+    checks = []
+    lua, sim = start()
+    sim.fire("PLAYER_ENTERING_WORLD", False, True)
+    sim.run(20)
+    checks.append(("a /reload is not greeted", window(lua) is None))
+    lua, sim = start()
+    sim.fire("PLAYER_ENTERING_WORLD", True, False)
+    sim.fire("PLAYER_ENTERING_WORLD", True, False)              # a zone change later on
+    sim.run(20)
+    w = window(lua)
+    step = w.scripts["OnUpdate"]
+    shown = [w.visible, w.line.shown_text, w.title.shown_text, w.small.shown_text]
+    lasted = 0
+    while w.visible and lasted < 60:
+        step(w, 0.05)
+        lasted += 0.05
+    checks.append(("a login is greeted by name for about ten seconds, with the version and one bang of the gavel at most",
+                   shown[0] and len(shown[1]) > 10 and "Hambone" in shown[2] and "AHSnapshot " in shown[3]
+                   and 10 < lasted < 12 and (sim.sounds or 0) <= 1 and not len(sim.errors)))
+    slash, texts = lua.globals().SlashCmdList.AHSNAPSHOT, []
+    for _ in range(300):
+        slash("welcome")
+        texts.append(w.line.shown_text)
+    checks.append(("300 greetings: none of the last twelve again",
+                   all(len(set(texts[i:i + 12])) == 12 for i in range(289)) and len(set(texts)) > 20))
+    w.scripts["OnMouseUp"](w)
+    checks.append(("a click closes it", not w.visible))
+    slash("welcome")
+    up = w.visible
+    sim.fire("AUCTION_HOUSE_SHOW")
+    checks.append(("it makes way for the auction house", up and not w.visible))
+    pick = lua.eval("""function(hour, day, month, wday, purse, away)
+      local line = AHSnapshotWelcome.Pick({ hour = hour, day = day, month = month, wday = wday, purse = purse, class = "SHAMAN", away = away }, {})
+      return line[1], line[2] end""")
+    every = [pick(h, d, m, 1 + (d + h) % 7, p, a) for h in range(24) for m, d in ((1, 1), (4, 1), (12, 24), (12, 31), (7, 9))
+             for p in (0, 6_000_000, 90_000_000) for a in (0, 9)]
+    checks.append(("somebody has a line at any hour, date and purse", all(who in ("orc", "dwarf") and text for who, text in every)))
+    slash("welcome off")
+    checks.append(("/ahs welcome off is kept", lua.globals().AHSnapshotDB.settings.welcome is False))
+    for name, args in (("switched off", dict(before="AHSnapshotDB.settings.welcome = false")),
+                       ("in combat", dict(before="function InCombatLockdown() return true end")),
+                       ("before the restart that finds its file", dict(with_file=False)),
+                       ("when the client lacks a function it needs", dict(before="GetPhysicalScreenSize = nil"))):
+        lua, sim = start(**args)
+        sim.fire("PLAYER_ENTERING_WORLD", True, False)
+        sim.run(20)
+        w = window(lua)
+        checks.append((f"no greeting and no error {name}", (w is None or not w.visible) and not len(sim.errors)))
+    return checks
+
+
+WELCOME_MOCK = r"""
+UIParent = CreateFrame("Frame")
+function GetPhysicalScreenSize() return 1920, 1080 end
+function UnitName() return "Hambone" end
+function UnitClass() return "Shaman", "SHAMAN" end
+function PlaySound() SIM.sounds = (SIM.sounds or 0) + 1 end
+local M = getmetatable(UIParent).__index
+for _, name in ipairs({ "SetIgnoreParentScale", "SetScale", "SetFrameStrata", "SetTexture", "SetTexCoord", "SetFont", "SetShadowOffset",
+                        "SetWidth", "SetAlpha" }) do M[name] = function() end end
+function M:GetHeight() return 274 end
+function M:GetStringHeight() return 18 end
+function M:IsMouseOver() return false end
+"""
+
+
 def main() -> None:
     global lupa
     ap = argparse.ArgumentParser()
@@ -1086,17 +1276,16 @@ def main() -> None:
                and max(len(x) for x in packed[20]["items"].values()) < 51000
                and len(reload.globals().AHSnapshotDB.snapshots) == 21)
 
-    # The version is said once in chat at login and /reload, on clients with the new or the old function or none.
-    def said(setup: str) -> list[str]:
-        lua, sim = new_runtime()
-        lua.execute(setup)
+    # The version is said in chat at every login and /reload, the news once; it is the version of the .toc.
+    toc = re.search(r"^## Version: (\S+)", (ADDON.parent / "AHSnapshot.toc").read_text(encoding="utf-8"), re.MULTILINE).group(1)
+    lua, sim = new_runtime()
+    said = []
+    for _ in range(2):
         before = len(sim.log)
         sim.fire("PLAYER_LOGIN")
-        return list(sim.log.values())[before:] + list(sim.errors.values())
-
-    old_way = "function GetAddOnMetadata(name, field) return name == 'AHSnapshot' and field == 'Version' and '1.2.3' or nil end"
-    version_ok = (all(len(x) == 1 and x[0].endswith(": version 1.2.3 loaded.") for x in (said(old_way), said("C_AddOns = {} " + old_way.replace("function ", "function C_AddOns."))))
-                  and [x.split(": ")[1] for x in said("")] == ["version unknown loaded."])
+        said.append(list(sim.log.values())[before:])
+    version_ok = (said[0][0].endswith(f": version {toc} loaded.") and "New: " in said[0][1] and len(said[0]) == 2
+                  and said[1] == said[0][:1] and not len(sim.errors))
 
     # Scans the analyzer has are dropped at login, but for the last two; the others stay.
     def kept(plan: str) -> list[int]:
@@ -1129,7 +1318,7 @@ def main() -> None:
 
     checks = [("old 150-snapshot limit upgraded to 30", upgrade_ok),
               ("scans saved by older versions are packed at login; 300,000 different prices still load", pack_ok),
-              ("the version is announced once at login", version_ok),
+              ("the version (the one of the .toc) is said at login, its news once", version_ok),
               ("scans already imported are dropped at login, but for the last two", tidy_ok)]
     for i, when in enumerate(visits):
         sim.epoch = int(when.timestamp()) - int(sim.clock)
@@ -1268,6 +1457,7 @@ def main() -> None:
     noon = int(start.replace(hour=12).timestamp())      # advice follows the hour: the tests must not
     checks.extend(find_checks(args.seed, base_names, gear_price, noon))
     checks.extend(overview_checks(noon, args.seed, base_names, gear_price))
+    checks.extend(welcome_checks())
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

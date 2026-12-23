@@ -78,7 +78,7 @@ def _rated(g: guide.Guide) -> list:
     def sell(p: float | None) -> list:
         return [chance.shown(p), chance.LEVELS[chance.word(chance.shown(p))]] if p is not None else [0, 0]
     buy = [chance.buy_shown(g.good), chance.LEVELS[chance.buy_word(g.good)]] if g.good is not None else [0, 0]
-    return buy + [chance.high_under(g.day, g.start) if g.good is not None else 0] + sell(g.sells) + sell(g.sells_at)
+    return buy + [chance.high_under(g.day, g.start) if g.good is not None and not g.glut else 0] + sell(g.sells) + sell(g.sells_at)
 
 
 def _title(buys: list[str], lists: list[str]) -> str:

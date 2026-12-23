@@ -50,6 +50,11 @@ def main() -> int:
           and ask(1000, hour=18) < ask(1000), "more stock, cheaper listings, a poor record or the evening rush make it less sure")
     under = [chance.buy(x, 1000, 20) for x in (700, 850, 1000, 1200)]
     check(under == sorted(under, reverse=True) and chance.buy(600, 1000, 20) is None, "a price under the last day's is a better buy, a broken one is not rated")
+    check(chance.buy(850, 1000, 60) >= 0.65 and chance.buy_word(chance.buy(850, 1000, 60, True)) == "low" and chance.buy(1200, 1000, -60, True) < 0.4,
+          "twice the usual amount on sale: low at any price")
+    more = series(lambda h: 1000)
+    more[-1].qty = 9000
+    check(chance.stock(more) == 1000 and chance.stock(more[-15:]) == 0, "the usual amount, without the latest scan; too few prices: not known")
     for start in (-60, 10, 40, 80):
         x = chance.high_under(1000, start)
         check(x == 0 and chance.buy(800, 1000, start) < 0.65 or chance.buy(x, 1000, start) >= 0.65 - 1e-9 and x <= 900 and chance.buy(x + 3, 1000, start) < 0.65,
@@ -69,17 +74,17 @@ def main() -> int:
     for _ in range(400):
         peaks = sorted(rng.sample(range(500, 2000), 5))
         flow, usual, day, start, won = rng.uniform(2, 300), rng.randint(500, 2000), rng.randint(500, 2000), rng.randint(-100, 90), round(rng.random(), 2)
-        going, market, units, cost = rng.randint(600, 2000), rng.randint(600, 2000), rng.randint(5, 20000), rng.randint(600, 2000)
+        going, market, units, cost, stock = rng.randint(600, 2000), rng.randint(600, 2000), rng.randint(5, 20000), rng.randint(600, 2000), rng.randint(0, 9000)
         price = rng.randint(500, 2200)
-        lua.execute(f"AHSnapshotPlanData = {{ made = GetServerTime(), guide = {{ [7] = {{ 1, {usual}, 0, 3, {flow}, 0, 0, 0, 0, 0, {day}, {start}, {won}, {', '.join(map(str, peaks))} }} }} }} "
+        lua.execute(f"AHSnapshotPlanData = {{ made = GetServerTime(), guide = {{ [7] = {{ 1, {usual}, 0, 3, {flow}, 0, 0, 0, 0, 0, {day}, {start}, {won}, {', '.join(map(str, peaks))}, {stock} }} }} }} "
                     f"AHSnapshotDB.live = {{ t = GetServerTime(), house = 'Alliance', going = {{ [7] = {going} }}, book = {{ [7] = {{ {market}, {units}, {cost}, 1000 }} }} }}")
         hour = lua.eval("tonumber(date('%H', GetServerTime()))")
         want = chance.sell(price, first=price <= going, market=market, units=units, flow=flow, usual=usual, won=won, peaks=peaks, hour=hour)
         got = lua.eval("SIM.chance.Sell")(7, price)
-        good, bought = chance.buy(cost, day, start), lua.eval("SIM.chance.Buy")(7)
+        good, bought = chance.buy(cost, day, start, 0 < 2 * stock < units), lua.eval("SIM.chance.Buy")(7)
         worst += got[0] != chance.shown(want) or got[1] != chance.word(chance.shown(want))
         worst += bought[0] is not None if good is None else (bought[0], bought[1]) != (chance.buy_shown(good), chance.buy_word(good))
-        worst += (lua.eval("SIM.chance.HighUnder")(7) or 0) != (chance.high_under(day, start) if day * flow / 2 >= chance.BUY_MIN else 0)
+        worst += (lua.eval("SIM.chance.HighUnder")(7) or 0) != (chance.high_under(day, start) if day * flow / 2 >= chance.BUY_MIN and not 0 < 2 * stock < units else 0)
     check(worst == 0, "400 random items")
     return report()
 

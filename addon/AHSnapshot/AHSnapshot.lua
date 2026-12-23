@@ -15,6 +15,7 @@
 --   overview     (default on)  the panel beside the auction house          /ahs overview on|off|reset
 --   prices       (default on)  usual buy and sell prices on item tooltips  /ahs prices on|off
 --   trackTrades  (default on)  record your own auction house trades        /ahs trades on|off
+--   welcome      (default on)  the greeting at login                      /ahs welcome on|off (alone: show it)
 --   maxSnapshots (default 30)  snapshots kept in the game file             /ahs max <n>
 --
 -- Data lives in the SavedVariable AHSnapshotDB, which WoW writes to
@@ -40,6 +41,8 @@
 --   live      = { t, house, going, thin, book, finds },   -- the last Alliance scan, by itemID: see Going, Chance.Book, Find
 --   quick     = { [itemID] = { t, sell } },               -- dumped stacks bought, to be sold the same day
 --   panel     = { x, y },                                 -- where the overview was dragged to
+--   greeted   = { t, lines, rich },                       -- the last greetings, not to be repeated; 1,000 gold was seen
+--   seenVersion = "0.12.0",                               -- its news was said
 -- }
 -- PACKED (since 0.7.0): the table is stored as a few long strings, { "key=value;key=value;...", ... },
 -- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
@@ -48,7 +51,7 @@
 --
 -- AHSnapshotPlanData (PlanData.lua) is written by the analyzer, not by the game. Copper per unit, times as epochs:
 --   { made = <epoch>,
---     guide  = { [itemID] = { up to 18 numbers, 0 = not known } }:
+--     guide  = { [itemID] = { up to 19 numbers, 0 = not known } }:
 --              1, 2: what the item often dips to ("buy at"), what a listing usually gets ("sell at")
 --              3, 6: its highest price of the last 7 days, and when
 --              4: how far 1 and 2 can be trusted (3 high, 2 medium, 1 low)
@@ -57,6 +60,7 @@
 --              11, 12: for Chance.Buy: the last day's usual price (0 = do not rate a buy) and the formula's start
 --              13 to 18: for Chance.Sell, only when listings can be rated: how often one just under the cheapest sold
 --              within 2 hours, and how high the price gets in 8 hours (10, 30, 50, 70 and 90% points)
+--              19: the units usually on sale
 --     layers = { [itemID] = { usual, units } }: a stack far under its usual price, in an otherwise normal market, is
 --              worth buying, at most so many.
 --     buys   = { [itemID] = { kind, limit, sell, units, hours, from, to, list, last, why } }: worth buying up to the
@@ -101,6 +105,10 @@
 
 local ADDON_NAME = ...
 
+-- Said at login. The .toc has it too, but the game may still hold the .toc from before the update after a /reload.
+local VERSION = "0.12.0"
+local NEWS = "the overview checks your price and amount in the Sell and Buy views, and reads your auctions from the game."   -- said once
+
 local DB_VERSION         = 3
 local REPLICATE_COOLDOWN = 15 * 60 -- server allows one full scan per account per 15 minutes
 local AUTO_SCAN_DELAY    = 2       -- seconds after opening the AH (lets other addons go first)
@@ -128,7 +136,7 @@ local KEEP_IMPORTED = 2            -- scans kept in the game file although the a
 -- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
 local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
 
-local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, prices = true, overview = true, maxSnapshots = 30 }
+local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, prices = true, overview = true, welcome = true, maxSnapshots = 30 }
 local CRASH = 0.70               -- a market this far under a buy limit has broken: not called a buy
 local TRADE_MAX = 1500000        -- copper in one trade
 local LAYER_UNDER, LAYER_NORMAL = 0.85, 0.90   -- the cheapest against the market, the market against the usual price
@@ -574,7 +582,7 @@ end
 
 -- How likely a purchase makes gold within three days, and a listing sells within 8 hours when it is put up again
 -- whenever it runs out. Measured on one week; see analyzer/ahsnap/chance.py, which has the same formulas.
-local Chance = { FILE_AGE = 12 * 3600, SCAN_AGE = 3600, BUY_MIN = 50000, BUY_BOOK = 0.3, DIP = 0.90, STAKE = 300000, SHARE = 0.5, GAIN = 1.10, UNIT = 300 }
+local Chance = { FILE_AGE = 12 * 3600, SCAN_AGE = 3600, BUY_MIN = 50000, BUY_BOOK = 0.3, DIP = 0.90, STAKE = 300000, SHARE = 0.5, GAIN = 1.10, UNIT = 300, GLUT = 2.0, GLUT_CHANCE = 0.40 }
 do
   local ln, min = math.log, math.min
   local function Logit(x)
@@ -597,6 +605,13 @@ do
     return live.going[itemID], book[1], book[2], book[3], book[4]
   end
 
+  -- Whether far more than usual is on sale: more is coming than goes.
+  function Chance.Glut(itemID)
+    local _, _, units = Seen(itemID)
+    local usual = tonumber(Known(itemID)[19]) or 0
+    return units ~= nil and usual > 0 and units > Chance.GLUT * usual
+  end
+
   -- Chance and word, or nil and why there is none. Then the cost of the purchase in all, its units and unit price.
   function Chance.Buy(itemID)
     local guide = Known(itemID)
@@ -608,7 +623,7 @@ do
     if price < 0.65 * usual then return nil, "none, the price has just broken" end
     local d = ln(price / usual)
     local p = 1 / (1 + math.exp(-(start / 100 - (d < 0 and 3.0 * max(d, -0.2) or 6.8 * min(d, 0.25)))))
-    if price > Chance.DIP * usual then p = min(0.60, p) end
+    if Chance.Glut(itemID) then p = min(Chance.GLUT_CHANCE, p) elseif price > Chance.DIP * usual then p = min(0.60, p) end
     return max(20, min(75, 5 * floor(p * 20 + 1e-9))), p >= 0.65 and "high" or p >= 0.60 and "medium" or "low", price * units, units, price
   end
 
@@ -616,7 +631,7 @@ do
   function Chance.HighUnder(itemID)
     local guide = Known(itemID)
     local usual = tonumber(guide[11]) or 0
-    if usual <= 0 or usual * (tonumber(guide[5]) or 0) * 0.5 < Chance.BUY_MIN then return nil end
+    if usual <= 0 or usual * (tonumber(guide[5]) or 0) * 0.5 < Chance.BUY_MIN or Chance.Glut(itemID) then return nil end
     local gap = Logit(0.65) - (tonumber(guide[12]) or 0) / 100
     if gap > 0.6 then return nil end
     return floor(usual * min(Chance.DIP, math.exp(-gap / 3.0)))
@@ -764,6 +779,7 @@ local function Finish(snapshot, message)
   Print(message)
   UpdateButton()
   ScheduleRepeat()
+  C_Timer.After(1, function() Overview.AskOwn() end)
 end
 
 -- Why a snapshot came back incomplete, for the discard message.
@@ -1323,6 +1339,7 @@ local function AddGuideLines(tooltip, itemID)
     local under = word ~= "high" and Chance.HighUnder(itemID)
     if percent then
       Rated("  Buy confidence" .. (under and " (high at " .. Coin(under) .. ")" or ""), percent, word)
+      if Chance.Glut(itemID) then tooltip:AddLine("  Over twice the usual amount is on sale", 0.65, 0.65, 0.65) end
     elseif word or under then
       tooltip:AddDoubleLine("  Buy confidence", word or "high at " .. Coin(under), 0.8, 0.8, 0.8, 0.65, 0.65, 0.65)
     end
@@ -1379,8 +1396,11 @@ do
   local LISTING = 20000           -- 2 g: a listing that brings less is not worth posting
   local TOP = 1.3                 -- times the usual selling price: above it, listings were rarely sold in the test
   local SLOT_CRASH = 0.6          -- the market under this share of the evening price: don't list, no jump reaches it
-  local SHARE = { 0.25, 0.5 }     -- of an hour's flow: what one seller gets rid of in 2 and in 8 hours
+  local SHARE = { 0.25, 0.5 }     -- of an hour's flow: what one seller surely gets rid of in 2 and in 8 hours
+  local MORE = 0.10               -- list more than that while all deposits stay under this share of the profit on it
+  local DEAD, DEAD_LEFT = 1.2, 7.5 * 3600        -- a listing so far over the market, with so long to go, hardly sells
   local NEAR = 0.97               -- of the price to wait for: close enough
+  local TOO_MANY_H = 5            -- hours of the whole trade in one purchase: hard to resell
   local NIGHT = 22                -- from this hour on, a listing should last the night
   local panel, waiting, complained
 
@@ -1410,30 +1430,95 @@ do
     return count
   end
 
-  -- Your posts that still run, by the recorded trades: units and prices by item ID, how many, the first to end.
-  -- Sales show up here only when you take their mail.
+  -- Units in the bank, as far as the game knows without a visit: 0 does not mean there are none.
+  local function InBank(itemID)
+    local ok, all, bags = pcall(function() return C_Item.GetItemCount(itemID, true), C_Item.GetItemCount(itemID) end)
+    return ok and max(0, (tonumber(all) or 0) - (tonumber(bags) or 0)) or 0
+  end
+
+  -- Your auctions as the game lists them: { t, up = { { id, units, price, ends } }, sold, sales }. Asked for when no scan
+  -- needs the line, never while the Auctions tab is open: the answer clears what is selected there.
+  local mine
+
+  function Overview.AskOwn()
+    local tab = AuctionHouseFrame and AuctionHouseFrame.AuctionsFrame
+    if not (ahOpen and db.settings.overview and C_AuctionHouse.QueryOwnedAuctions) or scan or requestedAt or tab and tab:IsShown() then return end
+    if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
+    pcall(C_AuctionHouse.QueryOwnedAuctions, { { sortOrder = 1, reverseSort = false }, { sortOrder = 0, reverseSort = false } })
+  end
+
+  -- Which of the two a buyout is, for one unit or for the whole stack, is not documented: the one nearer to a price that
+  -- was posted, or else to the market.
+  local function UnitPrice(key, buyout, units)
+    if units <= 1 then return buyout end
+    local near
+    for i = #db.trades, 1, -1 do
+      local kind, item, _, amount = db.trades[i]:match("^%d+|%d+|(%a)|([^|]*)|(%d+)|(%d*)")
+      amount = kind == "P" and item == key and tonumber(amount)
+      if amount == buyout then return buyout end
+      if amount and math.abs(amount - buyout / units) < 1 then return amount end
+      near = near or amount
+    end
+    near = near or type(db.live) == "table" and type(db.live.going) == "table" and db.live.going[tonumber(key)]
+    if not near or near <= 0 then return nil end                 -- better no sum than one that is 20 times too high
+    local function Off(price) return math.abs(math.log(max(price, 1) / near)) end
+    return Off(buyout / units) < Off(buyout) and buyout / units or buyout
+  end
+
+  -- With the window closed auctions end and mail is taken unseen: the list is asked for anew.
+  function Overview.Forget() mine = nil end
+
+  function Overview.ReadOwn()
+    if not (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo) then return end
+    if C_AuctionHouse.HasFullOwnedAuctionResults and not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
+    local now, seen = GetServerTime(), { up = {}, sold = 0, sales = 0 }
+    seen.t = now
+    for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
+      local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
+      local buyout, units = info and tonumber(info.buyoutAmount), info and tonumber(info.quantity) or 0
+      if info and info.itemKey and units > 0 then
+        local key = LinkKey(info.itemKey.itemID, info.itemLink)
+        local price = buyout and UnitPrice(key, buyout, units)
+        if info.status == 1 then
+          seen.sold, seen.sales = seen.sold + 1, seen.sales + (price or 0) * units * SALE_CUT
+        else
+          seen.up[#seen.up + 1] = { id = tonumber(key), units = units, price = price, ends = info.timeLeftSeconds and now + info.timeLeftSeconds }
+        end
+      end
+    end
+    mine = seen
+    Overview.Later()
+  end
+
+  -- Your auctions that still run: units and prices by item ID, the auctions, how many, the first to end. From the game's
+  -- list, and the recorded posts made since; without the list from the recorded posts alone, sold or not.
   local function Posts(now)
-    local units, prices, count, first = {}, {}, 0, nil
+    local units, prices, count, first, all = {}, {}, 0, nil, {}
+    local function Up(itemID, n, price, ends)
+      count, first = count + 1, ends and math.min(first or ends, ends) or first
+      if itemID then
+        units[itemID] = (units[itemID] or 0) + n
+        prices[itemID] = prices[itemID] or {}
+        prices[itemID][price or 0] = true
+        all[#all + 1] = { id = itemID, units = n, price = price or 0, ends = ends }
+      end
+    end
+    for _, auction in ipairs(mine and mine.up or {}) do
+      if not auction.ends or auction.ends > now then Up(auction.id, auction.units, auction.price, auction.ends) end
+    end
     local today, midnight = 0, now - (tonumber(date("%H", now)) * 3600 + tonumber(date("%M", now)) * 60)
     for i = #db.trades, 1, -1 do
       local t, kind, item, quantity, amount, extra = db.trades[i]:match("^%d+|(%d+)|(%a)|([^|]*)|(%d+)|(%d*)|(%d*)")
       t = tonumber(t)
       if t and t < now - 86400 then break end
       if t and kind == "P" then
-        local ends, itemID = t + (LISTED_H[tonumber(extra)] or 24) * 3600, tonumber(item)
-        if ends > now then
-          count, first = count + 1, math.min(first or ends, ends)
-          if itemID then
-            units[itemID] = (units[itemID] or 0) + tonumber(quantity)
-            prices[itemID] = prices[itemID] or {}
-            prices[itemID][tonumber(amount) or 0] = true
-          end
-        end
+        local ends = t + (LISTED_H[tonumber(extra)] or 24) * 3600
+        if ends > now and not (mine and t <= mine.t) then Up(tonumber(item), tonumber(quantity), tonumber(amount), ends) end
       elseif t and kind == "S" and t >= midnight then
         today = today + (tonumber(amount) or 0) - (tonumber(extra) or 0)
       end
     end
-    return { units = units, prices = prices, count = count, first = first, today = today }
+    return { units = units, prices = prices, all = all, count = count, first = first, today = today }
   end
 
   -- The opportunities of the last scan, what sells today first: less what you hold already, and no more than you can pay.
@@ -1552,13 +1637,19 @@ do
     if top > 0 and row.price > top and few then row.price, row.capped = top, usual end
     if not own and row.price * SALE_CUT <= (VendorPrice(itemID) or 0) then return nil end
     row.high = guide and guide[3] > 0 and row.price >= guide[3]
-    local flow, up = guide and tonumber(guide[5]) or 0, posts.units[itemID] or 0
-    row.why = "the deposit is too dear for this price"
+    local flow, up = guide and tonumber(guide[5]) or 0, 0
+    for _, auction in ipairs(posts.all) do                    -- those far over the market are in nobody's way
+      if auction.id == itemID and not (going and auction.price >= DEAD * going) then up = up + auction.units end
+    end
     for code = (slot or tonumber(date("%H", now)) >= NIGHT) and 2 or 1, 1, -1 do
-      -- no more than sell while it is up: the rest only costs deposits
-      local units = flow > 0 and math.min(count, max(0, max(1, floor(flow * SHARE[code])) - up)) or count
+      local units, each = count, row.price * SALE_CUT - paid
+      if flow > 0 then
+        local sells, fee = max(1, floor(flow * SHARE[code])), Deposit(itemID, code, 1)
+        local most = fee > 0 and floor(MORE * sells * each / fee) or count + up
+        units = math.min(count, max(0, max(sells, most) - up))
+      end
       if units > 0 then
-        local profit, fee = units * (row.price * SALE_CUT - paid), Deposit(itemID, code, units)
+        local profit, fee = units * each, Deposit(itemID, code, units)
         if fee <= DEPOSIT_SHARE * profit then
           row.kind, row.hours, row.units, row.profit, row.why = "list", LISTED_H[code], units, profit, nil
           break
@@ -1569,6 +1660,9 @@ do
     end
     if row.kind then return row end
     row.kind = "wait"
+    if row.why ~= "enough listed for now" then                -- the price at which the deposit is a small enough share
+      row.target, row.why = ceil((paid + Deposit(itemID, 1, 1) / DEPOSIT_SHARE) / SALE_CUT), "now " .. Coin(going or row.price) .. "; the deposit eats the profit"
+    end
     return own and row or nil
   end
 
@@ -1586,11 +1680,25 @@ do
     return out
   end
 
+  -- What you hold, by item ID: the analyzer's list and the purchases since.
+  local function Held()
+    local held, bought, paid = {}, UnseenBuys()
+    for itemID, own in pairs(PlanPart("own")) do
+      if type(own) == "table" then held[itemID] = own end
+    end
+    for item, units in pairs(bought) do
+      local itemID = tonumber(item)
+      if itemID then held[itemID] = Holding(held[itemID], units, paid[item], GuideFor(itemID), PlanPart("buys")[itemID]) end
+    end
+    return held
+  end
+
   local GOLD, GREEN, GREY = { 1, 0.82, 0 }, { 0.4, 0.87, 0.4 }, { 0.65, 0.65, 0.65 }
 
   function Overview.Rows()
     local rows, now = {}, GetServerTime()
-    local function Add(left, right, color, itemID) rows[#rows + 1] = { left = left, right = right or "", color = color, id = itemID } end
+    -- rank: 1 goes first when there is no room for all, 3 last; the others stay
+    local function Add(left, right, color, itemID, rank) rows[#rows + 1] = { left = left, right = right or "", color = color, id = itemID, rank = rank } end
     local live = type(db.live) == "table" and type(db.live.going) == "table" and db.live or nil
     local age = live and now - live.t
     local wait = SecondsUntilReady()
@@ -1630,18 +1738,17 @@ do
       end
       if fresh and #finds + #sure == 0 then Add("No trade worth 5 gold right now.", nil, GREY) end
 
-      local bought, paid = UnseenBuys()
-      local held = {}
-      for itemID, own in pairs(PlanPart("own")) do
-        if type(own) == "table" then held[itemID] = own end
-      end
-      for item, units in pairs(bought) do
-        local itemID = tonumber(item)
-        if itemID then held[itemID] = Holding(held[itemID], units, paid[item], GuideFor(itemID), PlanPart("buys")[itemID]) end
+      local held = Held()
+      local posted = {}                                        -- since the file was made: no longer in the bank or the mail
+      for i = #db.trades, 1, -1 do
+        local t, kind, item, quantity = db.trades[i]:match("^%d+|(%d+)|(%a)|([^|]*)|(%d+)")
+        if t and tonumber(t) <= (tonumber(data.made) or 0) then break end
+        if kind == "P" and tonumber(item) then posted[tonumber(item)] = (posted[tonumber(item)] or 0) + tonumber(quantity) end
       end
       for itemID, own in pairs(held) do
-        if not bags[itemID] and (tonumber(own.n) or 0) > 0 then                  -- in the bank or the mail, or sold already
-          local row = fresh and Advise(itemID, own.n, live.going[itemID], now, own, GuideFor(itemID), posts)
+        local left = (tonumber(own.n) or 0) - (posted[itemID] or 0)
+        if not bags[itemID] and left > 0 then                  -- in the bank or the mail, or sold already
+          local row = fresh and Advise(itemID, left, live.going[itemID], now, own, GuideFor(itemID), posts)
           if row and row.kind == "list" and row.units * row.price >= SMALL then away[#away + 1] = row end
         end
       end
@@ -1674,7 +1781,7 @@ do
             local note = row.quick and ", what it cost before" or not row.now and ", none on sale now"
               or row.capped and ", usually sells at " .. Coin(row.capped)
               or row.evening and row.now < row.price and ", for the evening rise" or row.high and ", its 7-day high" or ""
-            Add(format("      %d h%s%s", row.hours, percent and format(", %d%% in 8 h if relisted", percent) or "", note),
+            Add(format("      %d h%s%s", row.hours, percent and format(", %d%% to sell in 8 h", percent) or "", note),
               (row.known and (row.profit >= 0 and "+" or "") or "get ") .. Rough(row.profit), GREY, row.id)
           end
         end
@@ -1683,48 +1790,206 @@ do
       if #away > 0 then
         Add("GOOD PRICE, BUT NOT IN YOUR BAGS", nil, GREEN)
         for i = 1, math.min(#away, 2) do
-          Add("  " .. ItemName(away[i].id) .. ": bank or mail?", Coin(away[i].price) .. " each", nil, away[i].id)
+          local bank = InBank(away[i].id)
+          Add("  " .. ItemName(away[i].id) .. (bank > 0 and ": " .. bank .. " in the bank" or ": bank or mail?"), Coin(away[i].price) .. " each", nil, away[i].id)
         end
       end
 
       if #hold > 0 then
         local stake = 0
         for _, row in ipairs(hold) do stake = stake + row.stake end
-        Add("WAIT FOR A BETTER PRICE", Sum(stake) .. " tied up", GOLD)
+        Add("WAIT FOR A BETTER PRICE", Sum(stake) .. " tied up", GOLD, nil, 3)
         for i = 1, math.min(#hold, 4) do
           local row = hold[i]
           Add(format("  %d %s", row.count, ItemName(row.id)), row.from and "list " .. When(row.from)
-            or row.why and "at " .. Coin(row.price) or "until " .. Coin(row.target), nil, row.id)
+            or row.why == "enough listed for now" and "at " .. Coin(row.price) or "until " .. Coin(row.target), nil, row.id, 3)
           Add("      " .. (row.why or row.from and "for its day" or (fresh and "now " or "was ") .. Coin(row.now or 0)
             .. (row.slow and "; low for days: selling now gets " .. Rough(row.count * (row.now or 0) * SALE_CUT)
-              or row.sure and "; target: " .. row.sure .. " confidence" or "")), nil, GREY, row.id)
+              or row.sure and "; target: " .. row.sure .. " confidence" or "")), nil, GREY, row.id, 2)
         end
-        if #hold > 4 then Add(format("      and %d more", #hold - 4), nil, GREY) end
+        if #hold > 4 then Add(format("      and %d more", #hold - 4), nil, GREY, nil, 2) end
       end
       if not fresh and #list == 0 then
         Add(live and "Scan first: the prices here are too old." or "Prices to act on come with the scan.", nil, GREEN)
       end
     end
-    local under = {}
-    for itemID, prices in pairs(live and age <= LIVE and live.house == (ahLocation and ahLocation.house) and posts.prices or {}) do
-      local going, mine = live.going[itemID], PlanPart("own")[itemID]
-      if going and not PlanPart("buys")[itemID] and not (type(mine) == "table" and mine.from) then
-        for price in pairs(prices) do
-          if going < price then under[#under + 1] = { id = itemID, price = price, now = going } end
+    local under, dead = {}, {}
+    for _, auction in ipairs(live and age <= LIVE and live.house == (ahLocation and ahLocation.house) and posts.all or {}) do
+      local itemID, price = auction.id, auction.price
+      local going, own, buy, guide = live.going[itemID], PlanPart("own")[itemID], PlanPart("buys")[itemID], GuideFor(itemID)
+      if going and going < price then
+        if price >= DEAD * going and going >= NEAR * (guide and guide[2] or math.huge) and auction.units * going >= SMALL
+          and (auction.ends or now) - now >= DEAD_LEFT then
+          dead[#dead + 1] = auction
+        elseif going < 0.98 * price and not buy and not (type(own) == "table" and own.from) and not under[itemID .. ":" .. price] then
+          under[itemID .. ":" .. price] = true
+          under[#under + 1] = auction
         end
       end
     end
+    table.sort(dead, function(a, b) return a.units * a.price > b.units * b.price end)
     table.sort(under, function(a, b) return a.price > b.price end)
-    for i = 1, math.min(#under, 2) do
-      Add("Undercut: " .. ItemName(under[i].id), format("%s, now %s", Rough(under[i].price), Rough(under[i].now)), GREY, under[i].id)
+    for i = 1, math.min(#dead, 2) do
+      local auction = dead[i]
+      Add(format("Unlikely to sell: %d %s", auction.units, ItemName(auction.id)), format("%s, now %s", Coin(auction.price), Coin(live.going[auction.id])), GOLD, auction.id)
     end
-    if posts.count > 0 then Add(format("Your listings: %d still up", posts.count), "first ends " .. When(posts.first), GREY) end
-    if posts.today > 0 then Add("Sold today, after the cut", Sum(posts.today), GREY) end
+    for i = 1, math.min(#under, 2) do
+      local auction = under[i]
+      Add("Undercut: " .. ItemName(auction.id), format("%s, now %s", Coin(auction.price), Coin(live.going[auction.id])), GREY, auction.id)
+    end
+    if posts.count > 0 and (mine or not C_AuctionHouse.QueryOwnedAuctions) then Add(format("Your listings: %d still up", posts.count), "first ends " .. When(posts.first), GREY) end
+    if mine and mine.sold > 0 then Add(format("Sold, the money comes by mail: %d", mine.sold), Sum(mine.sales), GREY, nil, 1) end
+    if posts.today > 0 then Add("Sold today, after the cut", Sum(posts.today), GREY, nil, 1) end
     return rows
+  end
+
+  ---- What the game's own Sell or Buy view shows right now ----
+
+  -- { mode, id, units, price, code } of the view that is open, or nil.
+  local function View()
+    local ah = AuctionHouseFrame
+    for _, name in ipairs({ "CommoditiesSellFrame", "ItemSellFrame" }) do
+      local f = ah[name]
+      if f and f.GetItem and f:IsShown() then
+        local item = f:GetItem()
+        if item and item:IsValid() then
+          return { mode = "sell", id = C_Item.GetItemID(item), item = name == "ItemSellFrame" and item, units = f:GetQuantity() or 0,
+            price = f.PriceInput and f.PriceInput:GetAmount() or 0, code = f:GetDuration() }
+        end
+      end
+    end
+    local buy = ah.CommoditiesBuyFrame
+    if buy and buy.GetItemID and buy:IsShown() and buy:GetItemID() then
+      return { mode = "buy", id = buy:GetItemID(), units = buy.BuyDisplay:GetQuantitySelected() or 0 }
+    end
+  end
+
+  -- What others offer of the item that is open, as a bucket, cheapest first, and whether the game has sent all of it.
+  local function Offered(itemID)
+    local bucket = {}
+    for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0 do
+      local offer = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+      local units = offer and offer.quantity - (offer.numOwnerItems or 0) or 0
+      if units > 0 then bucket[#bucket + 1], bucket[#bucket + 2] = offer.unitPrice, units end
+    end
+    return bucket, C_AuctionHouse.HasFullCommoditySearchResults(itemID)
+  end
+
+  local function Hours(units, flow)
+    local hours = units / flow
+    return hours < 1 and "under 1 h of trade" or hours < 48 and format("%d h of trade", Round(hours)) or format("%d days of trade", Round(hours / 24))
+  end
+
+  local function SellDesk(Add, view, bucket, full, flow)
+    if view.price <= 0 or view.units <= 0 then return end
+    local own, now = Held()[view.id], GetServerTime()
+    local paid = own and own.cost and own.cost + (tonumber(own.lost) or 0)
+    local ahead = 0
+    for i = 1, #bucket, 2 do
+      if bucket[i] < view.price then ahead = ahead + bucket[i + 1] end
+    end
+    local percent, word = Chance.Sell(view.id, view.price)
+    Add(format("  %d at %s", view.units, Coin(view.price)), percent and format("%s: %d%% to sell in 8 h", word, percent) or "", nil, view.id)
+    if ahead > 0 then
+      Add(format("      %s%d cheaper", full and "" or "at least ", ahead), flow > 0 and Hours(ahead, flow) or "", GREY, view.id)
+    elseif #bucket > 0 then
+      Add("      nobody is cheaper", "next is " .. Coin(bucket[1]), view.price < 0.95 * bucket[1] and GOLD or GREY, view.id)
+    end
+    if #bucket > 0 and not view.item then                       -- the amount LIST NOW would say
+      local row = Advise(view.id, view.units, Going(bucket, flow), now, own, GuideFor(view.id), Posts(now))
+      if row and row.kind == "list" and row.units < view.units then
+        Add(format("      %d is enough for %d h", row.units, row.hours), "the rest may not sell", GOLD, view.id)
+      end
+    end
+    local fee
+    if view.item then
+      local ok, sum = pcall(C_AuctionHouse.CalculateItemDeposit, view.item, view.code, view.units)
+      fee = ok and tonumber(sum) or 0
+    else
+      fee = Deposit(view.id, view.code, view.units)
+    end
+    local net = view.units * view.price * SALE_CUT
+    local gain = paid and net - view.units * paid
+    local dear = gain and gain >= 0 and fee > DEPOSIT_SHARE * gain
+    Add("      deposit " .. Coin(fee) .. (dear and ", too dear" or ""), gain and (gain < 0 and "A LOSS of " .. Rough(-gain) or "you make " .. Rough(gain) .. " if all sell")
+      or "you get " .. Rough(net) .. " if all sell", gain and (gain < 0 or dear) and GOLD or GREY, view.id)
+  end
+
+  -- The limit is the one of the opportunities and of "high" buy confidence: what an item often dips to is no reason to buy.
+  local function BuyDesk(Add, view, bucket, full, flow)
+    local offers, now = Offers(bucket), GetServerTime()
+    if #offers == 0 then return end
+    local live, plan, guide = type(db.live) == "table" and db.live or {}, PlanPart("buys")[view.id], GuideFor(view.id)
+    local find = db.settings.buyList and now - (tonumber(live.t) or 0) <= LIVE and type(live.finds) == "table" and live.finds[view.id]
+    local timed = type(plan) == "table" and now >= plan.from and now < plan.to and plan
+    local limit = find and find.limit or timed and timed.limit or Chance.HighUnder(view.id)
+    if limit then
+      local units, book = 0, type(live.book) == "table" and live.book[view.id]
+      for _, offer in ipairs(offers) do
+        if offer[1] > limit then break end
+        units = units + offer[2]
+      end
+      local enough = find and find.units or timed and timed.units or type(book) == "table" and book[4] or flow * 0.5
+      Add("  worth up to " .. Coin(limit) .. " each", units == 0 and "none now, cheapest " .. Coin(offers[1][1])
+        or format("%d there%s", units, enough >= 1 and units > enough and format(", %d is enough", enough) or ""), nil, view.id)
+    else
+      local percent, word = Chance.Buy(view.id)
+      Add("  no good price known", percent and format("buy confidence %s, %d%%", word, percent) or word or "", nil, view.id)
+    end
+    if view.units <= 0 then return end
+    local left, cost = view.units, 0
+    for _, offer in ipairs(offers) do
+      local take = math.min(left, offer[2])
+      left, cost = left - take, cost + take * offer[1]
+      if left <= 0 then break end
+    end
+    if left <= 0 then
+      local even = ceil((cost / view.units + Deposit(view.id, 1, 1)) / SALE_CUT)
+      Add(format("      %d cost %s", view.units, Rough(cost)), "break even at " .. Coin(even), guide and guide[2] > 0 and even > guide[2] and GOLD or GREY, view.id)
+    end
+    if flow > 0 and view.units >= TOO_MANY_H * flow then
+      Add(format("  %d IS A LOT: %s", view.units, Hours(view.units, flow)), "hard to resell", GOLD, view.id)
+    end
+  end
+
+  -- Rows about the item in the game's own Sell or Buy view.
+  function Overview.Desk()
+    local rows, view = {}, View()
+    if not view then return rows end
+    local bucket, full = {}, false
+    if not view.item then bucket, full = Offered(view.id) end
+    local guide = GuideFor(view.id)
+    local function Add(left, right, color, itemID) rows[#rows + 1] = { left = left, right = right or "", color = color, id = itemID } end
+    (view.mode == "sell" and SellDesk or BuyDesk)(Add, view, bucket, full, guide and tonumber(guide[5]) or 0)
+    if #rows > 0 then
+      table.insert(rows, 1, { left = (view.mode == "sell" and "SELLING " or "BUYING ") .. ItemName(view.id), right = "", color = GREEN, id = view.id })
+    end
+    return rows
+  end
+
+  -- Redraw when the view, the amount or the price changes. Looking is cheap, and nothing in the game's window is hooked.
+  local shown, since = "", 0
+  local function Watch(_, passed)
+    since = since + passed
+    if since < 0.2 then return end
+    since = 0
+    local ok, view = pcall(View)
+    local now = ok and view and table.concat({ view.mode, view.id, view.units, view.price or 0, view.code or 0 }, "|") or ""
+    if now ~= shown then
+      shown = now
+      Overview.Refresh()
+    end
   end
 
   local function Draw()
     local rows = Overview.Rows()
+    local ok, desk = pcall(Overview.Desk)            -- the game's own window may change with a patch: the rest stays
+    for i, row in ipairs(ok and desk or {}) do table.insert(rows, 1 + i, row) end      -- under "Scanned", where it stays still
+    for rank = 1, 3 do
+      for i = #rows, 1, -1 do
+        if #rows > ROWS and rows[i].rank == rank then table.remove(rows, i) end
+      end
+    end
     for i, line in ipairs(panel.lines) do
       local row = rows[i]
       line.itemID = row and row.id
@@ -1766,6 +2031,7 @@ do
       back:SetColorTexture(0, 0, 0, 0.85)
     end
     panel = f
+    f:SetScript("OnUpdate", Watch)
     f:SetSize(WIDTH, 200)
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -1847,16 +2113,48 @@ do
 end
 
 ---------------------------------------------------------------------------
+-- The greeting at login (Welcome.lua)
+---------------------------------------------------------------------------
+
+local WELCOME_DELAY = 3          -- seconds after the loading screen
+
+-- asked = by /ahs welcome. Returns false when there is nothing to show it with.
+local function Greet(asked)
+  local now = GetServerTime()
+  local last = type(db.greeted) == "table" and db.greeted or {}
+  local lines = type(last.lines) == "table" and last.lines or {}
+  db.greeted = { t = now, lines = lines, rich = last.rich }
+  if not AHSnapshotWelcome or not asked and InCombatLockdown and InCombatLockdown() then return false end
+  local today = date("*t", now)
+  local _, class = UnitClass("player")
+  local rich = GetMoney() >= 10000000
+  local context = { rich = rich and not last.rich, hour = today.hour, day = today.day, month = today.month, wday = today.wday, class = class,
+    purse = GetMoney(), away = last.t and (now - last.t) / 86400 or 0 }
+  local line = AHSnapshotWelcome.Pick(context, lines)
+  table.insert(lines, line[2])
+  while #lines > 12 do table.remove(lines, 1) end
+  db.greeted.rich = last.rich or rich or nil
+  local made = type(AHSnapshotPlanData) == "table" and tonumber(AHSnapshotPlanData.made)
+  local hours = made and floor((now - made) / 3600)
+  AHSnapshotWelcome.Show(line, AHSnapshotWelcome.Title(UnitName("player"), context),
+    "AHSnapshot " .. VERSION .. (hours and format(", prices %s", hours < 1 and "under an hour old" or hours .. " h old") or ""))
+  return true
+end
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("AUCTION_HOUSE_SHOW")
 frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 frame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-pcall(frame.RegisterEvent, frame, "BAG_UPDATE_DELAYED")
+for _, event in ipairs({ "BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "OWNED_AUCTIONS_UPDATED" }) do
+  pcall(frame.RegisterEvent, frame, event)
+end
 -- registering an event this client does not have raises an error: that one is then not tracked
 for event in pairs(TradeEvents) do pcall(frame.RegisterEvent, frame, event) end
 
@@ -1871,14 +2169,21 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif not db then
     return
   elseif event == "PLAYER_LOGIN" then       -- also after a /reload; the chat window is ready by now
-    local read = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
-    local ok, version = pcall(read, ADDON_NAME, "Version")
-    Print(format("version %s loaded.", ok and version or "unknown"))
+    Print(format("version %s loaded.", VERSION))
+    if db.seenVersion ~= VERSION then
+      db.seenVersion = VERSION
+      Print("New: " .. NEWS .. (AHSnapshotWelcome and "" or " Restart the game once to meet the auctioneer."))
+    end
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+    if arg1 and db.settings.welcome then C_Timer.After(WELCOME_DELAY, function() pcall(Greet) end) end      -- a login, not a /reload
   elseif event == "AUCTION_HOUSE_SHOW" then
     ahOpen = true
+    if AHSnapshotWelcome then pcall(AHSnapshotWelcome.Hide) end          -- it could lie over the window and take a click
     ahLocation = AuctionHouseLocation()
     EnsureButton()
     Overview.Open()
+    C_Timer.After(1, function() if SecondsUntilReady() > 0 or not db.settings.autoScan then Overview.AskOwn() end end)
     if db.settings.autoScan then
       C_Timer.After(AUTO_SCAN_DELAY, function()
         if ahOpen then
@@ -1887,10 +2192,13 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         end
       end)
     end
-  elseif event == "BAG_UPDATE_DELAYED" then
+  elseif event == "BAG_UPDATE_DELAYED" or event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
     Overview.Later()
+  elseif event == "OWNED_AUCTIONS_UPDATED" then
+    pcall(Overview.ReadOwn)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     ahOpen = false
+    Overview.Forget()
     if scan then
       scan.closedAt = scan.closedAt or GetTime()
       Print("Auction house closed while recording; finishing with what is still readable.")
@@ -1979,6 +2287,13 @@ SlashCmdList.AHSNAPSHOT = function(input)
     Overview.Place()
     if ahOpen then Overview.Open() end
     Print("The overview beside the auction house is " .. state .. ".")
+  elseif cmd == "welcome" then
+    if rest == "on" or rest == "off" then
+      Print("The greeting at login is " .. Switch("welcome", rest) .. ".")
+    else
+      local ok, shown = pcall(Greet, true)
+      if not (ok and shown) then Print("Restart the game once: it finds the new pictures only then.") end
+    end
   elseif cmd == "prices" then
     local state = Switch("prices", rest)
     local data = AHSnapshotPlanData
@@ -2014,6 +2329,6 @@ SlashCmdList.AHSNAPSHOT = function(input)
       Print(format("This deletes all %d stored snapshots. Type /ahs clear yes to confirm.", #db.snapshots))
     end
   else
-    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | trades [on|off] | buys [on|off] | prices [on|off] | overview [on|off|reset] | max <n> | clear")
+    Print("Commands: /ahs status | scan | cancel | auto [on|off] | repeat [on|off] | trades [on|off] | buys [on|off] | prices [on|off] | overview [on|off|reset] | welcome [on|off] | max <n> | clear")
   end
 end

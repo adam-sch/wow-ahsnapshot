@@ -1,9 +1,10 @@
 ## Interface: 16001
 ## Title: AHSnapshot
 ## Notes: Records a price snapshot of the whole auction house each time you visit it, for offline analysis.
-## Version: 0.11.2
+## Version: 0.12.0
 ## SavedVariables: AHSnapshotDB
 ## Category: Auction/Economy
 
 PlanData.lua
+Welcome.lua
 AHSnapshot.lua

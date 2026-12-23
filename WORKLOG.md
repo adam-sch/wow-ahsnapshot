@@ -3,6 +3,19 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-23 (00:16): a greeting, and checks while you type, 0.12.0
+
+- **Greeting:** at login the hall's orc or dwarf drops in for ten seconds (`Welcome.lua`, picture from `tools/welcome/build.py`). Never after a `/reload` or in combat. The game finds new files only at a full start. `/ahs welcome` shows one, `off` stops them.
+- **Ideas tested before building** (three searches, then retested with the addon's own rules). Kept:
+  - The Sell view is checked as you type: chance, who is cheaper, deposit, profit or loss. The Buy view: the price worth paying, how many are left at it, break-even, and a warning from 5 hours of trade in one purchase (the Blinding Powder was 7.6).
+  - Your listings come from the game (`QueryOwnedAuctions`), sold ones apart, so no more guessing from recorded posts. A listing 20% or more over a market at its usual price, with 7.5 hours or more to go, is called unlikely to sell.
+  - More is listed at once: everything, while the deposits stay under 10% of the profit on what surely sells. Replay: 27% of a stock sold in three days against 11%, gold about equal. The phone alert uses the same amounts.
+  - A purchase is rated low when over twice the usual (median of 72 h) amount is on sale: those won 41% and lost 8% on average, the others 66% and +9%, on 913 cases from 12-15 to 12-21, one week.
+- **Tested and dropped:** listing over a few stray cheap units (fires in 1% of listings, unproven for 5 g and more), 1% instead of 1 copper under, relisting dead stock for profit (about zero), leading and following items, best hour to list, overnight listings above the market, "price spike, sell" and "price falling, don't buy" alerts.
+- A trial as the player with real prices found that the Buy view called a usual dip worth buying, that goods just posted were looked for in the bank and that dead listings were misread; fixed.
+- The version said at login is now in the Lua file: after a `/reload` the game may still hold the old .toc.
+- **Next:** in the game, compare "still up" with the Auctions tab once (is a buyout per unit?) and the deposits with the Sell view. As before: after 50 posts and 10 settled high buys, check the ratings.
+
 ## 2026-12-22 (23:20): nothing under 3 s a unit, 0.11.2
 
 - Items under 3 silver a unit are no longer suggested as buys (opportunities, dumped stacks, high buy confidence, "Best to buy now"): 50 g of them is thousands of units, which block the bags and the mailbox. Their prices and ratings stay on tooltips.

@@ -47,6 +47,7 @@ MIN_GAIN = 0.05                    # least profit, as a share of what it cost, t
 TOP = 1.3                          # times the usual selling price: listings above that were rarely reached again
 DEPOSIT_SHARE = 0.25               # list for the longest time whose deposit is at most this share of the profit
 OWN_SHARE = {2: 0.25, 8: 0.5, 72: 2.0}     # of an hour's flow, by hours on sale (72: relisted over three days)
+MORE = 0.10                        # list more than one surely sells while all deposits stay under this share of the profit on that
 FLOW_PER_SOLD = 5                  # flow() against the regional sales figure, where there are too few hours
 
 
@@ -82,6 +83,8 @@ class Guide:
     # the chances, see chance.py
     day: int = 0                   # median market value of the last 24 hours; 0 = no rating of a buy
     start: int = 0
+    stock: int = 0                 # units usually on sale
+    glut: bool = False             # far more than that now
     won: float = 0.0
     peaks: list = field(default_factory=list)      # empty = no rating of a listing
     cost: float = 0.0              # of a unit, for as many as chance.py buys
@@ -201,6 +204,13 @@ def own_units(flow_h: float, hours: int) -> int:
     return int(OWN_SHARE.get(hours, 0.25) * flow_h)
 
 
+def list_units(flow_h: float, hours: int, deposit: float, profit: float) -> int:
+    """Units worth listing: what sells for sure, and more while the deposits for all of it stay a small share of the
+    profit on that. In the replay of 2026-12-23 stock sold more than twice as fast this way, for about the same gold."""
+    sells = max(1, own_units(flow_h, hours))
+    return max(sells, int(MORE * sells * profit / deposit)) if deposit > 0 else 10 ** 9
+
+
 def quantile(values: list[tuple[float, float]], q: float) -> float:
     """The first value whose share of the weight, from the cheapest up, reaches q."""
     values = sorted(values)
@@ -268,10 +278,12 @@ def chances(g: Guide, at_ts: int) -> None:
     found = chance.steady(g.pts, g.flow, price_at)
     if found:
         g.day, g.start = found
+        g.stock = chance.stock(g.pts)
+        g.glut = 0 < chance.GLUT * g.stock < p.qty
         units = max(1.0, min(0.5 * g.flow, chance.BUY_CAP / max(p.mkt, p.minp), chance.BUY_BOOK * p.qty))
         g.cost = average_cost(p, units)
         if young and units * g.cost >= chance.BUY_MIN:
-            g.good = chance.buy(g.cost, g.day, g.start)
+            g.good = chance.buy(g.cost, g.day, g.start, g.glut)
     found = chance.record(g.pts, g.flow, under)
     if found and g.sell:
         g.won, g.peaks = found
