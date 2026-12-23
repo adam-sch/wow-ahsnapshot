@@ -3,6 +3,13 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-22 (20:30): the dashboard is a pixel-art auction hall
+
+- Rethought from scratch: an orc auctioneer calls out the one thing to do now, a dwarf keeps count, items to watch hang as WANTED posters, the stock lies in a vault whose heap of gold grows with the profit. All art is drawn for it, in code; nothing is loaded from outside.
+- The parts are in `tools/dashboard/`; `build.py` puts them into `analyzer/ahsnap/dashboard.html`. Edit the parts, not the built file.
+- After a usability check: on a phone what to buy comes before the rooms, prices over 3 hours old give no orders, each buy shows its deadline and how often such trades fell short, the page reloads only when it has changed.
+- About 5% of one core at rest on a desktop, 2 to 2.5% at phone size, nothing when the tab is hidden (measured in headless Chromium, not on a phone).
+
 ## 2026-12-22 (evening): opportunities instead of the plan, addon 0.10.0
 
 - **Direction:** no fixed plan or routine any more. Quick and long opportunities worth real gold, listings of 2 to 8 hours, nothing for 1 or 2 g.

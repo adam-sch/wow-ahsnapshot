@@ -197,7 +197,7 @@ In a replay of four days (12-19 to 12-22) with 600 gold, the quick trades and ad
 
 **Best times:** the dashboard shows for about 55 raid items, herbs and foods the hour they were cheapest and the later hour they sold best, the cheapest and dearest day of the week, and what trading on it would have made after fees (`analyzer/ahsnap/rhythm.py`). Each day is scored with hours chosen from the other days. Most items fail this test, and days of the week rest on a few weeks only.
 
-**Dashboard:** `plan.html` is one self-contained page: what to do now, what to watch, your stock, best times, price histories and the price guide. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` adds the upload commands for a new PC.
+**Dashboard:** `plan.html` is one self-contained page, drawn as a pixel-art auction hall: what to do now, what to watch, your stock, the price guide, price histories and best times. Its parts are in `tools/dashboard`; `python tools/dashboard/build.py` puts them together. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` adds the upload commands for a new PC.
 
 **In the game:** with plan export on, every `import` also publishes `PlanData.lua` with the addon (once `push` has published the addon itself). The uploader brings it to each PC and `/reload` loads it. Data older than 36 hours gives no advice; usual prices are shown for 72 hours, with their age. On a Horde character or in a neutral auction house nothing is advised, because the prices are the Alliance's. The addon never buys, posts or cancels anything.
 
