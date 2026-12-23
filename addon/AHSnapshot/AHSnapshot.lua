@@ -1851,6 +1851,7 @@ end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("AUCTION_HOUSE_SHOW")
 frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 frame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
@@ -1868,6 +1869,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     end
   elseif not db then
     return
+  elseif event == "PLAYER_LOGIN" then       -- also after a /reload; the chat window is ready by now
+    local read = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+    local ok, version = pcall(read, ADDON_NAME, "Version")
+    Print(format("version %s loaded.", ok and version or "unknown"))
   elseif event == "AUCTION_HOUSE_SHOW" then
     ahOpen = true
     ahLocation = AuctionHouseLocation()

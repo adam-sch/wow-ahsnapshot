@@ -1082,6 +1082,18 @@ def main() -> None:
                and max(len(x) for x in packed[20]["items"].values()) < 51000
                and len(reload.globals().AHSnapshotDB.snapshots) == 21)
 
+    # The version is said once in chat at login and /reload, on clients with the new or the old function or none.
+    def said(setup: str) -> list[str]:
+        lua, sim = new_runtime()
+        lua.execute(setup)
+        before = len(sim.log)
+        sim.fire("PLAYER_LOGIN")
+        return list(sim.log.values())[before:] + list(sim.errors.values())
+
+    old_way = "function GetAddOnMetadata(name, field) return name == 'AHSnapshot' and field == 'Version' and '1.2.3' or nil end"
+    version_ok = (all(len(x) == 1 and x[0].endswith(": version 1.2.3 loaded.") for x in (said(old_way), said("C_AddOns = {} " + old_way.replace("function ", "function C_AddOns."))))
+                  and [x.split(": ")[1] for x in said("")] == ["version unknown loaded."])
+
     # Scans the analyzer has are dropped at login, but for the last two; the others stay.
     def kept(plan: str) -> list[int]:
         old = lupa.LuaRuntime(unpack_returned_tuples=True)
@@ -1113,6 +1125,7 @@ def main() -> None:
 
     checks = [("old 150-snapshot limit upgraded to 30", upgrade_ok),
               ("scans saved by older versions are packed at login; 300,000 different prices still load", pack_ok),
+              ("the version is announced once at login", version_ok),
               ("scans already imported are dropped at login, but for the last two", tidy_ok)]
     for i, when in enumerate(visits):
         sim.epoch = int(when.timestamp()) - int(sim.clock)

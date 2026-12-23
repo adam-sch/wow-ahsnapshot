@@ -3,6 +3,10 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-22 (23:05): the addon says its version, 0.11.1
+
+- At login and after each `/reload` it prints "version 0.11.1 loaded." in chat, so you can see whether an update has arrived.
+
 ## 2026-12-22 (22:30): buy and sell confidence, recent peaks, addon 0.11.0
 
 - **Tooltips and price guide:** "ideal weekly sell" is gone. In its place: the highest price of the last 7 days and the peaks of the last two weeks' Tuesday and Saturday nights (17:00 to midnight), with their times. A price counts when it held for about two hours, on a scan with enough on sale, at no more than five times the usual. Before 12-15 there are no hourly prices, so there is one Saturday so far.
