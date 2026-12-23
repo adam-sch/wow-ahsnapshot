@@ -26,7 +26,6 @@ import http.client
 import json
 import socket
 import sqlite3
-import statistics
 import time
 import urllib.error
 import urllib.parse
@@ -466,7 +465,7 @@ def fetch_latest(conn: sqlite3.Connection, client: Client, specs: list[HouseSpec
             continue
         last = latest_updated(conn, spec.region, info.house_id)
         if last is not None and info.updated is not None and info.updated <= last:
-            res.status, res.detail = "unchanged", f"newest scan already stored ({_day(last)} {_hm(last)} UTC)"
+            res.status, res.detail = "unchanged", f"newest scan already stored ({datetime.fromtimestamp(last, timezone.utc):%Y-%m-%d %H:%M} UTC)"
             continue
         meta_key = f"umbral_items_request|{spec.region}|{info.house_id}"
         asked = _meta_get(conn, meta_key)
@@ -486,10 +485,6 @@ def fetch_latest(conn: sqlite3.Connection, client: Client, specs: list[HouseSpec
         if not res.store.added:
             res.detail = "the source has not published a newer scan yet"
     return results
-
-
-def _hm(ts: int) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%M")
 
 
 def backfill_daily(conn: sqlite3.Connection, client: Client, region: str, house_id: int,
@@ -614,22 +609,12 @@ def daily(conn: sqlite3.Connection, key: str, *, house: str | None = None, since
 def hourly_profile(conn: sqlite3.Connection, key: str, *, field: str = "mkt", tz=None, house: str | None = None,
                    since: int | None = None):
     """Like analysis.hourly_profile, over this source's hourly prices (`field`: minp, mkt or med)."""
-    from .analysis import HourRow, local_dt
+    from .analysis import hour_rows, local_dt
     by_hour: dict[int, list[tuple[float, float]]] = defaultdict(list)
     for p in series(conn, key, house=house, since=since):
         if p[field] is not None:
             by_hour[local_dt(p["ts"], tz).hour].append((p[field], p["qty"] or 0))
-    out = []
-    for h in range(24):
-        vals = by_hour.get(h, [])
-        if not vals:
-            out.append(HourRow(h, 0, None, None, None, None))
-            continue
-        prices = sorted(v[0] for v in vals)
-        q = statistics.quantiles(prices, n=4, method="inclusive") if len(prices) >= 2 else [prices[0]] * 3
-        out.append(HourRow(h, len(vals), statistics.median(prices), q[0], q[2],
-                           statistics.median(v[1] for v in vals)))
-    return out
+    return hour_rows(by_hour)
 
 
 def counts(conn: sqlite3.Connection) -> dict[str, int]:

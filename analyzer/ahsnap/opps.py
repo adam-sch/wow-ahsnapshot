@@ -28,12 +28,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import guide, hotfixes, ledger, umbral
-from .market import CRASH, CUT, DAY_START_HOUR, PLAN_TZ, PLAYER_HOURS, STALE_AFTER, g
+from .market import CUT, DAY_START_HOUR, HOUSE, PLAN_TZ, PLAYER_HOURS, STALE_AFTER, g
 
 TRADE_MAX = 150_0000               # copper in one trade
 MIN_GAIN = 5_0000                  # least gain of a trade worth the effort, after fees
 EVENING_GAIN = 8_0000              # of an evening trade: in a replay they brought a third of what they promised
-LISTING = (2, 8)                   # hours; 24 hours only costs more in deposits
 LEAVING_HOUR = 22                  # from then on, a listing should last the night
 
 LAYER_FLOW = 2                     # units an hour: slower things did not sell again in time
@@ -41,7 +40,7 @@ LAYER_FLOW = 2                     # units an hour: slower things did not sell a
 EVENING_DAYS, EVENING_SEEN = 5, 4  # days looked at, and needed
 EVENING_SHARE = 0.66               # of them on which the evening paid more than the fees
 EVENING_BEAT = 1.10                # evening price after the cut against the morning's
-EVENING_Q, EVENING_TOP = 0.25, 1.5 # the list price: this quantile of the evenings, at most this rise
+EVENING_TOP = 1.5                  # the list price: the rise three evenings in four reached, at most this
 EVENING_FLOOR = 0.75               # of the 3-day price: under it something has happened
 BUY_HOURS = range(9, 14)
 RUSH = range(15, 23)
@@ -152,6 +151,11 @@ class Board:
     def stale(self) -> bool:
         return self.through is None or (self.at - self.through).total_seconds() > STALE_AFTER + 1800
 
+    @property
+    def names(self) -> list[str]:
+        """What you hold or could buy."""
+        return sorted({o.name for o in self.opps} | {h.name for h in self.stock})
+
     def buys(self) -> list[Opp]:
         return [] if self.stale else [o for o in self.opps if o.good(int(self.at.timestamp()))]
 
@@ -202,18 +206,17 @@ def evening(item: guide.Guide, vendor: int | None, at: datetime) -> Opp | None:
         rush = [hours[h].minp for h in RUSH if h in hours]
         if len(morning) >= 3 and len(rush) >= 5:
             ratios.append(max(rush) / statistics.median(morning))
-    if len(ratios) < EVENING_SEEN or sum(r * (1 - CUT) > EVENING_BEAT for r in ratios) < EVENING_SHARE * len(ratios):
+    wins = sum(r * (1 - CUT) > EVENING_BEAT for r in ratios)
+    if len(ratios) < EVENING_SEEN or wins < EVENING_SHARE * len(ratios):
         return None
     day3 = _median_since(item.pts, at_ts, 72, "mkt")
     limit = int(min(_median_since(item.pts, at_ts, 24, "mkt") or day3, day3))
-    rise = min(EVENING_TOP, statistics.quantiles(ratios, n=4, method="inclusive")[0] if EVENING_Q == 0.25 else min(ratios))
-    sell = int(limit * rise)
+    sell = int(limit * min(EVENING_TOP, statistics.quantiles(ratios, n=4, method="inclusive")[0]))
     last = item.pts[-1]
     units = int(min(guide.own_units(item.flow, 8), 0.15 * last.qty, TRADE_MAX // limit))
     each = sell * (1 - CUT) - limit - ledger.deposit(vendor, 8)
     if units < 1 or units * each < EVENING_GAIN or limit > item.sell or each < 0.10 * limit or last.mkt < EVENING_FLOOR * day3:
         return None
-    wins = sum(r * (1 - CUT) > EVENING_BEAT for r in ratios)
     return Opp("evening", item.key, item.name, units, limit, sell, units * each, 8, _at(today, 9, 30), _at(today, 13, 59),
                _at(today, 14, 30), _at(today, 18), f"dearer in the evening on {wins} of the last {len(ratios)} days", int(last.mkt))
 
@@ -226,7 +229,7 @@ def event(conn: sqlite3.Connection, ev: Event, name: str, at: datetime, held: bo
     if not row or row[1] is None or not first <= at.date() <= (ev.closes if held else last):
         return None
     key, vendor = row
-    then = [(d["minp"] + d["mkt"]) / 2 for d in umbral.daily(conn, key, house="Alliance", since=_at(ev.last[0], 0) - 86400)
+    then = [(d["minp"] + d["mkt"]) / 2 for d in umbral.daily(conn, key, house=HOUSE, since=_at(ev.last[0], 0) - 86400)
             if d["minp"] and d["mkt"] and str(ev.last[0]) <= d["day"] <= str(ev.last[1])]
     at_ts = int(at.timestamp())
     pts = guide.points(conn, key, at_ts, guide.LOOK_H)
@@ -235,9 +238,7 @@ def event(conn: sqlite3.Connection, ev: Event, name: str, at: datetime, held: bo
     level = statistics.median(then)
     fee = ledger.deposit(vendor, 8)
     limit = int((level * (1 - CUT) - fee) / EVENT_RETURN)
-    sales = umbral.sales(conn, key)
-    flow = guide.flow(pts, at_ts) or guide.FLOW_PER_SOLD * ((sales["sold_per_day"] if sales else 0) or 0) / 24
-    units = int(min(EVENT_LISTINGS * guide.own_units(flow, 2), TRADE_MAX // max(limit, 1)))
+    units = int(min(EVENT_LISTINGS * guide.own_units(guide.item_flow(conn, key, pts, at_ts), 2), TRADE_MAX // max(limit, 1)))
     gain = units * (level * (1 - CUT) - limit - fee)
     if not held and (units < 1 or gain < EVENT_GAIN):
         return None
@@ -252,23 +253,19 @@ def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> H
     own = ledger.result(conn, key, at_ts)
     if not own.position.units:
         return None
-    name = conn.execute("SELECT name FROM items WHERE key = ?", (key,)).fetchone()
-    h = Holding(key, (name and name[0]) or key, own.position.units, own.listed, own.position.unit_cost)
+    h = Holding(key, guide.name_of(conn, key) or key, own.position.units, own.listed, own.position.unit_cost)
     h.lost = own.lost_on_held / h.held
     h.even = (h.cost + h.lost) / (1 - CUT) if h.cost else None
-    pts = guide.points(conn, key, at_ts, guide.LOOK_H)
     item = guide.prices(conn, key, at)
-    if not pts or item is None:
+    if item is None:
         h.why = "no usual price known: look at what others ask"
         return h
-    h.now = int(pts[-1].minp)
+    pts, h.now = item.pts, item.now
     h.target = guide.target(item, h.cost, h.lost)
     opp = next((o for o in opps if o.key == key and at_ts < o.list_to), None)      # after that, its usual price
     if opp:                                  # bought for its evening or its event: that price, at that time
         h.target = max(opp.sell, math.ceil(h.even or 0))
         h.list_from, h.list_to = opp.list_from, opp.list_to
-    sales = umbral.sales(conn, key)
-    flow = guide.flow(pts, at_ts) or guide.FLOW_PER_SOLD * ((sales["sold_per_day"] if sales else 0) or 0) / 24
     vendor, free = ledger.vendor_price(conn, key), h.held - h.listed
     slot = bool(h.list_from) and h.list_from <= at_ts < h.list_to and h.now >= 0.6 * h.target
     top = max(h.target, int(item.sell * guide.TOP))
@@ -280,7 +277,7 @@ def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> H
     h.price = max(h.target, h.now - 1) if slot else min(h.now - 1, top)
     h.hours = guide.list_hours(vendor, max(h.price, h.target), h.cost, h.lost, 8 if slot or at.hour >= LEAVING_HOUR else 2)
     dear, h.hours = not h.hours, h.hours or 2
-    h.units = min(free, max(1, guide.own_units(flow, h.hours)))
+    h.units = min(free, max(1, guide.own_units(guide.item_flow(conn, key, pts, at_ts), h.hours)))
     h.deposit = h.units * ledger.deposit(vendor, h.hours)
     if free <= 0:
         h.action, h.why = "UP", "all listed"
@@ -304,7 +301,7 @@ def build(conn: sqlite3.Connection, at: datetime | None = None, remember: bool =
     at = (at or datetime.now(timezone.utc)).astimezone(PLAN_TZ)
     at_ts = int(at.timestamp())
     board = Board(at)
-    held = [k for k in ledger.traded_keys(conn, at_ts - ledger.MAX_AGE * 86400) if ledger.result(conn, k, at_ts).position.units]
+    held = ledger.held_keys(conn, at_ts)
     board.guide = guide.build(conn, at, remember=remember, also=held)
     newest = max((i.pts[-1].ts for i in board.guide if i.pts), default=None)
     board.through = _local(newest) if newest else None
@@ -332,18 +329,15 @@ def build(conn: sqlite3.Connection, at: datetime | None = None, remember: bool =
 
 def _bought_for(conn: sqlite3.Connection, key: str, opps: list[Opp], at: datetime) -> list[Opp]:
     """The opportunity a purchase belongs to: bought in its buying time, at or a little over its limit."""
-    name = conn.execute("SELECT name FROM items WHERE key = ?", (key,)).fetchone()
-    later = [o for ev in EVENTS if name and name[0] in ev.items and (o := event(conn, ev, name[0], at, held=True))]
+    name = guide.name_of(conn, key)
+    later = [o for ev in EVENTS if name in ev.items and (o := event(conn, ev, name, at, held=True))]
     day = later or [o for o in opps if o.key == key]
     if at.hour >= BUY_HOURS.stop and not any(o.kind == "event" for o in day):     # the evening of today, not tomorrow's
         noon = at.replace(hour=BUY_HOURS.stop - 1, minute=30, second=0, microsecond=0)
-        item = guide.prices(conn, key, noon)
+        day, item = [], guide.prices(conn, key, noon)
         if item:
-            item.pts = guide.points(conn, key, int(noon.timestamp()), guide.LOOK_H)
             item.flow = guide.flow(item.pts, int(noon.timestamp()))
             day = [o] if (o := evening(item, ledger.vendor_price(conn, key), noon)) else []
-        else:
-            day = []
     bought = conn.execute("SELECT ts, amount / qty FROM trades WHERE key = ? AND kind = 'B' ORDER BY ts DESC LIMIT 1", (key,)).fetchone()
     return [o for o in day if bought and o.buy_from <= bought[0] < o.list_to and (bought[1] or 0) <= o.limit * 1.05]
 
@@ -399,8 +393,7 @@ def alerts(board: Board) -> list[tuple[str, str]]:
 
 def hotfix_alert(conn: sqlite3.Connection, board: Board) -> list[tuple[str, str]]:
     """New hotfix notes that name something you hold or could buy, or can move the market, as one entry a day."""
-    names = sorted({o.name for o in board.opps} | {h.name for h in board.stock})
-    notes = [n for n in hotfixes.touching(conn, names, board.at.date(), days=2)
+    notes = [n for n in hotfixes.touching(conn, board.names, board.at.date(), days=2)
              if n["first_seen"] > board.at.timestamp() - 20 * 3600]      # so each is told on one day only
     if not notes:
         return []
@@ -426,13 +419,16 @@ def _plain(text: str) -> str:
     return "".join(c for c in text if c.isascii() and c.isprintable() and c not in '"\\')
 
 
-def game_file(board: Board, known=()) -> bytes:
+def game_file(board: Board, known=(), scans=()) -> bytes:
     """PlanData.lua for the addon: usual prices, what to look for in its scan, and what you hold. `known` are
-    the (time, item) of the purchases counted here: the addon adds the others itself."""
+    the (time, item) of the purchases counted here: the addon adds the others itself. `scans` are
+    the times of the scans safely imported: the addon need not keep them."""
     rows = {"guide": [], "layers": [], "buys": [], "own": []}
     for i in board.guide:
         if i.key.isdigit():      # a dip above the selling price is no price to buy at
-            rows["guide"].append(f"[{i.key}] = {{ {i.buy if i.buy < i.sell else 0}, {i.sell}, {i.week}, {i.sure}, {i.flow:.1f} }},")
+            rows["guide"].append(f"[{i.key}] = {{ {i.buy if i.buy < i.sell else 0}, {i.sell}, {i.high}, {i.sure}, {i.flow:.1f}, "
+                                 f"{i.high_at}, {i.tue}, {i.tue_at}, {i.sat}, {i.sat_at}, {i.day}, {i.start}"
+                                 + (f", {i.won:.2f}, " + ", ".join(map(str, i.peaks)) if i.peaks else "") + " },")
     for s in board.layers:
         if s.key.isdigit():
             rows["layers"].append(f"[{s.key}] = {{ {s.usual}, {s.units} }},")
@@ -453,5 +449,6 @@ def game_file(board: Board, known=()) -> bytes:
              f"made = {int(board.at.timestamp())},"]
     for name, body in rows.items():
         lines += [f"{name} = {{", *body, "},"]
-    lines += ["known = {", *(f'["{ts}|{_plain(key)}"] = true,' for ts, key in known), "},", "}", ""]
+    lines += ["known = {", *(f'["{ts}|{_plain(key)}"] = true,' for ts, key in known), "},",
+              "scans = {", *(f"[{ts}] = true," for ts in scans), "},", "}", ""]
     return "\n".join(lines).encode("ascii")

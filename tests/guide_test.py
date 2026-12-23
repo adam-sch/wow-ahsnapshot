@@ -1,4 +1,4 @@
-"""Price guide test: the three prices, how sure they are, what is left out, and the file the addon reads.
+"""Price guide test: the prices and peaks, how sure they are, what is left out, and the file the addon reads.
 Synthetic prices, no network.
 
 Run: python tests/guide_test.py
@@ -6,16 +6,16 @@ Run: python tests/guide_test.py
 
 from __future__ import annotations
 
-import math
+import json
 import random
 import sys
 import tempfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import guide, market, opps, store, umbral  # noqa: E402
+from ahsnap import guide, market, store, umbral  # noqa: E402
 
 TZ = market.PLAN_TZ
 HOUSE = 110
@@ -69,22 +69,14 @@ def main() -> int:
     w = World(tmp)
     conn = w.conn
 
-    print("the three prices")
+    print("buy at and sell at")
     wave = lambda t: 8000 if t.hour in (10, 11, 12, 2, 3, 4, 5) else 13500 if t.hour == 18 else 13000 if t.hour in range(16, 24) else 10000   # noqa: E731
     w.add("100", wave)
     g = guide.prices(conn, "100", AT)
     check(g.buy == 8000 and g.sell == 13000, "buy at the dip it makes every day, sell at the price it reaches every evening")
-    check(g.margin is not None and abs(g.margin - (13000 * 0.95 - 8000) / 8000) < 1e-9, "what is left after the cut, as a share of the purchase")
     w.add("101", lambda t: 10000)
     flat = guide.prices(conn, "101", AT)
-    check(flat.buy == flat.sell == 10000 and flat.margin is None and flat.week == 0, "a flat price: no margin and no weekly peak")
-    w.add("102", wave, vendor=20000)
-    check(guide.prices(conn, "102", AT).margin is None, "a deposit that eats the profit: reselling does not pay")
-    w.add("103", wave, vendor=None)
-    w.add("104", wave, qty=5000)
-    w.add("105", lambda t: 13000 if t.day == 15 and t.hour >= 16 else 8000)
-    check(all(guide.prices(conn, k, AT).margin is None for k in ("103", "104", "105")),
-          "no vendor price, weeks of stock, or a peak only once: no margin either")
+    check(flat.buy == flat.sell == flat.high == 10000, "a flat price: the same in all of them")
     w.add("106", lambda t: 9999 if t.day == 20 else 12345)
     check(guide._floor3(12345) == 12300 and guide._floor3(98.7) == 98 and guide._floor3(5) == 5 and guide._floor3(0.4) == 0,
           "rounded down to three digits")
@@ -92,23 +84,26 @@ def main() -> int:
     early = guide.prices(conn, "106", datetime(2026, 12, 19, 21, 40, tzinfo=TZ))
     check(early.buy == early.sell == 12300, "nothing later than the time asked for is used")
 
-    print("the weekly price")
-    today = date(2026, 12, 21)
-    days = {today - timedelta(days=n): 10000 for n in range(1, 30)}
-    for n in (4, 11, 18, 25):
-        days[today - timedelta(days=n)] = 14000
-    mid, week = guide.weekly(days, {}, set(), today)
-    check(mid == 10000 and abs(week - 10000 * math.sqrt(1.4 ** guide.DAILY_BRIDGE)) < 1, "a peak a week: half of that rise, on a log scale")
-    falling = {d: v * 0.97 ** ((d - today).days) for d, v in days.items()}
-    m2, w2 = guide.weekly(falling, {}, set(), today)
-    check(w2 / m2 < 1.45 and w2 < max(falling.values()), "a falling market: aims from today's price, not at old peaks")
-    check(guide.weekly({d: v for d, v in days.items() if (today - d).days > 3}, {}, set(), today) is None, "days missing: no weekly price")
-    covered = {today - timedelta(days=n) for n in range(1, 8)}
-    _, hourly = guide.weekly(days, {d: 14000 for d in covered}, covered, today)
-    check(10000 < hourly < week, "weeks with hours use what listings really held")
-    w.add("107", wave, days=lambda d: 14000 if d.weekday() == 2 else 10000)
+    print("the high and the night peaks")
+    lag = guide.FEED_LAG_S
+    ts = lambda d, h: int(datetime(2026, 12, d, h, tzinfo=TZ).timestamp())      # noqa: E731
+    odd = {(14, 9): 30000, (14, 10): 30000, (14, 11): 31000, (15, 12): 25000, (15, 13): 24000, (15, 14): 24000, (16, 20): 45000,
+           (15, 18): 18000, (15, 19): 17000, (15, 20): 17000, (19, 21): 15000, (19, 22): 16000, (19, 23): 16000, (17, 3): 90000,
+           (17, 4): 90000, (17, 5): 90000}
+    w.add("107", lambda t: odd.get((t.day, t.hour), 10000))
     g7 = guide.prices(conn, "107", AT)
-    check((g7.week == 0 or g7.week > g7.sell) and g7.sell > g7.buy, "above the ordinary selling price, or not shown")
+    check((g7.high, g7.high_at) == (30000, ts(14, 9) + lag), "the highest price of the last 7 days, and when; no freak price")
+    check((g7.tue, g7.tue_at) == (17000, ts(15, 18) + lag), "Tuesday night: 17:00 to midnight, whatever the noon was")
+    check((g7.sat, g7.sat_at) == (15000, ts(19, 21) + lag), "Saturday night: what held for two hours, not one high scan")
+    late = guide.prices(conn, "107", AT + timedelta(days=1))
+    check(late.high == 24000 and late.tue == 17000, "a week later the high is gone, the nights of two weeks stay")
+    seen = [(0, 100), (900, 95), (3600, 90), (7200, 90), (3600 * 5, 500), (3600 * 5 + 900, 500), (3600 * 6, 80), (3600 * 7, 80)]
+    check(guide.peak(seen) == (90, 0) and guide.peak([(0, 100), (3600 * 3, 100)]) == (0, 0) and guide.peak([]) == (0, 0),
+          "two scans 15 minutes apart, or with a gap between them, do not count")
+    conn.execute("UPDATE ext_prices SET qty = 10 WHERE key = '107' AND minp IN (30000, 31000, 25000, 24000)")
+    check(guide.prices(conn, "107", AT).high == 17000, "nor does one with hardly any on sale")
+    w.add("112", lambda t: 10000, present=lambda s: datetime.fromtimestamp(s, TZ).weekday() != 5)
+    check(guide.prices(conn, "112", AT).sat == 0, "no scan on a Saturday night: no peak")
 
     print("how sure")
     good = dict(name="Moonberry", quality=1, sold=300, rate=0.6, avg_sale=10000)
@@ -141,12 +136,12 @@ def main() -> int:
     conn.execute("CREATE TABLE IF NOT EXISTS hotfixes (day TEXT, line TEXT, first_seen INTEGER, PRIMARY KEY (day, line))")
     conn.execute("INSERT INTO hotfixes(day, line, first_seen) VALUES ('2026-12-19', 'Item 101 now stacks to 40.', 0)")
     named = {g.key: g for g in guide.build(conn, AT)}["101"]
-    check(named.sure == guide.LOW and named.week == 0, "named in a recent hotfix: low, and no weekly price")
+    check(named.sure == guide.LOW, "named in a recent hotfix: low")
     conn.execute("DELETE FROM hotfixes")
 
     print("no coming and going")
     guide.build(conn, AT, remember=True)
-    row = lambda: __import__("json").loads(conn.execute("SELECT value FROM meta WHERE key = 'guide_levels'").fetchone()[0])["levels"]["101"]   # noqa: E731
+    row = lambda: json.loads(conn.execute("SELECT value FROM meta WHERE key = 'guide_levels'").fetchone()[0])["levels"]["101"]   # noqa: E731
     check(row() == [guide.HIGH, 0], "the level shown is remembered")
     conn.execute("UPDATE ext_sales SET sold_per_day = 4 WHERE key = '101'")
     seen = []

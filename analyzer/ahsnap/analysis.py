@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 
-from .store import MAX_NO_BUYOUT_SHARE, METRICS, broken_sql
+from .store import MAX_NO_BUYOUT_SHARE, broken_sql
 
 
 # --------------------------------------------------------------------------- helpers
@@ -111,6 +111,21 @@ class HourRow:
     med_qty: float | None
 
 
+def hour_rows(by_hour: dict[int, list[tuple]]) -> list[HourRow]:
+    """One row per hour of the day from its (price, units) pairs."""
+    out = []
+    for h in range(24):
+        vals = by_hour.get(h, [])
+        if not vals:
+            out.append(HourRow(h, 0, None, None, None, None))
+            continue
+        prices = sorted(v[0] for v in vals)
+        q = statistics.quantiles(prices, n=4, method="inclusive") if len(prices) >= 2 else [prices[0]] * 3
+        out.append(HourRow(h, len(vals), statistics.median(prices), q[0], q[2],
+                           statistics.median(v[1] for v in vals)))
+    return out
+
+
 def hourly_profile(conn, key: str, *, metric: str = "p10", tz=None, realm=None, faction=None,
                    since=None, include_broken: bool = False) -> list[HourRow]:
     """Price by local hour of day. Incomplete scans miss cheap listings, so they are left out
@@ -125,17 +140,7 @@ def hourly_profile(conn, key: str, *, metric: str = "p10", tz=None, realm=None, 
     by_hour: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for r in rows:
         by_hour[local_dt(r["ts"], tz).hour].append((r["price"], r["quantity"]))
-    out = []
-    for h in range(24):
-        vals = by_hour.get(h, [])
-        if not vals:
-            out.append(HourRow(h, 0, None, None, None, None))
-            continue
-        prices = sorted(v[0] for v in vals)
-        q = statistics.quantiles(prices, n=4, method="inclusive") if len(prices) >= 2 else [prices[0]] * 3
-        out.append(HourRow(h, len(vals), statistics.median(prices), q[0], q[2],
-                           statistics.median(v[1] for v in vals)))
-    return out
+    return hour_rows(by_hour)
 
 
 def history(conn, key: str, *, realm=None, faction=None, since=None) -> list[sqlite3.Row]:

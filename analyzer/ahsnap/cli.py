@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import os
 import csv
+import os
+import socket
 import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-
-import socket
 
 from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, market, opps, plan_html, rhythm, serve, store, sync, umbral
 from .analysis import format_money
@@ -201,8 +200,8 @@ def _import_hotfixes(conn) -> None:
 
 
 def _export_plan(conn, folder: Path) -> None:
-    """During import, with 'config --plan-export on': write the trading plan to
-    <shared folder>/exports/plan.txt and plan.html, so any PC can open it. Never stops the import."""
+    """During import, with 'config --plan-export on': write the opportunities to
+    <shared folder>/exports/plan.txt and the dashboard to plan.html, so any PC can open them. Never stops the import."""
     if not sync.load_config().get("plan_export") or not umbral.counts(conn).get("ext_scans"):
         return
     target = folder / "exports" / "plan.txt"
@@ -213,7 +212,7 @@ def _export_plan(conn, folder: Path) -> None:
             tmp = path.with_name(f"{path.name}.{socket.gethostname()}.tmp")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, path)
-    except Exception as exc:  # a plan problem must not stop the import of game data
+    except Exception as exc:  # a problem here must not stop the import of game data
         print(f"Warning: trading plan not written to {target} ({exc})")
         return
     print(f"Trading plan written to {target} and {target.with_suffix('.html').name}")
@@ -221,7 +220,8 @@ def _export_plan(conn, folder: Path) -> None:
         return
     try:       # the PCs get the buy list with the addon
         data = opps.game_file(board, conn.execute("SELECT ts, key FROM trades WHERE kind = 'B' AND ts > ?",
-                                                  (time.time() - 8 * 86400,)).fetchall())
+                                                  (time.time() - 8 * 86400,)).fetchall(),
+                              [ts for (ts,) in conn.execute("SELECT ts FROM snapshots WHERE ts > ? ORDER BY ts", (time.time() - 21 * 86400,))])
     except Exception as exc:
         print(f"Warning: no buy list for the addon ({exc})")
         return
@@ -243,7 +243,6 @@ def _report_fetch(results) -> None:
 
 
 def cmd_fetch(args, conn):
-    import time
     try:
         specs = umbral.parse_houses(args.houses) if args.houses else umbral.configured_houses(sync.load_config())
     except ValueError as exc:
@@ -272,7 +271,7 @@ def cmd_fetch(args, conn):
                 print("  daily history: " + ("unchanged since the last download" if n is None else
                                              f"{n:,} item-days written ({time.monotonic() - t:.1f} s)"))
         # the dashboard's items (read from the Alliance house) get an hourly history with --history too
-        extra = (list(dict.fromkeys([*rhythm.ITEMS, *plan_html.held_keys(conn, int(time.time()))]))
+        extra = (list(dict.fromkeys([*rhythm.ITEMS, *(k for k in ledger.held_keys(conn, int(time.time())) if k.isdigit())]))
                  if args.history and r.spec.faction == "alliance" else [])
         if args.hourly_items > 0 or extra:
             t = time.monotonic()
@@ -378,13 +377,17 @@ def _page_extras(folder: Path | None) -> dict:
     return extras
 
 
+def _peak(price: int, ts: int) -> str:
+    return f"{market.g(price)} {datetime.fromtimestamp(ts, market.PLAN_TZ):%d %b %H:%M}" if price else "-"
+
+
 def cmd_guide(args, conn):
     rows = guide.build(conn)
     if args.item:
         rows = [g for g in rows if args.item.lower() in g.name.lower() or args.item == g.key]
-    print(f"{'':<34}{'buy at':>9}{'sell at':>9}{'weekly':>9}  sure")
+    print(f"{'':<34}{'buy at':>9}{'sell at':>9}{'7-day high':>12}  {'Tuesday night':<22}{'Saturday night':<22}sure")
     for g in sorted(rows, key=lambda g: (-g.sure, g.name)):
-        print(f"{g.name[:33]:<34}{market.g(g.buy):>9}{market.g(g.sell):>9}{market.g(g.week or None):>9}  {guide.WORDS[g.sure]}")
+        print(f"{g.name[:33]:<34}{market.g(g.buy):>9}{market.g(g.sell):>9}{market.g(g.high or None):>12}  {_peak(g.tue, g.tue_at):<22}{_peak(g.sat, g.sat_at):<22}{guide.WORDS[g.sure]}")
     print(f"{len(rows)} items. {umbral.CREDIT}")
 
 
@@ -418,8 +421,7 @@ def cmd_hotfixes(args, conn):
     except Exception as exc:
         print(f"Warning: could not read the hotfix notes ({exc})")
     board = opps.build(conn)
-    names = sorted({o.name for o in board.opps} | {h.name for h in board.stock})
-    notes = hotfixes.touching(conn, names, datetime.now(market.PLAN_TZ).date(), days=int(args.days or 14))
+    notes = hotfixes.touching(conn, board.names, datetime.now(market.PLAN_TZ).date(), days=int(args.days or 14))
     for n in notes:
         print(f"{n['day']} {'*' if n['named'] else ' '} {n['line']}")
     when = hotfixes.checked(conn)
@@ -429,8 +431,7 @@ def cmd_hotfixes(args, conn):
 
 def cmd_trades(args, conn):
     now = int(time.time())
-    since = _since(args.days) or 0
-    keys = [k for k in ledger.traded_keys(conn, since)]
+    keys = ledger.traded_keys(conn, _since(args.days) or 0)
     if not keys:
         print("No trades recorded yet. The addon (0.7.0 and later) records them as you buy, post and take sale "
               "mail; they arrive with the next upload after a /reload.")
@@ -491,44 +492,33 @@ def _on_off(value: str) -> bool:
 
 def cmd_config(args, conn):
     cfg = sync.load_config()
-    if args.sync_dir is not None:
-        if args.sync_dir:
-            cfg["sync_dir"] = args.sync_dir
+
+    def keep(name: str, value) -> None:      # an empty value unsets it
+        if value:
+            cfg[name] = value
         else:
-            cfg.pop("sync_dir", None)
+            cfg.pop(name, None)
         sync.save_config(cfg)
+
+    if args.sync_dir is not None:
+        keep("sync_dir", args.sync_dir)
     if args.realm_alias:
         raw, sep, name = args.realm_alias.partition("=")
         if not sep:
             sys.exit('--realm-alias takes RECORDED=NAME, e.g. "?=My Realm" (empty NAME removes it)')
         store.set_realm_alias(conn, raw.strip(), name.strip() or None)
     if args.umbral is not None:
-        if args.umbral.strip().lower() in ("", "off", "none"):
-            cfg.pop("umbral", None)
-        else:
-            try:
-                cfg["umbral"] = [str(h) for h in umbral.parse_houses(args.umbral)]
-            except ValueError as exc:
-                sys.exit(f"--umbral: {exc}")
-        sync.save_config(cfg)
+        off = args.umbral.strip().lower() in ("", "off", "none")
+        try:
+            keep("umbral", None if off else [str(h) for h in umbral.parse_houses(args.umbral)])
+        except ValueError as exc:
+            sys.exit(f"--umbral: {exc}")
     if args.plan_export is not None:
-        if args.plan_export:
-            cfg["plan_export"] = True
-        else:
-            cfg.pop("plan_export", None)
-        sync.save_config(cfg)
+        keep("plan_export", args.plan_export)
     if args.share_windows is not None:
-        if args.share_windows:
-            cfg["share_windows"] = args.share_windows.rstrip("\\")
-        else:
-            cfg.pop("share_windows", None)
-        sync.save_config(cfg)
+        keep("share_windows", args.share_windows.rstrip("\\"))
     if args.notify_url is not None:
-        if args.notify_url:
-            cfg["notify_url"] = args.notify_url
-        else:
-            cfg.pop("notify_url", None)
-        sync.save_config(cfg)
+        keep("notify_url", args.notify_url)
     folder = sync.sync_dir()
     print(f"Config file  : {sync.CONFIG_PATH}")
     print(f"Shared folder: {folder or '(not set)'}"
@@ -758,7 +748,6 @@ def cmd_deals(args, conn):
             print(tally.line())
         return
 
-    import time
     newest = max(d.ts for d in found)
     print(f"Deals in the snapshot from {analysis.local_dt(newest, None):%a %H:%M} ({_ago(time.time() - newest)}), "
           f"judged against the previous {args.history:g} days."
@@ -1029,7 +1018,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_opps)
 
     s = sub.add_parser("guide", parents=[common],
-                       help="the usual prices the addon shows on tooltips: buy at, sell at, ideal weekly sell")
+                       help="the prices the addon shows on tooltips: buy at, sell at, highest in 7 days, Tuesday and Saturday night peaks")
     s.add_argument("item", nargs="?", help="part of an item's name, or its ID (default: all of them)")
     s.set_defaults(func=cmd_guide)
 

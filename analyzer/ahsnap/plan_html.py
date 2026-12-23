@@ -10,8 +10,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import guide, hotfixes, ledger, rhythm, umbral
-from .market import CUT, HOUSE as _HOUSE
+from . import chance, guide, hotfixes, ledger, rhythm, umbral
+from .market import CUT, HOUSE
 from .opps import MIN_GAIN, Board, Holding, Opp
 
 HOURLY_DAYS = 8                    # a full week of hourly prices, however late in the day it is
@@ -45,7 +45,7 @@ def page_data(conn: sqlite3.Connection, board: Board, extras: dict | None = None
             "notesOld": board.notes_old,
             "hotfixes": [{k: n[k] for k in ("day", "line", "named")} for n in sorted(hotfixes.touching(
                 conn, [i["name"] for i in order], board.at.date()), key=lambda n: (n["day"], n["named"]), reverse=True)[:12]],
-            "guide": [[g.name, g.buy, g.sell, g.week, g.sure, g.now, round(g.flow)]
+            "guide": [[g.name, g.buy if g.buy < g.sell else 0, g.sell, g.high, g.sure, g.now, round(g.flow), g.high_at, g.tue, g.tue_at, g.sat, g.sat_at, *_rated(g)]
                       for g in sorted(board.guide, key=lambda g: -g.flow * g.sell)],
             "items": order, "holdings": _holdings(board), "trades": _trades(conn, at), "credit": umbral.CREDIT,
             "commands": [], "pcs": []} | (extras or {})
@@ -73,6 +73,14 @@ def _stock(h: Holding, buying: bool) -> dict:
                   "units": h.units, "hours": h.hours, "deposit": h.deposit, "gain": gain, "reason": h.why, "kind": "own", "listFrom": h.list_from}
 
 
+def _rated(g: guide.Guide) -> list:
+    """[buy percent, its word, high at or under, sell percent now, its word, percent at "sell at", its word]; 0 = not rated."""
+    def sell(p: float | None) -> list:
+        return [chance.shown(p), chance.LEVELS[chance.word(chance.shown(p))]] if p is not None else [0, 0]
+    buy = [chance.buy_shown(g.good), chance.LEVELS[chance.buy_word(g.good)]] if g.good is not None else [0, 0]
+    return buy + [chance.high_under(g.day, g.start) if g.good is not None else 0] + sell(g.sells) + sell(g.sells_at)
+
+
 def _title(buys: list[str], lists: list[str]) -> str:
     return ("Buy " + _join(buys) + " now" if 0 < len(buys) < 4 else f"{len(buys)} things to buy now" if buys
             else "Time to list " + _join(lists) if 0 < len(lists) < 4 else f"{len(lists)} things to list now" if lists
@@ -83,7 +91,7 @@ def _history(conn: sqlite3.Connection, key: str, at: int) -> dict:
     """The item's market value: by the hour for a week, and by the day for six weeks."""
     hours = guide.points(conn, key, at, HOURLY_DAYS * 24)
     today = datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d")     # daily rows are UTC days; this one isn't over
-    days = [d for d in umbral.daily(conn, key, house=_HOUSE, since=at - DAILY_DAYS * 86400) if d["mkt"] and d["day"] < today]
+    days = [d for d in umbral.daily(conn, key, house=HOUSE, since=at - DAILY_DAYS * 86400) if d["mkt"] and d["day"] < today]
     return {"t": [p.ts for p in hours], "p": [int(p.mkt) for p in hours],
             "low": int(hours[-1].minp) if hours else None,
             "d": [d["day"] for d in days], "dp": [d["mkt"] for d in days]}
@@ -112,12 +120,6 @@ def _trades(conn: sqlite3.Connection, at: int) -> list[dict]:
 
 def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-
-
-def held_keys(conn: sqlite3.Connection, at: int) -> list[str]:
-    """Plain items you traded lately, so their hourly history can be downloaded too."""
-    return [k for k in ledger.traded_keys(conn, at - ledger.MAX_AGE * 86400) if k.isdigit()
-            and ledger.result(conn, k, at).position.units]
 
 
 def render(conn: sqlite3.Connection, board: Board, extras: dict | None = None) -> str:

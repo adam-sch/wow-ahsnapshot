@@ -3,6 +3,17 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-22 (22:30): buy and sell confidence, recent peaks, addon 0.11.0
+
+- **Tooltips and price guide:** "ideal weekly sell" is gone. In its place: the highest price of the last 7 days and the peaks of the last two weeks' Tuesday and Saturday nights (17:00 to midnight), with their times. A price counts when it held for about two hours, on a scan with enough on sale, at no more than five times the usual. Before 12-15 there are no hourly prices, so there is one Saturday so far.
+- **Two confidences** (`chance.py`, the same formulas in the addon, compared by `tests/chance_test.py`). Buy: does buying now make gold within three days. Sell: does a listing sell within 8 hours if put up again when it runs out. The addon works them out from its own scan.
+- **How far to trust them:** one week before Christmas. High buys won 66 to 76% in two replays written independently, for 8 to 16% on average, or nothing if listings sell slowly. Most of that is the price being 10% under the last day's, so high now asks for that. The sell rating is right on unseen days (81, 53 and 20% sold), but on 19 of our own posts it was no better than chance: too few to tell.
+- **Overview:** "High buy confidence (a test)" lists up to three such buys of 30 g and more, for at most half the purse. With 600 g over seven days it made 50 to 147 g in the replay, on 23 buys only.
+- **Smaller game file:** at login the addon drops the scans the analysis PC has imported, but for the last two (`scans` in PlanData.lua). `/reload` and uploads get faster.
+- A trial as the player found the hall's best-to-sell list ranking bottom prices, sell ratings shown at a loss and limits that contradicted each other; fixed. Then a clean-up of the whole code: about 200 lines fewer, same output.
+- The PC restarted at 20:56; services, timers and the database came back by themselves.
+- **Next:** after about 50 posts and 10 settled high buys, compare both ratings with what really happened; drop the overview section if those ten lose gold. Set the formulas again with two more weeks of hours. Still open: the time-left band of a listing is probably 1 to 4, not 0 to 3.
+
 ## 2026-12-22 (20:30): the dashboard is a pixel-art auction hall
 
 - Rethought from scratch: an orc auctioneer calls out the one thing to do now, a dwarf keeps count, items to watch hang as WANTED posters, the stock lies in a vault whose heap of gold grows with the profit. All art is drawn for it, in code; nothing is loaded from outside.

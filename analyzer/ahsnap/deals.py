@@ -9,9 +9,10 @@ cost no more than that, and so on.
 10th-percentile price over those snapshots, roughly what the cheapest listings normally cost,
 i.e. what you'd have to match to resell. That works for stackables (food, ore, herbs), which
 keep exactly this rule. For thin items (a median of `thin_qty_suffix` units listed or fewer for
-random-suffix keys, `thin_qty` for plain item IDs; mostly gear) it is only what sellers ask: an overpriced listing that never sells sits in many scans in
-a row and sets the usual price. So by default the finder applies these restrictions, each a
-Settings field; `loose()` turns them all off and gives the original finder:
+random-suffix keys, `thin_qty` for plain item IDs; mostly gear) it is only what sellers ask: an
+overpriced listing that never sells sits in many scans in a row and sets the usual price. So by
+default the finder applies these restrictions, each a Settings field; `loose()` turns them all off
+and gives the original finder:
 
   R0 pooled    Skip a plain item ID ("N") when random-suffix keys of it ("N:suffix") exist:
                the plain key pools suffixes whose names hadn't loaded.
@@ -63,10 +64,10 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
+from .market import CUT
 from .store import MAX_NO_BUYOUT_SHARE, is_broken
 from .store import no_buyout_share as _share
 
-AH_CUT = 0.05     # the auction house keeps 5% of the sale price
 FRACTIONS = (("min", None), ("p10", 0.10), ("p25", 0.25), ("p50", 0.50))
 _REF_SIGHTINGS = 3      # R6: good sightings a suffix key needs for a reference price
 _PREMIUM_FAMILY = 6     # R6: suffixes with a reference price an item needs to count towards premiums
@@ -86,7 +87,6 @@ class Deal:
     buy_at: int             # ... and this is the most any of those cost
     resale: float           # price to relist at: the usual price (thin items: times Settings.thin_resale),
                             # or the next listing up if that's lower
-    profit_unit: float      # resale minus the AH cut, minus what the cheapest unit costs
     profit: float           # lower bound for buying `units` and reselling at `resale`
     quantity: int           # units listed now
     usual_qty: float        # median units listed in earlier snapshots
@@ -495,12 +495,6 @@ class _Window:
         """First snapshot of the history thin items take their usual price from (R9)."""
         return self.start(cfg.thin_history_seconds) if cfg.thin_history_seconds else self.lo
 
-    def span(self, key: str) -> tuple[int, int]:
-        """Positions in `key`'s history of the window's first snapshot and of this one."""
-        idx = self.m.hist[key][0]
-        b = bisect_left(idx, self.index)
-        return bisect_left(idx, self.lo, 0, b), b
-
     def suffix_refs(self, cfg: Settings) -> tuple[dict[str, dict[str, float]], dict[str, float]]:
         """R6: (base item -> suffix -> reference price, suffix -> premium), from the good scans in
         the thin look-back window before this snapshot. A suffix key's reference price is its median
@@ -690,7 +684,7 @@ def _judge(w: _Window, key: str, now: tuple, a: int, b: int, cfg: Settings) -> D
     if h.thin:
         own *= cfg.thin_resale                                  # haircut: on the usual price only
     relist = own if nxt is None else min(own, nxt)              # a real listing up is undercut, not cut
-    resale = relist * (1 - AH_CUT)
+    resale = relist * (1 - CUT)
 
     # best provable lower bound on profit: "at least N units cost at most P"
     best = (0.0, 1, pmin)
@@ -710,7 +704,7 @@ def _judge(w: _Window, key: str, now: tuple, a: int, b: int, cfg: Settings) -> D
         realm=target["realm"], faction=target["faction"] or "", key=key,
         name=w.names.get(key) or f"item {key}", ts=target["ts"],
         price=pmin, usual=usual, buy_below=buy_below, units=units, buy_at=buy_at,
-        resale=relist, profit_unit=resale - pmin, profit=profit, quantity=qty,
+        resale=relist, profit=profit, quantity=qty,
         usual_qty=statistics.median(r[0] for r in seen), seen=len(seen), history=w.n,
         spread=spread, dip_rate=sum(r[1] <= pmin for r in seen) / len(seen), cheap_for=cheap_for,
         observations=h.observations, days=h.days, method=method, trimmed=h.trimmed, thin=h.thin,

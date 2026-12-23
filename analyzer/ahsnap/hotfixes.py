@@ -1,4 +1,4 @@
-"""Blizzard's hotfix notes for WoW: Forever, so the plan knows when a change moved a price.
+"""Blizzard's hotfix notes for WoW: Forever, so the advice knows when a change moved a price.
 
 One forum thread holds every note, newest first, under a heading for each day. fetch() reads it (at
 most once every CHECK_EVERY), and stores each line with the day it belongs to and when it was first

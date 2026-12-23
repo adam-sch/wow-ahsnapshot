@@ -8,7 +8,6 @@ Run: python tests/umbral_test.py
 from __future__ import annotations
 
 import contextlib
-import copy
 import gzip
 import io
 import json

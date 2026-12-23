@@ -1,6 +1,6 @@
-/* Pixel characters for the auction hall. All art original. Generated: see chargen/.
+/* Pixel characters for the auction hall. All art original. Generated.
  * Characters.draw(ctx, name, pose, frame, x, y, scale, flip)   x,y = top left; frame may be any integer (wraps)
- * Characters.size(name) -> {w,h}   Characters.poses(name) -> {pose: frameCount}   Characters.list -> names
+ * Characters.size(name) -> {w,h}   Characters.poses(name) -> {pose: frameCount}
  * Characters.fps[pose] = suggested frames per second. */
 (function(){
 "use strict";
@@ -33,10 +33,9 @@ function sprite(name,pose,frame){var d=def(name);if(!d)return null;
  var g=c.getContext("2d"),im=g.createImageData(d.w,d.h),b=im.data,j,q,h;
  for(j=0;j<d.w*d.h;j++){q=px[o+j];if(!q)continue;if(v&&v[1][q])q=v[1][q];h=PAL[q];b[j*4]=h>>16;b[j*4+1]=h>>8&255;b[j*4+2]=h&255;b[j*4+3]=255}
  g.putImageData(im,0,0);return cache[key]=c}
-window.Characters={list:Object.keys(D).filter(function(k){return !D[k].hide}).concat(Object.keys(VAR)),fps:FPS,
+window.Characters={fps:FPS,
  size:function(n){var d=def(n);return d?{w:d.w,h:d.h}:null},
  poses:function(n){var d=def(n),r={},k;if(d)for(k in d.p)r[k]=d.p[k];return r},
- sprite:sprite,
  draw:function(ctx,name,pose,frame,x,y,scale,flip){var c=sprite(name,pose,frame);if(!c)return;scale=scale||1;
   ctx.save();ctx.imageSmoothingEnabled=false;ctx.translate(Math.round(x)+(flip?c.width*scale:0),Math.round(y));ctx.scale(flip?-scale:scale,scale);
   ctx.drawImage(c,0,0);ctx.restore()}};

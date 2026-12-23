@@ -1,8 +1,9 @@
 /* rooms.js: original procedural pixel-art places and frames.
    Rooms.paint(name, canvas, {width, hour, seed, scale, live}) paints a whole room.
-   Rooms.layers('hall') -> [{name, depth, paint(canvas, opts), animate(canvas, t)}], back to front.
-   Rooms.animate(name, canvas, t, layer?) draws the moving parts (t in seconds) on a transparent overlay.
-   Rooms.frame(name) -> {url, slice, width, css} for CSS border-image. */
+   Rooms.layers('hall') -> [{paint(canvas, opts), animate(canvas, t)}], back to front.
+   Rooms.animate(name, canvas, t) draws the moving parts (t in seconds) on a transparent overlay.
+   Rooms.frame(name) -> {url, slice, width} for CSS border-image.
+   Rooms.tile(kind), Rooms.edge(flip) -> canvases for the ground under the panels. */
 (function () {
 'use strict';
 var P = ['#0b0a12', '#141526', '#1e2340', '#2d3757', '#43516f', '#64748f', '#92a2b4', '#c3d0d8', '#eef3ee',
@@ -13,7 +14,7 @@ var P = ['#0b0a12', '#141526', '#1e2340', '#2d3757', '#43516f', '#64748f', '#92a
 var RGB = P.map(function (c) { var n = parseInt(c.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; });
 // materials: [cool ramp, warm ramp], eight steps each, dark to light
 var STONE = 1, WOOD = 2, IRON = 3, GOLD = 4, RED = 5, TEAL = 6, PAPER = 7, GREEN = 8, SNOW = 9, FLAT = 10, HIDE = 11;
-var RAMP = []; 
+var RAMP = [];
 RAMP[STONE] = [[0, 1, 2, 3, 4, 5, 6, 7], [0, 9, 10, 34, 35, 35, 36, 15]];
 RAMP[WOOD] = [[0, 1, 9, 10, 11, 12, 13, 14], [0, 9, 10, 11, 12, 13, 14, 15]];
 RAMP[IRON] = [[0, 1, 2, 3, 4, 5, 6, 8], [0, 1, 9, 34, 35, 36, 7, 16]];
@@ -142,7 +143,7 @@ function shelf(w, hh, rows, fill) { return spr(w, hh, function (b) { b.rect(0, 0
   var rh = F((hh - 9) / rows); for (var r = 0; r < rows; r++) { var top = 6 + r * rh, bot = top + rh - 3; b.shade(3, top, w - 6, 3, .6); b.obj(); fill(b, 4, bot, w - 8, rh - 5, r); b.obj(); b.board(3, bot, w - 6, 3, .64); }
   b.obj(); b.board(0, 3, 4, hh - 3, .62, 1); b.board(w - 4, 3, 4, hh - 3, .52, 1); b.board(-1 + 1, 0, w, 5, .7); b.rect(1, 5, w - 2, 1, WOOD, .3); }); }
 function banner(w, hh, m, sign) { return spr(w + 6, hh + 5, function (b) {
-  for (var x = 0; x < w; x++) { var tail = hh - A(x - (w - 1) / 2) * .0 - (x < w / 2 ? (w / 2 - x) * -.0 : 0), cut = F((w / 2 - A(x - w / 2 + .5)) * .7), fold = Math.sin(x / w * 9.5 + .6) * .11; for (var y = 3; y < tail - cut; y++) { var v = .6 + fold * (.5 + y / hh) - (y < 8 ? .14 : 0), e = x < 2 || x >= w - 2 || y >= tail - cut - 2; b.set(x + 3, y, e ? GOLD : m, e ? .5 + fold : v); } }
+  for (var x = 0; x < w; x++) { var tail = hh, cut = F((w / 2 - A(x - w / 2 + .5)) * .7), fold = Math.sin(x / w * 9.5 + .6) * .11; for (var y = 3; y < tail - cut; y++) { var v = .6 + fold * (.5 + y / hh) - (y < 8 ? .14 : 0), e = x < 2 || x >= w - 2 || y >= tail - cut - 2; b.set(x + 3, y, e ? GOLD : m, e ? .5 + fold : v); } }
   b.line(0, 2, w + 5, 2, WOOD, .7, 2); b.set(0, 1, GOLD, .9); b.set(w + 5, 1, GOLD, .9);
   var s = SIGN[sign], ox = 3 + ((w - s[0].length) >> 1), oy = F(hh * .34); for (y = 0; y < s.length; y++) for (x = 0; x < s[0].length; x++) if (s[y][x] !== ' ') { b.set(ox + x, oy + y, GOLD, s[y][x] === '#' ? .82 : .56); } }); }
 var SIGN = {
@@ -230,10 +231,10 @@ function hallScene(W, o) {
     floor: function (u, z, a, c) { return texFlag(.62)(u + 500, z, a, c); }, ceil: function (u, z, a, c) { return texPlank(11, .5)(u + 400, z, a, c); } });
   // window: deep stone reveal, voussoirs, sill, tracery
   b.obj(); var cy = L.wt + hw;
-  for (y = L.wt - 9; y < L.wb; y++) for (x = F(cx - hw - 9); x < cx + hw + 9; x++) { var dx = x + .5 - cx, dy = y + .5 - cy, d = y < cy ? Math.sqrt(dx * dx + dy * dy) : A(dx); if (d >= hw + 8 || d < hw - .5) continue; var q = d - hw, seg = y < cy ? (Math.atan2(dy, dx) + 7) * (hw + 5) / 7.4 : (y - cy) / 9 + .5, jt = seg % 1 < (y < cy ? .12 : .12), v = q < 3 ? .42 - (dx > 0 ? 0 : .08) : q < 4 ? .95 : .74 + (h(F(seg), dx > 0, 4) - .5) * .14 - (jt ? .26 : 0) - (q > 7 ? .2 : 0); b.set(x, y, STONE, v); }
+  for (y = L.wt - 9; y < L.wb; y++) for (x = F(cx - hw - 9); x < cx + hw + 9; x++) { var dx = x + .5 - cx, dy = y + .5 - cy, d = y < cy ? Math.sqrt(dx * dx + dy * dy) : A(dx); if (d >= hw + 8 || d < hw - .5) continue; var q = d - hw, seg = y < cy ? (Math.atan2(dy, dx) + 7) * (hw + 5) / 7.4 : (y - cy) / 9 + .5, jt = seg % 1 < .12, v = q < 3 ? .42 - (dx > 0 ? 0 : .08) : q < 4 ? .95 : .74 + (h(F(seg), dx > 0, 4) - .5) * .14 - (jt ? .26 : 0) - (q > 7 ? .2 : 0); b.set(x, y, STONE, v); }
   b.bev(F(cx) - hw - 11, L.wb, hw * 2 + 22, 5, STONE, .86, .14); b.shade(F(cx) - hw - 9, L.wb + 5, hw * 2 + 18, 3, .55);
-  b.obj(); function bar(X, Y) { if (inWin(L, X, Y)) b.set(X, Y, IRON, .34); }
-  var hole = new Uint8Array(W * HH); for (y = L.wt; y < L.wb; y++) for (x = 0; x < W; x++) if (inWin(L, x, y)) { dx = x + .5 - cx; dy = y - cy; var rr = Math.sqrt(dx * dx + (dy + 0) * (dy + 0)), m1 = A(dx) < 1.6, m2 = A(A(dx) - hw / 2) < .9 && y > cy, m3 = y > cy && (y - F(cy)) % 21 === 0, m6 = A(y - cy) < 1.1;
+  b.obj();
+  var hole = new Uint8Array(W * HH); for (y = L.wt; y < L.wb; y++) for (x = 0; x < W; x++) if (inWin(L, x, y)) { dx = x + .5 - cx; dy = y - cy; var m1 = A(dx) < 1.6, m2 = A(A(dx) - hw / 2) < .9 && y > cy, m3 = y > cy && (y - F(cy)) % 21 === 0, m6 = A(y - cy) < 1.1;
     if (m1 || m2 || m3  || m6) { b.set(x, y, STONE, m1 && dx > 0 || m6 && y < cy ? .5 : .3); } else hole[y * W + x] = 1; }
   // snow lies on the bars and in the corners of every pane, on the outside
   for (y = L.wb - 1; y > L.wt; y--) for (x = 0; x < W; x++) { if (!hole[y * W + x]) continue; var up2 = 0; while (up2 < 7 && hole[(y + up2 + 1) * W + x]) up2++; if (up2 > 6) continue; var px2 = 0; while (px2 < 6 && hole[y * W + x + px2 + 1] && hole[y * W + x - px2 - 1]) px2++; var dep = (y + up2 > L.wb - 3 ? 3 : 1.2) + (px2 < 4 ? (4 - px2) * .5 : 0) + h(x >> 1, y > cy + 21, 21) * 1.2; if (up2 < dep) { b.set(x, y, FLAT, up2 + 1 >= dep - .4 ? 8 : up2 + 2 >= dep ? 7 : 6); hole[y * W + x] = 2; } }
@@ -246,7 +247,7 @@ function hallScene(W, o) {
   b.blit(sh, L.lx - 29, 67).contact(L.lx, 142, 34, 4);
   if (W > 460) { b.blit(shelf(34, 60, 3, function (q, X, Y, w, hh, r) { r ? books(q, X, Y, w, hh, r + 20) : jars(q, X, Y, w, 40); }), L.lx + 34, 81); }
   var he = hearth(72, 74, 128); b.blit(he, L.hx - 36, 14).contact(L.hx, 144, 40, 5, .5);
-  b.obj(); [-1, 1].forEach(function (d) { b.line(L.hx - d * 20, 64, L.hx + d * 17, 32, WOOD, .7, 2); b.line(L.hx + d * 17, 32, L.hx + d * 21, 28, IRON, 1, 2); }); b.obj(); shield(b, L.hx, 49, 12, RED); b.obj();  
+  b.obj(); [-1, 1].forEach(function (d) { b.line(L.hx - d * 20, 64, L.hx + d * 17, 32, WOOD, .7, 2); b.line(L.hx + d * 17, 32, L.hx + d * 21, 28, IRON, 1, 2); }); b.obj(); shield(b, L.hx, 49, 12, RED);
   b.obj(); candle(b, L.hx - 27, 67, 8); candle(b, L.hx + 24, 67, 6); jars(b, L.hx - 18, 69, 20, 12);
   if (o.green) { // midwinter greenery: a swag on the mantel, three stockings, one of them orc size
     b.obj(); swag(b, L.hx - 35, L.hx + 35, 70, 4, 23, 3);
@@ -258,7 +259,7 @@ function hallScene(W, o) {
   // roof trusses: posts, tie beam, curved braces; the near one is the dark frame
   function truss(k, yt, th, v) { var X = bw * k, yb = yt; b.obj();
     for (var sd = -1; sd <= 1; sd += 2) { var px0 = cx + sd * X; if (px0 > -20 && px0 < W + 20) { b.board(F(px0 - th * .7), yb, R(th * 1.4), HH, v, 1); }
-      for (var a = 0; a <= 60; a++) { var t = a / 60, r = Math.min(64 * k, X * .72), ax = px0 - sd * (r - Math.cos(t * 1.571) * 0 - r * Math.sin(t * 1.571)) , ay = yb + r * .92 * (1 - Math.cos(t * 1.571)); for (var n = 0; n < th * .8; n++) for (var n2 = 0; n2 < 2; n2++) b.set(ax + n2, ay + n, WOOD, v + (n === 0 ? -.06 : n > th * .8 - 1.5 ? .16 : 0) - (n > 1 && h(a >> 2, n, 3) < .25 ? .07 : 0)); } }
+      for (var a = 0; a <= 60; a++) { var t = a / 60, r = Math.min(64 * k, X * .72), ax = px0 - sd * (r - r * Math.sin(t * 1.571)) , ay = yb + r * .92 * (1 - Math.cos(t * 1.571)); for (var n = 0; n < th * .8; n++) for (var n2 = 0; n2 < 2; n2++) b.set(ax + n2, ay + n, WOOD, v + (n === 0 ? -.06 : n > th * .8 - 1.5 ? .16 : 0) - (n > 1 && h(a >> 2, n, 3) < .25 ? .07 : 0)); } }
     b.obj(); b.board(0, yb - 2, W, th, v); b.rect(0, yb - 2 + th, W, 1, WOOD, .1);
     for (sd = -1; sd <= 1; sd += 2) for (n = 0; n < 2; n++) b.set(cx + sd * (X - 6) + n * 3 - 1, yb + 1, IRON, .9); }
   truss(1.03, 14, 6, .5);
@@ -396,22 +397,22 @@ var ROOM = {
 var FR = {}, FS = 3;
 function up(c, k) { var q = mk(c.width * k, c.height * k), g = q.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(c, 0, 0, q.width, q.height); return q; }
 function frame(name) {
-  if (FR[name]) return FR[name]; var n = 40, s = 8, W = n, H = n, b, warm = .5, T, x, y, li = [{ x: 0, y: 0, r: 9999, i: .5, c: 1 }], rep = 'round';
+  if (FR[name]) return FR[name]; var n = 40, s = 8, W = n, H = n, b, x, y, li = [{ x: 0, y: 0, r: 9999, i: .5, c: 1 }];
   if (name === 'parchment') { n = W = H = 72; b = new Buf(n, n); for (y = 0; y < n; y++) for (x = 0; x < n; x++) { var e = Math.min(x, y, n - 1 - x, n - 1 - y), k = (x < y === x < n - 1 - y) ? y : x, tear = F(vn(k * .28, (x < y ? 1 : 2) + (x < n - 1 - y ? 0 : 4), 4) * 2.3 + h(k, x < y, 6) * .7); if (e < tear + 1) { if (e >= tear) b.set(x, y, WOOD, .28); continue; } b.set(x, y, PAPER, e === tear + 1 ? .72 : e < 4 ? .84 - (e === 3 ? 0 : .06) : .93 - (vn(x * .16, y * .2, 5) > .72 ? .13 : 0)); } }
   else if (name === 'slate') { b = new Buf(n, n); for (y = 0; y < n; y++) for (x = 0; x < n; x++) { e = Math.min(x, y, n - 1 - x, n - 1 - y); var tl = Math.min(x, y) === e; b.set(x, y, STONE, e === 0 ? .1 : e === 1 ? (tl ? .8 : .46) : e < 5 ? .6 + (tl ? .05 : -.06) : e === 5 ? (tl ? .14 : .7) : .3 + (h(x >> 2, y >> 1, 2) < .06 ? .06 : 0)); } [[2, 2], [n - 5, 2], [2, n - 5], [n - 5, n - 5]].forEach(function (p) { b.rect(p[0], p[1], 3, 3, GOLD, .74); b.set(p[0], p[1], GOLD, 1); b.set(p[0] + 2, p[1] + 2, GOLD, .4); }); li = [{ x: 0, y: 0, r: 9999, i: .4, c: 0 }]; }
   else if (name === 'wood') { b = new Buf(n, n); b.rect(0, 0, n, n, WOOD, .3); for (y = 6; y < n - 6; y++) for (x = 0; x < n; x++) b.set(x, y, WOOD, (y - 6) % 7 === 6 ? .2 : .36 - (h(x >> 2, y, 3) < .16 ? .05 : 0)); b.board(0, 0, n, 6, .7); b.board(0, n - 6, n, 6, .6); b.board(0, 0, 6, n, .68, 1); b.board(n - 6, 0, 6, n, .58, 1); b.rect(6, 6, n - 12, 1, WOOD, .1); b.rect(6, 6, 1, n - 12, WOOD, .14); [[0, 0], [n - 7, 0], [0, n - 7], [n - 7, n - 7]].forEach(function (p) { b.bev(p[0], p[1], 7, 7, IRON, .62, .22); b.set(p[0] + 3, p[1] + 3, IRON, 1.1); b.set(p[0] + 4, p[1] + 4, IRON, .2); }); }
   else if (name === 'iron') { b = new Buf(n, n); for (y = 0; y < n; y++) for (x = 0; x < n; x++) { e = Math.min(x, y, n - 1 - x, n - 1 - y); tl = Math.min(x, y) === e; b.set(x, y, IRON, e === 0 ? .06 : e === 1 ? (tl ? .95 : .4) : e < 6 ? .56 : e === 6 ? (tl ? .1 : .66) : .27); } for (x = 0; x < n; x += 1) if (x % 8 === 3) [[x, 3], [x, n - 5], [3, x], [n - 5, x]].forEach(function (p) { b.set(p[0], p[1], IRON, 1); b.set(p[0] + 1, p[1], IRON, .8); b.set(p[0], p[1] + 1, IRON, .7); b.set(p[0] + 1, p[1] + 1, IRON, .25); }); li = [{ x: 0, y: 0, r: 9999, i: .4, c: 0 }]; }
-  else if (name.indexOf('button') === 0) { H = 24; s = 7; b = new Buf(n, H); var dn = /down|pressed|active/.test(name), hv = /hover/.test(name), v = dn ? .4 : hv ? .84 : .64; for (y = 0; y < H; y++) for (x = 0; x < n; x++) { e = Math.min(x, y, n - 1 - x, H - 1 - y); if ((x === 0 || x === n - 1) && (y === 0 || y === H - 1)) continue; b.set(x, y, e < 1 ? WOOD : e < 3 ? GOLD : RED, e < 1 ? .1 : e < 3 ? (e === 1 ? ((x === 1 || y === 1) !== dn ? .92 : .5) : .6) * (hv ? 1.15 : dn ? .8 : 1) : e === 3 ? ((x === 3 || y === 3) !== dn ? v + .2 : v - .22) : v); } }
-  else { W = 12; H = 24; s = 5; b = new Buf(W, H); for (y = 0; y < H; y++) for (x = 0; x < W; x++) { e = Math.min(x, y, W - 1 - x, H - 1 - y); if (e === 0 && (x === 0 || x === W - 1) && (y === 0 || y === H - 1)) continue; b.set(x, y, e < 1 ? WOOD : GOLD, e < 1 ? .1 : e === 1 ? (x === 1 || y === 1 ? .95 : .45) : .64); } for (y = 9; y < 15; y += 2) { b.rect(4, y, 4, 1, GOLD, .3); } rep = 'stretch'; }
+  else if (name.indexOf('button') === 0) { H = 24; s = 7; b = new Buf(n, H); var dn = /down/.test(name), hv = /hover/.test(name), v = dn ? .4 : hv ? .84 : .64; for (y = 0; y < H; y++) for (x = 0; x < n; x++) { e = Math.min(x, y, n - 1 - x, H - 1 - y); if ((x === 0 || x === n - 1) && (y === 0 || y === H - 1)) continue; b.set(x, y, e < 1 ? WOOD : e < 3 ? GOLD : RED, e < 1 ? .1 : e < 3 ? (e === 1 ? ((x === 1 || y === 1) !== dn ? .92 : .5) : .6) * (hv ? 1.15 : dn ? .8 : 1) : e === 3 ? ((x === 3 || y === 3) !== dn ? v + .2 : v - .22) : v); } }
+  else { W = 12; H = 24; s = 5; b = new Buf(W, H); for (y = 0; y < H; y++) for (x = 0; x < W; x++) { e = Math.min(x, y, W - 1 - x, H - 1 - y); if (e === 0 && (x === 0 || x === W - 1) && (y === 0 || y === H - 1)) continue; b.set(x, y, e < 1 ? WOOD : GOLD, e < 1 ? .1 : e === 1 ? (x === 1 || y === 1 ? .95 : .45) : .64); } for (y = 9; y < 15; y += 2) { b.rect(4, y, 4, 1, GOLD, .3); } }
   var url = up(light(b, .5, li, { amp: 0, flatLight: 1 }), FS).toDataURL(), w = s * FS;
-  return FR[name] = { url: url, slice: s * FS, width: w, css: 'border:' + w + 'px solid transparent;border-image:url(' + url + ') ' + s * FS + ' fill / ' + w + 'px / 0 ' + rep + ';image-rendering:pixelated' };
+  return FR[name] = { url: url, slice: w, width: w };
 }
 
 /* ---- the ground a room goes on with under its panels: dark, quiet, tiled ---- */
 function tile(kind) {
   var stone = kind === 'stone', w = 96, hh = stone ? 48 : 56, c = mk(w, hh), g = c.getContext('2d'), x, y; function dot(X, Y, i) { g.fillStyle = P[i]; g.fillRect(X, Y, 1, 1); }
   for (y = 0; y < hh; y++) for (x = 0; x < w; x++) { var i;
-    if (stone) { var r = y >> 3 << 0, row = F(y / 12), X = (x + (row & 1) * 12) % w, col = F(X / 24), lx = X % 24, ly = y % 12, k = h(col, row, 51); i = ly === 11 || lx === 23 ? 0 : ly === 0 && h(x >> 2, row, 5) < .6 ? 2 : k > .55 ? 1 : (bay(x, y) < .4 ? 0 : 1); if (i === 1 && h(x >> 1, y, 52) < .03) i = 2; }
+    if (stone) { var row = F(y / 12), X = (x + (row & 1) * 12) % w, col = F(X / 24), lx = X % 24, ly = y % 12, k = h(col, row, 51); i = ly === 11 || lx === 23 ? 0 : ly === 0 && h(x >> 2, row, 5) < .6 ? 2 : k > .55 ? 1 : (bay(x, y) < .4 ? 0 : 1); if (i === 1 && h(x >> 1, y, 52) < .03) i = 2; }
     else { row = F(y / 8); ly = y % 8; var off = F(h(row, 1, 61) * 96), xx = (x + off) % w; i = ly === 7 || xx === 0 ? 0 : ly === 0 ? 10 : 9; if (i === 10 && h(x >> 3, row, 62) < .45) i = 9; if (i === 9 && ly > 1 && h((x + row * 7) >> 3, y, 63) < .2) i = h(row, y, 64) < .5 ? 0 : 1; if (ly === 3 && (xx === 2 || xx === 94)) i = 34; }
     dot(x, y, i); }
   return c;
@@ -420,16 +421,15 @@ function tile(kind) {
 function edge(flip) { var c = mk(8, 28), g = c.getContext('2d'); g.fillStyle = P[0]; for (var y = 0; y < 28; y++) for (var x = 0; x < 8; x++) if (bay(x, y) > y / 28) g.fillRect(x, flip ? 27 - y : y, 1, 1); return c; }
 
 /* ---- public ---- */
-var LAY = { hall: [['outside', .25, outside], ['hall', .6, hallScene], ['counter', 1, counterScene]] }, last = {};
-var LIST = [{ name: 'hall', height: HH }].concat(['wanted', 'vault', 'library', 'maproom', 'smithy'].map(function (n) { return { name: n, height: BH }; }));
+var HALL = [['outside', outside], ['hall', hallScene], ['counter', counterScene]], last = {};
 function opts(o, cv) { o = o || {}; var sc = o.scale || 3; return { width: o.width || cv && cv.clientWidth || 390, hour: o.hour === undefined ? new Date().getHours() : +o.hour, seed: o.seed || 7, scale: sc, live: !!o.live, green: !!o.green }; }
 function fit(cv, W, H, sc) { cv.width = W; cv.height = H; cv.style.width = W * sc + 'px'; cv.style.height = H * sc + 'px'; cv.style.imageRendering = 'pixelated'; }
 function paintLayers(name, cv, o, only) {
   o = opts(o, cv); var W = Math.max(96, Math.ceil(o.width / o.scale)), H = name === 'hall' ? HH : BH, g; fit(cv, W, H, o.scale); g = cv.getContext('2d');
   var rec = last[name]; if (!rec || rec.W !== W || rec.key !== o.hour + ':' + o.seed + ':' + o.scale) rec = last[name] = { W: W, H: H, scale: o.scale, key: o.hour + ':' + o.seed + ':' + o.scale, an: {}, live: o.live }; rec.live = o.live;
-  (LAY[name] || [[name, 1, ROOM[name]]]).forEach(function (l) { if (only && l[0] !== only) return; var s = l[2](W, o); g.drawImage(s.c, 0, 0); rec.an[l[0]] = s.anims; if (!o.live) s.anims.forEach(function (f) { f(g, 0, false); }); });
-  var info = { width: W, height: H, scale: o.scale, floor: P[0] };
-  if (name === 'hall') { info.spots = { left: { x: R(W / 3), y: 168 }, right: { x: R(W * 2 / 3), y: 168 } }; info.counterTop = 164; info.plan = hallPlan(W); } else if (name === 'vault') info.spots = { heap: { x: R(W >= 250 ? W / 2 - 20 : W / 2 + 6), y: 100, w: W >= 250 ? 96 : 60 } };
+  (name === 'hall' ? HALL : [[name, ROOM[name]]]).forEach(function (l) { if (only && l[0] !== only) return; var s = l[1](W, o); g.drawImage(s.c, 0, 0); rec.an[l[0]] = s.anims; if (!o.live) s.anims.forEach(function (f) { f(g, 0, false); }); });
+  var info = {};
+  if (name === 'hall') { info.counterTop = 164; info.plan = hallPlan(W); } else if (name === 'vault') info.spots = { heap: { x: R(W >= 250 ? W / 2 - 20 : W / 2 + 6), y: 100, w: W >= 250 ? 96 : 60 } };
   return info;
 }
 function animate(name, cv, t, layer) {
@@ -437,8 +437,6 @@ function animate(name, cv, t, layer) {
   if (cv.width !== rec.W || cv.height !== rec.H) fit(cv, rec.W, rec.H, rec.scale); var g = cv.getContext('2d'); g.clearRect(0, 0, rec.W, rec.H);
   for (var k in rec.an) if (!layer || layer === k) rec.an[k].forEach(function (a) { a(g, f / 12, rec.live); }); return true;
 }
-window.Rooms = { tile: tile, edge: edge, palette: P, floor: P[0], list: LIST, animate: animate, frame: frame,
-  frames: ['parchment', 'slate', 'wood', 'iron', 'button', 'button-hover', 'button-down', 'thumb'],
-  paint: function (name, cv, o) { return paintLayers(name, cv, o); },
-  layers: function (name) { return (LAY[name] || [[name, 1]]).map(function (l) { return { name: l[0], depth: l[1], paint: function (cv, o) { return paintLayers(name, cv, o, l[0]); }, animate: function (cv, t) { return animate(name, cv, t, l[0]); } }; }); } };
+window.Rooms = { tile: tile, edge: edge, animate: animate, frame: frame, paint: paintLayers,
+  layers: function (name) { return HALL.map(function (l) { return { paint: function (cv, o) { return paintLayers(name, cv, o, l[0]); }, animate: function (cv, t) { return animate(name, cv, t, l[0]); } }; }); } };
 })();

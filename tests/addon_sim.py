@@ -344,11 +344,15 @@ def unpacked(snap, field: str) -> dict[str, str]:
     return dict(e.split("=", 1) for p in parts for e in p.split(";"))
 
 
+def addon_source() -> str:
+    return ADDON.read_text(encoding="utf-8").replace("local ADDON_NAME = ...", 'local ADDON_NAME = "AHSnapshot"')
+
+
 def new_runtime():
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(MOCK)
     sim = lua.globals().SIM
-    lua.execute(ADDON.read_text(encoding="utf-8").replace("local ADDON_NAME = ...", 'local ADDON_NAME = "AHSnapshot"'))
+    lua.execute(addon_source() + "\nSIM.chance = Chance")
     sim.fire("ADDON_LOADED", "AHSnapshot")
     return lua, sim
 
@@ -599,6 +603,10 @@ def repeat_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> 
     return checks
 
 
+def clock(t: int) -> str:
+    return f"{datetime.fromtimestamp(t).day} {datetime.fromtimestamp(t):%b %H:%M}"
+
+
 def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> list[tuple[str, bool]]:
     """What a scan finds worth buying: dumped stacks and the analyzer's buys, and nothing that only looks cheap."""
     LEATHER = 8170
@@ -677,16 +685,17 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     lua.eval("SlashCmdList.AHSNAPSHOT")("buys off")
     checks.append(("/ahs buys off", "BUY NOW" not in sim.overview() and any("are off." in x for x in sim.log.values())))
 
-    guide = ("AHSnapshotPlanData = { made = NOW - 3600, guide = { [8170] = { 1000, 1200, 1500, 3, 900 }, [12359] = { 0, 21000, 0 }, [5530] = 7 }, "
+    guide = ("AHSnapshotPlanData = { made = NOW - 3600, guide = { [8170] = { 1000, 1200, 1500, 3, 900, NOW - 86400, 1400, NOW - 90000, 0, 0 }, [12359] = { 0, 21000, 0 }, [5530] = 7 }, "
              "own = { [8170] = { n = 5, cost = 900, lost = 0, target = 1200 } } }")
     _, _, lua, sim = run(guide)
     tip = lua.eval("SIM.hover")
     lines = tip(LEATHER).split("\n")
-    checks.append(("tooltip: what yours cost, the three prices, how sure, and the last scan",
-                   lines[:5] == ["Yours cost 9s: sell at 12s or more", "AH prices | confidence: high", "  Buy at | 10s", "  Sell at | 12s", "  Ideal weekly sell | 15s"]
-                   and lines[5].startswith("  On sale at ") and len(lines) == 6))
+    checks.append(("tooltip: what yours cost, the prices and peaks, how sure, and the last scan",
+                   lines[:6] == ["Yours cost 9s: sell at 12s or more", "AH prices | price confidence: high", "  Buy at | 10s", "  Sell at | 12s",
+                                 f"  Highest in 7 days ({clock(epoch - 86400)}) | 15s", f"  Peak Tuesday night ({clock(epoch - 90000)}) | 14s"]
+                   and lines[6].startswith("  On sale at ") and len(lines) == 7))
     checks.append(("only the prices that are known, and no rating counts as low",
-                   tip(12359).split("\n")[:2] == ["AH prices | confidence: low", "  Sell at | 2g 10s"] and "Buy at" not in tip(12359)))
+                   tip(12359).split("\n")[:2] == ["AH prices | price confidence: low", "  Sell at | 2g 10s"] and "Buy at" not in tip(12359)))
     checks.append(("no entry, a damaged one or no item: nothing", tip(1) == "" and tip(5530) == "" and tip(None) == ""))
     lua.eval("SlashCmdList.AHSNAPSHOT")("prices off")
     checks.append(("/ahs prices off hides them", "AH prices" not in tip(LEATHER) and "Yours cost" in tip(LEATHER)))
@@ -694,6 +703,26 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     checks.append(("older prices show their age", lua.eval("SIM.hover")(LEATHER).startswith("AH prices (38 h old)")))
     _, _, lua, _ = run(guide.replace("made = NOW - 3600", "made = NOW - 300000"))
     checks.append(("over three days old they are not shown", lua.eval("SIM.hover")(LEATHER) == ""))
+
+    # the two confidences: 1,300 units change hands in an hour, so 650 are bought: 7 s and then 11 s each
+    rated = ("AHSnapshotPlanData = { made = NOW - 3600, guide = { [8170] = { 1000, 1400, 1500, 3, 1300, 0, 0, 0, 0, 0, 1250, 40, 0.6, "
+             "1100, 1150, 1200, 1250, 1300 } } }")
+    _, frame, lua, sim = run(rated, dumped)
+    lines = lua.eval("SIM.hover")(LEATHER).split("\n")
+    checks.append(("tooltip: how sure a purchase and a listing are", len(sim.errors) == 0 and any(x == "  Buy confidence | high, 70%" for x in lines)
+                   and any(x.startswith("  Sell confidence at 10s 99c | high, ") for x in lines)
+                   and any(x.startswith("  Sell confidence at 14s | low, ") for x in lines)))
+    checks.append(("overview: what is rated high to buy, what it costs and brings", "HIGH BUY CONFIDENCE (a test) | sell within 3 days\n  650 Rugged Leather | about 9s 15c each\n"
+                   "      70% to make gold | 60g in all, sell from 10s 60c" in frame))
+    sim.epoch = epoch + 7200
+    old = lua.eval("SIM.hover")(LEATHER)
+    checks.append(("two hours later only the price to look for", "Buy confidence | high at 11s 25c" in old and "Sell confidence" not in old))
+    _, frame, _, _ = run(rated.replace("NOW - 3600", "NOW - 50000"), dumped)
+    checks.append(("a file over 12 h old rates no purchase", "HIGH BUY" not in frame))
+    _, frame, lua, _ = run(rated.replace("1250, 40, 0.6", "2500, 40, 0.6"), dumped)
+    checks.append(("nor does a price that has just broken", "HIGH BUY" not in frame and "the price has just broken" in lua.eval("SIM.hover")(LEATHER)))
+    _, frame, _, _ = run(rated.replace("guide = {", "own = { [8170] = { n = 5, cost = 900, lost = 0, target = 1400 } }, guide = {", 1), dumped)
+    checks.append(("what you hold already is not offered again", "HIGH BUY" not in frame))
     return checks
 
 
@@ -789,7 +818,7 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     sim2.epoch, sim2.clock, sim2.faction = sim.epoch, sim.clock + 20, "Alliance"
     sim2.baseNames, sim2.vendor, sim2.bags = lua2.table_from({**base_names, **names}), lua2.table_from({RUM: 50}), to_lua(lua2, bags)
     lua2.execute(base.replace("NOW", str(epoch)).replace(f"made = {epoch} - 3600", f"made = {epoch} + 7000"))
-    lua2.execute(ADDON.read_text(encoding="utf-8").replace("local ADDON_NAME = ...", 'local ADDON_NAME = "AHSnapshot"'))
+    lua2.execute(addon_source())
     sim2.fire("ADDON_LOADED", "AHSnapshot")
     sim2.fire("AUCTION_HOUSE_SHOW")
     checks.append(("after a /reload the overview still knows the last scan, its buys and your purchases",
@@ -1024,7 +1053,7 @@ def main() -> None:
     old.execute(MOCK)
     old.execute('AHSnapshotDB = { version = 2, settings = { autoScan = true, maxSnapshots = 150 }, '
                 'items = {}, snapshots = {} }')
-    old.execute(ADDON.read_text(encoding="utf-8").replace("local ADDON_NAME = ...", 'local ADDON_NAME = "AHSnapshot"'))
+    old.execute(addon_source())
     old.globals().SIM.fire("ADDON_LOADED", "AHSnapshot")
     upgraded = old.globals().AHSnapshotDB
     upgrade_ok = upgraded.settings.maxSnapshots == 30 and upgraded.version == 3
@@ -1041,7 +1070,7 @@ def main() -> None:
         AHSnapshotDB.snapshots[s] = { kv = 3, t = s, items = items, listings = { ["7"] = "500:1,600:" } }
       end
       AHSnapshotDB.snapshots[21] = { kv = 3, t = 21, items = {} }""")
-    old.execute(ADDON.read_text(encoding="utf-8").replace("local ADDON_NAME = ...", 'local ADDON_NAME = "AHSnapshot"'))
+    old.execute(addon_source())
     old.globals().SIM.fire("ADDON_LOADED", "AHSnapshot")
     packed = old.globals().AHSnapshotDB.snapshots
     text = serialize(old.globals().AHSnapshotDB)
@@ -1052,6 +1081,19 @@ def main() -> None:
                and unpacked(packed[20], "listings") == {"7": "500:1,600:"} and len(packed[21]["items"]) == 0
                and max(len(x) for x in packed[20]["items"].values()) < 51000
                and len(reload.globals().AHSnapshotDB.snapshots) == 21)
+
+    # Scans the analyzer has are dropped at login, but for the last two; the others stay.
+    def kept(plan: str) -> list[int]:
+        old = lupa.LuaRuntime(unpack_returned_tuples=True)
+        old.execute(MOCK)
+        old.execute("AHSnapshotDB = { version = 3, settings = {}, items = {}, snapshots = {} } "
+                    "for s = 1, 6 do AHSnapshotDB.snapshots[s] = { kv = 3, t = s, items = {} } end " + plan)
+        old.execute(addon_source())
+        old.globals().SIM.fire("ADDON_LOADED", "AHSnapshot")
+        return [x["t"] for x in old.globals().AHSnapshotDB.snapshots.values()]
+
+    tidy_ok = (kept("AHSnapshotPlanData = { scans = { [1] = true, [2] = true, [4] = true, [5] = true, [6] = true } }") == [3, 5, 6]
+               and kept("") == kept("AHSnapshotPlanData = { scans = 7 }") == kept("AHSnapshotPlanData = 7") == [1, 2, 3, 4, 5, 6])
 
     lua, sim = new_runtime()
     lua.globals().SlashCmdList.AHSNAPSHOT("max 500")  # keep every simulated visit
@@ -1070,7 +1112,8 @@ def main() -> None:
         t += timedelta(hours=rng.choice([2, 3, 4]), minutes=rng.randint(0, 50))
 
     checks = [("old 150-snapshot limit upgraded to 30", upgrade_ok),
-              ("scans saved by older versions are packed at login; 300,000 different prices still load", pack_ok)]
+              ("scans saved by older versions are packed at login; 300,000 different prices still load", pack_ok),
+              ("scans already imported are dropped at login, but for the last two", tidy_ok)]
     for i, when in enumerate(visits):
         sim.epoch = int(when.timestamp()) - int(sim.clock)
         night = when.hour >= 22 or when.hour < 6
@@ -1205,8 +1248,9 @@ def main() -> None:
     checks.extend(unreadable_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(repeat_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(trade_checks(int(start.timestamp())))
-    checks.extend(find_checks(args.seed, base_names, gear_price, int(start.timestamp())))
-    checks.extend(overview_checks(int(start.timestamp()), args.seed, base_names, gear_price))
+    noon = int(start.replace(hour=12).timestamp())      # advice follows the hour: the tests must not
+    checks.extend(find_checks(args.seed, base_names, gear_price, noon))
+    checks.extend(overview_checks(noon, args.seed, base_names, gear_price))
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

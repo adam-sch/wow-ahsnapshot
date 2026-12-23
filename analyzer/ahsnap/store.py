@@ -351,12 +351,6 @@ class GameFile:
     trades: list[str]       # the addon's trade records, see parse_trade
 
 
-def read_saved_variables(path: Path | str) -> tuple[list[dict], dict]:
-    """Return (snapshots, item names) from an AHSnapshot.lua SavedVariables file."""
-    game = read_game_file(path)
-    return game.snapshots, game.names
-
-
 def read_game_file(path: Path | str) -> GameFile:
     """Everything the analyzer uses from an AHSnapshot.lua SavedVariables file."""
     data = luatable.load(path).get(SAVED_VAR_GLOBAL)

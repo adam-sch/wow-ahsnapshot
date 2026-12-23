@@ -176,7 +176,7 @@ python ahs.py opps              # what to buy now to sell for more, what to watc
 python ahs.py opps --html plan.html   # the dashboard
 python ahs.py opps --alert      # for an hourly check: only what became worth doing, once per item and day
 python ahs.py opps --at "2026-12-22 10:00"
-python ahs.py guide [item]      # usual prices: buy at, sell at, ideal weekly sell, and how sure they are
+python ahs.py guide [item]      # buy at, sell at, the 7-day high, Tuesday and Saturday night peaks, and how sure they are
 python ahs.py trades            # what you bought, posted and sold, the profit, and what you hold
 python ahs.py config --plan-export on   # every 'import' also writes <shared folder>/exports/plan.txt and plan.html
 ```
@@ -191,24 +191,34 @@ In a replay of four days (12-19 to 12-22) with 600 gold, the quick trades and ad
 
 **Your stock:** list it once the market is at its usual selling price (or what you paid plus fees), else wait. That beat selling at once. Listings run 2 hours, repriced each time, which sold more than one long listing for the same deposit; 8 hours from 22:00 on and for evening trades. Amounts follow how much of an item really changes hands on this auction house in an hour (`guide.flow`), of which one seller gets a part.
 
+**Confidences** (`analyzer/ahsnap/chance.py`) are chances measured on one week before Christmas, each day judged by the others. Neither is proven on the player's own trades yet.
+
+- **Buy:** in two replays, written independently, high (65% and up, and at least 10% under the last day's price) won 66 to 76% of the time and brought 8 to 16% on average, or nothing on average if listings sell slower than assumed. Low (under 60%) won 36 to 39% and lost gold. A lost trade cost about a quarter of the stake. It looks at the price against the last day's, how high the price got in that day and how many days of stock are on sale. Trades under 5 gold, prices that have just broken and items a hotfix names get no rating.
+- **Sell:** high (70% and up) sold 81% of the time, medium (40% and up) 53%, low 20%; without relisting, one 2-hour listing rated high sold 55%. It looks at the peaks and the sales of the last three days, the price against the market, the stock and the hour.
+
 **Checks:** nothing is offered whose market has just broken, nor what a hotfix note of the last week names. `import` reads [Blizzard's hotfix thread](https://us.forums.blizzard.com/en/wow/t/2403040) every few hours; `ahs.py hotfixes` lists the notes that matter. [docs/GAME-FACTS.md](docs/GAME-FACTS.md) lists the rules of the game this relies on and how each is known.
 
 **Deposits count everywhere.** The auction house keeps the deposit of what does not sell or is cancelled, and returns it unit by unit with a sale. Forever offers 2, 8 and 24 hours, for 5%, 20% and 60% of the vendor sell price.
 
 **Best times:** the dashboard shows for about 55 raid items, herbs and foods the hour they were cheapest and the later hour they sold best, the cheapest and dearest day of the week, and what trading on it would have made after fees (`analyzer/ahsnap/rhythm.py`). Each day is scored with hours chosen from the other days. Most items fail this test, and days of the week rest on a few weeks only.
 
-**Dashboard:** `plan.html` is one self-contained page, drawn as a pixel-art auction hall: what to do now, what to watch, your stock, the price guide, price histories and best times. Its parts are in `tools/dashboard`; `python tools/dashboard/build.py` puts them together. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` adds the upload commands for a new PC.
+**Dashboard:** `plan.html` is one self-contained page, drawn as a pixel-art auction hall: what to do now, what to watch, your stock, the price guide, price histories, best times, your latest trades, hotfixes and the state of your PCs. The price guide has the prices and confidences of the tooltips: buy at, sell at, cheapest now, highest in 7 days, the Tuesday and Saturday night peaks, and buy, sell and price confidence. Its buttons sort by "Most traded" (by gold), "Best to buy now" (highest buy confidence) and "Good time to sell" (only items now at or over "sell at", highest sell confidence first). The parts of the page are in `tools/dashboard`; `python tools/dashboard/build.py` puts them together. `config --share-windows "\\YOUR-NAS\share\AHSnapshot"` adds the upload commands for a new PC.
 
 **In the game:** with plan export on, every `import` also publishes `PlanData.lua` with the addon (once `push` has published the addon itself). The uploader brings it to each PC and `/reload` loads it. Data older than 36 hours gives no advice; usual prices are shown for 72 hours, with their age. On a Horde character or in a neutral auction house nothing is advised, because the prices are the Alliance's. The addon never buys, posts or cancels anything.
 
-- **Tooltips** show three prices for about 800 items, with how sure they are and the price at the last scan; what yours cost; and whether an item is worth buying today:
+- **Tooltips** show what yours cost, whether an item is worth buying today, and for about 800 items these lines, with the price at the last scan and a warning when it has moved far from them:
   - *Buy at*: a dip that comes back often (within 2 days for about 8 items in 10).
   - *Sell at*: what a listing usually gets (within 2 days for about 7 in 10).
-  - *Ideal weekly sell*: reached within 7 days for about 2 in 3.
-  - *Confidence* comes from how well the last ten days' prices were foreseen by the days before them. High: within 10% of the next two days' price in about 3 cases of 4. Medium: within 20%, and low: within 35%, in about 7 of 10. Greens and blues that hardly trade, random-suffix gear and items with wild prices are left out.
+  - *Highest in 7 days*, *Peak Tuesday night* and *Peak Saturday night*, each with its time: what was asked for about two hours running. A scan with hardly any of the item on sale, or a price over five times the usual, does not count. A night is 17:00 to midnight, and the nights use the last two weeks only.
+  - *Buy confidence*: the chance that buying now, at the price of your scan, makes gold within three days after all fees, and the price at which that chance is high. Left out while the item is one of the evening or Faire buys, which have their own limit.
+  - *Sell confidence*: the chance that a listing 1 copper under the cheapest, or one at "sell at", sells within 8 hours when it is put up again each time it runs out. It says nothing about profit, but a price that loses gold on what you paid is marked "at a loss".
+  - Both need a scan of the last hour and a price file of the last 12 hours; with an older scan only the price for a high buy confidence is shown.
+  - *Price confidence* comes from how well the last ten days' prices were foreseen by the days before them. High: within 10% of the next two days' price in about 3 cases of 4. Medium: within 20%, and low: within 35%, in about 7 of 10. Greens and blues that hardly trade, random-suffix gear and items with wild prices are left out.
 - **The overview** opens beside the auction house. Drag it anywhere; click an item to search for it; `/ahs overview off` hides it, `reset` puts it back. It shows:
   - *Buy now, sell today* and *Buy now, sell later*: the opportunities of the last scan, less what you hold, and never more than you can pay. Goods for later get at most a quarter of your gold.
-  - *List now*: what is in your bags at or over its price, with the price, the time and the profit after the cut.
+  - *High buy confidence*: up to three items rated high at the price of your scan that you do not hold, at 30 gold or more a purchase and at most half your gold in all.
+  - *List now*: what is in your bags at or over its price, with the price, the time, the chance to sell within 8 hours and the profit after the cut. *List after a new scan* when the last one is over 30 minutes old.
+  - *Good price, but not in your bags*: the same for stock that is in the bank or the mail.
   - *Wait for a better price*: the rest of your stock and the price to wait for; when that has not come for days, what selling now would bring.
   - Listings of yours that are undercut, and what you sold today.
 
@@ -239,7 +249,7 @@ Run that from PowerShell or Command Prompt. Git Bash strips one of the two leadi
 python analyzer/ahs.py push
 ```
 
-Once pushed, `/ahs clear yes` in game is safe if you want to shrink the game file. The addon keeps the newest 30 snapshots by default.
+Once pushed, `/ahs clear yes` in game is safe if you want to shrink the game file. The addon keeps the newest 30 snapshots by default, and at login drops those the analysis PC has imported, but for the last two.
 
 **On the analysis PC:** set the same `--sync-dir` once. After that, `import` reads the shared folder and this PC's own game files:
 
@@ -299,13 +309,19 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 
 `tests/auctionator_test.py` builds Auctionator files in the game's format (CBOR parts inside Lua strings) and checks decoding, item keys, merging files from several PCs, realm aliases and the market index.
 
+`tests/listings_test.py` checks the import of vendor prices and individual listings, and of files and databases from older versions.
+
+`tests/umbral_test.py` checks the download of Umbral Market's prices against recorded answers, without a network.
+
 `tests/markets_test.py` checks that old goblin auction house snapshots are recognised by size, that houses the addon recorded are kept, realm aliases, and the upgrade of a database from an older analyzer.
 
 `tests/daynight_test.py` builds a market whose prices fall 3% a day, with items planted 20% cheaper and 25% pricier at night, one with no night effect, and one too thin to trust. It checks that each effect is recovered and that the falling market doesn't make the neutral item look cheaper at night.
 
 `tests/opps_test.py` builds hourly and daily prices with a known evening jump, a past Faire and items that only look good, and checks what is offered, when and how much, the advice on stock, recorded trades, alerts, the file for the addon, the dashboard and the commands.
 
-`tests/guide_test.py` checks the three usual prices, the weekly price in a falling market, how confidence is set and kept, what is left out, and the file the addon reads.
+`tests/guide_test.py` checks the usual prices, the 7-day high and the night peaks, how price confidence is set and kept, what is left out, and the file the addon reads.
+
+`tests/chance_test.py` checks the buy and sell confidences, and that the addon works out the same numbers as the analyzer.
 
 `tests/page_test.py` opens the dashboard in Chrome or Chromium, in four states, and fails on any script error (skipped where there is no browser).
 

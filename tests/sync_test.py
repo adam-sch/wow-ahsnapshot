@@ -7,7 +7,6 @@ folder, and the analysis PC imports from it.
 from __future__ import annotations
 
 import os
-import gzip
 import shutil
 import sqlite3
 import subprocess
@@ -46,8 +45,8 @@ def main() -> None:
         share = tmp / "share"
         share.mkdir()
         pc_a, pc_b = make_pc(tmp, "pc-a", 11), make_pc(tmp, "pc-b", 12)
-        ids_a = {store.snapshot_id(x) for x in store.read_saved_variables(pc_a)[0]}
-        ids_b = {store.snapshot_id(x) for x in store.read_saved_variables(pc_b)[0]}
+        ids_a = {store.snapshot_id(x) for x in store.read_game_file(pc_a).snapshots}
+        ids_b = {store.snapshot_id(x) for x in store.read_game_file(pc_b).snapshots}
         n_a, n_b = len(ids_a), len(ids_b)
         overlap = len(ids_a & ids_b)  # same realm, faction and second = the same snapshot
         total = len(ids_a | ids_b)

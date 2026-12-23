@@ -66,8 +66,7 @@ class CBORError(ValueError):
 
 def cbor_loads(data: bytes):
     """Decode one CBOR item (RFC 8949): integers, strings, arrays, maps, floats, simple values."""
-    value, pos = _cbor(data, 0)
-    return value
+    return _cbor(data, 0)[0]
 
 
 def _cbor(b: bytes, i: int):

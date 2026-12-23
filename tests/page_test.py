@@ -64,7 +64,7 @@ def main() -> int:
             ok = not errors and when and len(when.group(1)) > 5 and '<footer>' in r.stdout
             if db is conn:
                 shown = re.sub(r"<script>.*?</script>", "", r.stdout, flags=re.S)
-                ok = (ok and "<path " in shown and "undefined" not in shown and "NaN" not in shown and 'data-l="Ideal weekly sell"' in shown
+                ok = (ok and "<path " in shown and "undefined" not in shown and "NaN" not in shown and 'data-l="Peak Tuesday night"' in shown
                       and 'data-l="Buy at"' in shown and ("Buy up to" in shown) == name.startswith("something"))
             print(f"  [{'ok' if ok else 'FAIL'}] page runs without errors: {name}" + ("" if ok else f" {errors[:2]}"))
             failures += not ok

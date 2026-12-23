@@ -4,10 +4,11 @@ auction house, from the prices umbral.py keeps. Worked out again on every run, s
 Hours: what buying at one hour (market value) and selling at another (the cheapest listing, so a sale
 needs no luck) made on each day of the last weeks; the later days count more (half-life
 HALF_LIFE_DAYS). Days: each day's market value against the average of the seven days around it, which
-takes slow climbs and falls out; weeks in which the price broke (a hotfix) are left out. Feed scans are labelled with the hour but
-taken about half past it (compared with our own scans on 2026-12-21), so times are given as hh:30.
+takes slow climbs and falls out; weeks in which the price broke (a hotfix) are left out. Feed scans are
+labelled with the hour but taken about half past it (compared with our own scans on 2026-12-21), so times
+are given as hh:30.
 
-A pattern in a few days of prices is easily chance. honest() therefore tests each item's best hours on
+A pattern in a few days of prices is easily chance. item() therefore tests each item's best hours on
 days that had no part in choosing them, and the result is what the word for how sure it is rests on.
 """
 
@@ -19,8 +20,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from . import ledger, umbral
-from .market import CUT, PLAN_TZ, SHORT_H
+from . import guide, ledger, umbral
+from .market import CUT, HOUSE, PLAN_TZ
 
 HOURS = range(9, 24)               # labels of the feed's scans the player can act on: 09:30 to 23:30
 SELL_HOURS = range(12, 24)
@@ -48,7 +49,6 @@ class Rhythm:
     worst: float
     cheap_day: str | None = None   # the 16:00-to-16:00 day it is cheapest / dearest on
     dear_day: str | None = None
-    day_gap: float | None = None   # dearest against cheapest day
     cheap_weeks: tuple[int, int] = (0, 0)           # weeks the cheapest day was under its week's average, of all
     dear_weeks: tuple[int, int] = (0, 0)
     sure: str = "weak"
@@ -56,27 +56,19 @@ class Rhythm:
 
 
 def _weighted_median(pairs) -> float | None:
-    pairs = sorted((v, w) for v, w in pairs if v is not None and w > 0)
-    if not pairs:
-        return None
-    half, run = sum(w for _, w in pairs) / 2, 0.0
-    for v, w in pairs:
-        run += w
-        if run >= half:
-            return v
-    return pairs[-1][0]
+    pairs = [(v, w) for v, w in pairs if v is not None and w > 0]
+    return guide.quantile(pairs, 0.5) if pairs else None
 
 
 def _weight(day: date, last: date) -> float:
     return 0.5 ** ((last - day).days / HALF_LIFE_DAYS)
 
 
-def day_table(conn: sqlite3.Connection, key: str, at: datetime,
-              house: str = "Alliance") -> dict[date, dict[int, tuple[float, float]]]:
+def day_table(conn: sqlite3.Connection, key: str, at: datetime) -> dict[date, dict[int, tuple[float, float]]]:
     """{Pacific day: {label hour: (market value, cheapest listing)}} for days with enough hours."""
     out: dict[date, dict[int, tuple[float, float]]] = defaultdict(dict)
     since = int((at - timedelta(days=LOOK_DAYS)).timestamp())
-    for p in umbral.series(conn, key, house=house, since=since):
+    for p in umbral.series(conn, key, house=HOUSE, since=since):
         t = datetime.fromtimestamp(p["ts"], PLAN_TZ)
         if p["mkt"] and p["minp"] and t <= at and t.hour in HOURS:
             out[t.date()][t.hour] = (p["mkt"], p["minp"])
@@ -113,12 +105,12 @@ def _best(pairs, last: date, skip: date | None = None):
     return max(scored, key=lambda x: (x[0], -x[1][0])) if scored else None      # on a tie, the same day
 
 
-def item(conn: sqlite3.Connection, key: str, at: datetime, house: str = "Alliance") -> Rhythm | None:
-    days = day_table(conn, key, at, house)
+def item(conn: sqlite3.Connection, key: str, at: datetime) -> Rhythm | None:
+    days = day_table(conn, key, at)
     if len(days) < MIN_DAYS:
         return None
     last = max(days)
-    fee = ledger.deposit(ledger.vendor_price(conn, key), SHORT_H)
+    fee = ledger.deposit(ledger.vendor_price(conn, key), 8)
     pairs = _pairs(days, fee)
     top = _best(pairs, last)
     if not top:
@@ -145,14 +137,14 @@ def item(conn: sqlite3.Connection, key: str, at: datetime, house: str = "Allianc
         r.sure = "weak"
     else:
         r.sure = "none"
-    _week(conn, r, at, house)
+    _week(conn, r, at)
     return r
 
 
-def _week(conn: sqlite3.Connection, r: Rhythm, at: datetime, house: str) -> None:
+def _week(conn: sqlite3.Connection, r: Rhythm, at: datetime) -> None:
     """The cheapest and dearest day of the week. Daily rows are UTC days: 16:00 to 16:00 Pacific."""
     today = at.astimezone(timezone.utc).strftime("%Y-%m-%d")
-    rows = {date.fromisoformat(d["day"]): d["mkt"] for d in umbral.daily(conn, r.key, house=house,
+    rows = {date.fromisoformat(d["day"]): d["mkt"] for d in umbral.daily(conn, r.key, house=HOUSE,
             since=int((at - timedelta(days=45)).timestamp())) if d["mkt"] and d["day"] < today}
     if not rows:
         return
@@ -166,7 +158,7 @@ def _week(conn: sqlite3.Connection, r: Rhythm, at: datetime, house: str) -> None
         return
     prof = {w: _weighted_median(v) for w, v in by.items()}
     lo, hi = min(prof, key=prof.get), max(prof, key=prof.get)
-    r.cheap_day, r.dear_day, r.day_gap = _span(lo), _span(hi), prof[hi] / prof[lo] - 1
+    r.cheap_day, r.dear_day = _span(lo), _span(hi)
     r.cheap_weeks = sum(x < 1 for x, _ in by[lo]), len(by[lo])
     r.dear_weeks = sum(x > 1 for x, _ in by[hi]), len(by[hi])
 
@@ -194,10 +186,10 @@ def table(conn: sqlite3.Connection, keys, at: datetime) -> list[dict]:
     out = []
     for key in dict.fromkeys([*keys, *ITEMS]):
         r = item(conn, key, at)
-        name = conn.execute("SELECT name FROM items WHERE key = ?", (key,)).fetchone()
-        if r is None or not name or not name[0]:
+        name = guide.name_of(conn, key)
+        if r is None or not name:
             continue
-        out.append({"key": key, "name": name[0], "buy": f"{r.buy_hour:02}:30", "sell": f"{r.sell_hour:02}:30",
+        out.append({"key": key, "name": name, "buy": f"{r.buy_hour:02}:30", "sell": f"{r.sell_hour:02}:30",
                     "next": r.next_day, "low": r.buy_price, "high": r.sell_price, "gain": r.gain, "won": r.won,
                     "days": r.days, "worst": r.worst, "sure": r.sure, "hours": r.by_hour,
                     "cheap": r.cheap_day, "cheapWeeks": r.cheap_weeks, "dear": r.dear_day, "dearWeeks": r.dear_weeks})

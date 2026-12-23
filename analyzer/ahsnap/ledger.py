@@ -5,8 +5,8 @@ held: most stock trades within days, and units you used up yourself leave no tra
 so without a limit they would count as held for ever and block new purchases.
 
 Deposits: the auction house keeps the deposit of what does not sell and returns it, unit by unit,
-with a sale. Cancelling loses it too. The
-game records no loss of its own, so it is worked out here from the posts that ran out unsold.
+with a sale. Cancelling loses it too. The game records no loss of its own, so it is worked out here
+from the posts that ran out unsold.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ class Position:
 @dataclass
 class ItemResult:
     key: str
-    bought: float = 0              # with made_from: ore counted as the bars it makes
+    bought: int = 0
     paid: int = 0
     posted: int = 0                # units put up, relisted units counted again
     sold: int = 0
@@ -59,58 +59,49 @@ class ItemResult:
     position: Position = field(default_factory=Position)
 
 
-def _rows(conn: sqlite3.Connection, keys, at: int):
-    marks = ",".join("?" * len(keys))
-    return conn.execute(f"SELECT ts, kind, key, qty, amount, extra FROM trades WHERE key IN ({marks}) AND ts <= ? "
-                        "ORDER BY ts, seq", (*keys, at)).fetchall()
-
-
-def result(conn: sqlite3.Connection, key: str, at: int, *, made_from: tuple[str, int] | None = None) -> ItemResult:
-    """Trades in one item up to `at`. With made_from = (ore key, ore per bar), `key` is the bar:
-    ore purchases count as bars, so the position is in bars whether or not the ore is smelted yet."""
-    ore, per = made_from or (None, 1)
+def result(conn: sqlite3.Connection, key: str, at: int) -> ItemResult:
+    """Trades in one item up to `at`."""
     out = ItemResult(key)
     lots: list[list] = []          # [ts, units, copper per unit or None]
     vendor = vendor_price(conn, key)
     posts: list[list] = []         # [end, units not known to be sold, deposit per unit, start]
-    for ts, kind, k, qty, amount, extra in _rows(conn, [key] + ([ore] if ore else []), at):
-        n = qty / per if k == ore else qty
+    for ts, kind, qty, amount, extra in conn.execute(
+            "SELECT ts, kind, qty, amount, extra FROM trades WHERE key = ? AND ts <= ? ORDER BY ts, seq", (key, at)):
         if kind == "B":
-            out.bought += n
+            out.bought += qty
             out.paid += amount or 0
-            lots.append([ts, n, amount / n if amount else None])
-        elif kind == "P" and k == key:
+            lots.append([ts, qty, amount / qty if amount else None])
+        elif kind == "P":
             out.posted += qty
             hours = DURATION_H.get(extra, 24)
             posts.append([ts + hours * 3600, qty, deposit(vendor, hours), ts])
         elif kind == "S":
             net = (amount or 0) - (extra or 0)
-            if k == key:
-                out.sold += qty
-                # which listing sold is not on record: the newest are taken first, since what older
-                # ones had left came back and was posted again
-                gone = qty
-                for post in reversed(posts):
-                    took = min(gone, post[1])
-                    post[1] -= took
-                    gone -= took
+            out.sold += qty
             out.received += net
-            left = n
-            while left > 1e-9 and lots:
+            # which listing sold is not on record: the newest are taken first, since what older
+            # ones had left came back and was posted again
+            gone = qty
+            for post in reversed(posts):
+                took = min(gone, post[1])
+                post[1] -= took
+                gone -= took
+            left = qty
+            while left and lots:
                 if ts - lots[0][0] > MAX_AGE * 86400:
                     lots.pop(0)
                     continue
                 take = min(left, lots[0][1])
                 if lots[0][2] is not None:
-                    out.profit += net * take / n - take * lots[0][2]
+                    out.profit += net * take / qty - take * lots[0][2]
                     out.matched += take
                 lots[0][1] -= take
                 left -= take
-                if lots[0][1] <= 1e-9:
+                if not lots[0][1]:
                     lots.pop(0)
     held = [x for x in lots if at - x[0] <= MAX_AGE * 86400]
     pos = out.position
-    pos.units = int(sum(x[1] for x in held) + 1e-6)
+    pos.units = sum(x[1] for x in held)
     out.listed = min(sum(p[1] for p in posts if p[0] > at), pos.units)
     out.lost_deposits = sum(p[1] * p[2] for p in posts if p[0] <= at)
     if held:
@@ -124,3 +115,7 @@ def result(conn: sqlite3.Connection, key: str, at: int, *, made_from: tuple[str,
 def traded_keys(conn: sqlite3.Connection, since: int = 0) -> list[str]:
     return [r[0] for r in conn.execute("SELECT key FROM trades WHERE ts >= ? GROUP BY key ORDER BY MAX(ts) DESC",
                                        (since,))]
+
+
+def held_keys(conn: sqlite3.Connection, at: int) -> list[str]:
+    return [k for k in traded_keys(conn, at - MAX_AGE * 86400) if result(conn, k, at).position.units]
