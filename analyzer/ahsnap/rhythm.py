@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import ledger, umbral
-from .plan import CUT, PLAN_TZ, SHORT_H
+from .market import CUT, PLAN_TZ, SHORT_H
 
 HOURS = range(9, 24)               # labels of the feed's scans the player can act on: 09:30 to 23:30
 SELL_HOURS = range(12, 24)
@@ -176,17 +176,23 @@ def _span(weekday: int) -> str:
     return f"{WD[(weekday + 6) % 7]}-{WD[weekday]}"
 
 
-# Raid consumables, food and herbs worth knowing the times of, besides the plan's own items. Chosen by what
+# Raid consumables, food, herbs and a few others worth knowing the times of. Chosen by what
 # they sell in a day (60 g or more), not by how their prices behaved.
-ALSO = ("13444", "13443", "13446", "13442", "13452", "9187", "9206", "274273", "13458", "13457", "18262",
-        "13933", "13935", "249870", "13468", "13463", "13466", "13465", "8838", "8839")
+ITEMS = (
+    "277493", "21151", "12820", "20520", "11370", "11371", "248815", "251291", "13512", "13511",
+    "13510", "250341", "250337", "9264", "250329", "250937", "250351", "21546", "250348", "250943",
+    "246948", "250333", "250955", "250335", "250338", "3387", "9036", "18335", "248711", "2775",
+    "7077", "7078", "273050", "12223", "13444", "13443", "13446", "13442", "13452", "9187",
+    "9206", "274273", "13458", "13457", "18262", "13933", "13935", "249870", "13468", "13463",
+    "13466", "13465", "8838", "8839",
+)
 _RANK = {"good": 0, "promising": 1, "weak": 2, "none": 3}
 
 
 def table(conn: sqlite3.Connection, keys, at: datetime) -> list[dict]:
-    """The rhythm of each of `keys` and of ALSO, the surest and best first. Prices are copper."""
+    """The rhythm of each of `keys` and of ITEMS, the surest and best first. Prices are copper."""
     out = []
-    for key in dict.fromkeys([*keys, *ALSO]):
+    for key in dict.fromkeys([*keys, *ITEMS]):
         r = item(conn, key, at)
         name = conn.execute("SELECT name FROM items WHERE key = ?", (key,)).fetchone()
         if r is None or not name or not name[0]:

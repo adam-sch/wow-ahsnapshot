@@ -1,6 +1,6 @@
-# Game facts the trading plan relies on
+# Game facts the trading advice relies on
 
-Every rule of the game that the plan, the addon or the dashboard uses, and how we know it. A fact is
+Every rule of the game that the analyzer, the addon or the dashboard uses, and how we know it. A fact is
 **proven** when it was seen in the game or measured in our own trades. Advice that costs gold rests on
 proven facts only; for anything else, try one unit first.
 
@@ -16,10 +16,12 @@ proven facts only; for anything else, try one unit first.
 | 8 Dark Iron Ore make 1 bar, at the Black Forge | Reported | recipe data; the forge from a wiki. To do: read "Requires" in the Mining window | 2026-12-21 |
 | The price feed is our realm type (US PvP, Alliance, house 110) | Proven | 78% of 20,266 items have the same cheapest price as our own scan; other houses 0-2% | 2026-12-21 |
 | Raid supplies are cheap at weekends and dear in midweek | **Not shown** | raids opened about 12-09, so three of the four test weekends came before them. Prices rose until then and fell after the hotfixes of 12-11 and 12-17 | 2026-12-21 |
-| Raid supplies are dearest from about 16:30 to 19:30, every day | One week of prices | 12-15 to 12-21, all seven days, +5% to +9% for the typical item. That is less than the fees and the spread for most of them; three items jump by more, and those and Dark Rune (cheap at weekends, perhaps) are being tested from 12-22 | 2026-12-21 |
-| A price in the feed labelled 14:00 was taken about 14:30 | Measured | compared with our own scans of the same hours | 2026-12-21 |
+| Raid supplies are dearest from about 16:30 to 19:30, every day | One week of prices | 12-15 to 12-21, all seven days, +5% to +9% for the typical item. That is less than the fees and the spread for most of them | 2026-12-21 |
+| A price in the feed labelled 14:00 was taken between about 14:15 and 14:35 | Measured | compared with our own scans of the same hours | 2026-12-22 |
 | The addon can ask the game for the deposit of a listing (`CalculateCommodityDeposit`) | Documented, not seen yet | [API page](https://warcraft.wiki.gg/wiki/API_C_AuctionHouse.CalculateCommodityDeposit). The overview uses it when it answers, else our own rates. To do: compare the overview's deposit with the Sell tab once | 2026-12-21 |
-| About as many units of an item sell here as in an average US auction house | Assumed | TradeSkillMaster's regional sales figure; it decides how many units the overview says to list | |
+| About five times as many units change hands here in a day as TradeSkillMaster's regional figure says; one seller gets about a tenth of it | Measured, roughly | falls of the cheapest offers between hourly scans over a week, against 15-minute scans and 13 posts of our own. It includes resellers and cancellations, so it is not sales | 2026-12-22 |
+| The Darkmoon Faire runs from 4 to 11 January 2027 in Elwynn | Reported | [a calendar read from the game files](https://kami-labs.fr/en/wow-forever/calendrier-wow-forever-janvier/), not from Blizzard. To do: look at the calendar in the game | 2026-12-22 |
+| An artisan Craftsman's Writ pays up to 6 g, once each | Reported | the hotfix note of 2026-12-08; no amount seen yet. To do: hand in one | 2026-12-22 |
 
 ## Hotfixes that moved our items
 
@@ -32,7 +34,7 @@ From [Blizzard's hotfix thread](https://us.forums.blizzard.com/en/wow/t/2403040)
 
 The 19 weekend items cost 0.71 of their 12-08 price on 12-12, and 0.44 on 12-19.
 
-## Before new advice reaches the plan, the addon or the phone
+## Before new advice reaches the addon, the dashboard or the phone
 
 1. List the game facts it needs and look them up here. Add what is missing.
 2. Search the hotfix thread and the bug forum for the item names.

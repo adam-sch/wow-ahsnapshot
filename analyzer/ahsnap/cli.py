@@ -13,7 +13,7 @@ from pathlib import Path
 
 import socket
 
-from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, plan, plan_html, serve, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, market, opps, plan_html, rhythm, serve, store, sync, umbral
 from .analysis import format_money
 
 
@@ -208,13 +208,8 @@ def _export_plan(conn, folder: Path) -> None:
     target = folder / "exports" / "plan.txt"
     try:
         target.parent.mkdir(exist_ok=True)
-        p = plan.make_plan(conn, gold=_plan_gold())
-        try:
-            usual = guide.build(conn, remember=True, also=_held(p))
-        except Exception as exc:
-            print(f"Warning: no usual prices this time ({exc})")
-            usual = []
-        for path, text in ((target, plan.render(p) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, p, _page_extras(folder), usual))):
+        board = opps.build(conn, remember=True)
+        for path, text in ((target, opps.render(board) + "\n"), (target.with_suffix(".html"), plan_html.render(conn, board, _page_extras(folder)))):
             tmp = path.with_name(f"{path.name}.{socket.gethostname()}.tmp")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, path)
@@ -225,8 +220,8 @@ def _export_plan(conn, folder: Path) -> None:
     if not (folder / sync.DIST_DIR / sync.MANIFEST).is_file():      # nothing published yet: push does that first
         return
     try:       # the PCs get the buy list with the addon
-        data = plan.game_file(p, conn.execute("SELECT COALESCE(MAX(ts), 0) FROM trades").fetchone()[0], usual,
-                              conn.execute("SELECT ts, key FROM trades WHERE kind = 'B' AND ts > ?", (time.time() - 8 * 86400,)).fetchall())
+        data = opps.game_file(board, conn.execute("SELECT ts, key FROM trades WHERE kind = 'B' AND ts > ?",
+                                                  (time.time() - 8 * 86400,)).fetchall())
     except Exception as exc:
         print(f"Warning: no buy list for the addon ({exc})")
         return
@@ -276,15 +271,15 @@ def cmd_fetch(args, conn):
             else:
                 print("  daily history: " + ("unchanged since the last download" if n is None else
                                              f"{n:,} item-days written ({time.monotonic() - t:.1f} s)"))
-        # the plan's items (read from the Alliance house) get an hourly history with --history too
-        extra = (list(dict.fromkeys(plan.keys() + plan_html.held_keys(conn, int(time.time()))))
+        # the dashboard's items (read from the Alliance house) get an hourly history with --history too
+        extra = (list(dict.fromkeys([*rhythm.ITEMS, *plan_html.held_keys(conn, int(time.time()))]))
                  if args.history and r.spec.faction == "alliance" else [])
         if args.hourly_items > 0 or extra:
             t = time.monotonic()
             keys = umbral.liquid_items(conn, r.spec.region, r.house_id, args.hourly_items)
             keys += [k for k in extra if k not in keys]
             h = umbral.backfill_hourly(conn, client, r.spec.region, r.house_id, keys)
-            print(f"  hourly history of {len(keys)} items (most listed, and the plan's): {h.items} downloaded, "
+            print(f"  hourly history of {len(keys)} items (most listed, and the dashboard's): {h.items} downloaded, "
                   f"{h.skipped} recent enough already, {h.points:,} points added ({time.monotonic() - t:.1f} s)")
             for err in h.errors[:5]:
                 print(f"  Warning: {err}")
@@ -383,47 +378,38 @@ def _page_extras(folder: Path | None) -> dict:
     return extras
 
 
-def _held(p: plan.Plan) -> list[str]:
-    return [ln.key for tp in p.trades for ln in tp.lines if ln.held]
-
-
 def cmd_guide(args, conn):
     rows = guide.build(conn)
     if args.item:
         rows = [g for g in rows if args.item.lower() in g.name.lower() or args.item == g.key]
-    print(f"{'':<34}{'buy at':>9}{'sell at':>9}{'weekly':>9}  sure    resell")
+    print(f"{'':<34}{'buy at':>9}{'sell at':>9}{'weekly':>9}  sure")
     for g in sorted(rows, key=lambda g: (-g.sure, g.name)):
-        print(f"{g.name[:33]:<34}{plan._g(g.buy):>9}{plan._g(g.sell):>9}{plan._g(g.week or None):>9}  "
-              f"{guide.WORDS[g.sure]:<7} {f'{g.margin:+.0%}' if g.margin else '-'}")
+        print(f"{g.name[:33]:<34}{market.g(g.buy):>9}{market.g(g.sell):>9}{market.g(g.week or None):>9}  {guide.WORDS[g.sure]}")
     print(f"{len(rows)} items. {umbral.CREDIT}")
 
 
-def _plan_gold(asked: float | None = None) -> float:
-    return asked if asked is not None else float(sync.load_config().get("plan_gold") or 600)
-
-
-def cmd_plan(args, conn):
+def cmd_opps(args, conn):
     at = None
     if args.at:
         try:
-            at = datetime.strptime(args.at, "%Y-%m-%d %H:%M").replace(tzinfo=plan.PLAN_TZ)
+            at = datetime.strptime(args.at, "%Y-%m-%d %H:%M").replace(tzinfo=market.PLAN_TZ)
         except ValueError:
             sys.exit("--at takes a Pacific time as 'YYYY-MM-DD HH:MM'")
     if not umbral.counts(conn).get("ext_scans"):
         sys.exit("No Umbral Market prices in the database. Run: python ahs.py config --umbral us:A:alliance,neutral "
                  "and then python ahs.py fetch --history")
-    p = plan.make_plan(conn, at=at, gold=_plan_gold(args.gold), trades=plan.TRADES if args.all else plan.ACTIVE)
+    board = opps.build(conn, at)
     if args.alert:
-        text = plan.new_alerts(conn, p)
+        text = opps.new_alerts(conn, board)
         if text:
             print(text)
         return
-    text = plan.render_brief(p) if args.brief else plan.render(p)
+    text = opps.render(board)
     print(text)
     if args.out:
         Path(args.out).write_text(text + "\n", encoding="utf-8")
     if args.html:
-        Path(args.html).write_text(plan_html.render(conn, p, _page_extras(sync.sync_dir()), guide.build(conn, p.at, also=_held(p))), encoding="utf-8")
+        Path(args.html).write_text(plan_html.render(conn, board, _page_extras(sync.sync_dir())), encoding="utf-8")
 
 
 def cmd_hotfixes(args, conn):
@@ -431,13 +417,14 @@ def cmd_hotfixes(args, conn):
         hotfixes.fetch(conn)
     except Exception as exc:
         print(f"Warning: could not read the hotfix notes ({exc})")
-    names = sorted({i.name for t in plan.TRADES for i in t.items})
-    notes = hotfixes.touching(conn, names, datetime.now(plan.PLAN_TZ).date(), days=int(args.days or 14))
+    board = opps.build(conn)
+    names = sorted({o.name for o in board.opps} | {h.name for h in board.stock})
+    notes = hotfixes.touching(conn, names, datetime.now(market.PLAN_TZ).date(), days=int(args.days or 14))
     for n in notes:
         print(f"{n['day']} {'*' if n['named'] else ' '} {n['line']}")
     when = hotfixes.checked(conn)
-    print(("" if notes else "No notes that touch the plan. ") + "* names an item of the plan. "
-          f"Checked {when.astimezone(plan.PLAN_TZ):%a %H:%M} Pacific. All notes: {hotfixes.THREAD}" if when else "Never checked.")
+    print(("" if notes else "No notes that touch your items or the market. ") + "* names something you hold or could buy. "
+          f"Checked {when.astimezone(market.PLAN_TZ):%a %H:%M} Pacific. All notes: {hotfixes.THREAD}" if when else "Never checked.")
 
 
 def cmd_trades(args, conn):
@@ -448,14 +435,9 @@ def cmd_trades(args, conn):
         print("No trades recorded yet. The addon (0.7.0 and later) records them as you buy, post and take sale "
               "mail; they arrive with the next upload after a /reload.")
         return
-    # ore counts as bars only when you trade the bars
-    bars = {t.items[1].key: (t.items[0].key, t.per_bar) for t in plan.TRADES
-            if t.kind == "smelt" and t.items[1].key in keys}
-    ores = {ore: bar for bar, (ore, _) in bars.items()}
-    shown = list(dict.fromkeys(ores.get(k, k) for k in keys))
     rows, total = [], 0.0
-    for key in shown:
-        r = ledger.result(conn, key, now, made_from=bars.get(key))
+    for key in keys:
+        r = ledger.result(conn, key, now)
         total += r.profit
         rows.append([analysis.item_label(conn, key) if not key[:1].isalpha() else key, f"{r.bought:g}",
                      format_money(r.paid), r.posted, r.sold, format_money(r.received),
@@ -463,7 +445,7 @@ def cmd_trades(args, conn):
                      f"{r.profit / 10000:+.2f}g" if r.matched or r.lost_deposits else "-", r.position.units,
                      format_money(r.position.unit_cost) if r.position.unit_cost else "-"])
     _table(["item", "bought", "paid", "posted", "sold", "received", "fees lost", "profit", "held", "cost each"], rows)
-    print(f"\nProfit on sales with a recorded purchase, less deposits lost: {total / 10000:+.2f}g. Ore counts as bars if you trade the bars. "
+    print(f"\nProfit on sales with a recorded purchase, less deposits lost: {total / 10000:+.2f}g. "
           f"A relisted unit counts as posted again. Purchases older than {ledger.MAX_AGE} days no longer count as held.")
 
 
@@ -547,12 +529,6 @@ def cmd_config(args, conn):
         else:
             cfg.pop("notify_url", None)
         sync.save_config(cfg)
-    if args.plan_gold is not None:
-        if args.plan_gold > 0:
-            cfg["plan_gold"] = args.plan_gold
-        else:
-            cfg.pop("plan_gold", None)
-        sync.save_config(cfg)
     folder = sync.sync_dir()
     print(f"Config file  : {sync.CONFIG_PATH}")
     print(f"Shared folder: {folder or '(not set)'}"
@@ -566,7 +542,6 @@ def cmd_config(args, conn):
     print(f"Plan export  : " + ("on: 'import' writes <shared folder>/exports/plan.txt" if cfg.get("plan_export")
                                    else "(off)"))
     print(f"Upload call  : {cfg.get('notify_url') or '(off: files are read by the next import)'}")
-    print(f"Plan gold    : {_plan_gold():.0f} g, stock included")
     aliases = store.realm_aliases(conn)
     for raw, name in sorted(aliases.items()):
         print(f"Realm alias  : {raw!r} -> {name!r}  (in {args.db})")
@@ -1044,19 +1019,14 @@ def build_parser() -> argparse.ArgumentParser:
                         "running the uploader install them from dist)")
     s.set_defaults(func=cmd_push)
 
-    s = sub.add_parser("plan", parents=[common],
-                       help="today's trades: what to buy and list now, price limits and amounts (Umbral prices)")
-    s.add_argument("--gold", type=float, help="gold to trade with; budgets scale with it (default: 'config --plan-gold', else 600)")
-    s.add_argument("--at", help="make the plan for another time, Pacific: 'YYYY-MM-DD HH:MM' (default: now)")
-    s.add_argument("--out", help="also write the plan to this text file")
-    s.add_argument("--html", metavar="FILE", help="also write the plan as a web page with price charts")
-    s.add_argument("--all", action="store_true", help="also the parked trades (smelting)")
+    s = sub.add_parser("opps", aliases=["plan"], parents=[common],
+                       help="opportunities: what to buy now to sell for more, and what to do with your stock (Umbral prices)")
+    s.add_argument("--at", help="for this Pacific time instead of now, as 'YYYY-MM-DD HH:MM'")
+    s.add_argument("--out", help="also write it to this file")
+    s.add_argument("--html", help="write the dashboard to this file")
     s.add_argument("--alert", action="store_true",
-                   help="for an hourly check: print only what became worth doing, once per item and trading "
-                        "day, and nothing otherwise")
-    s.add_argument("--brief", action="store_true",
-                   help="only the lines to act on (BUY and LIST), a few lines long, e.g. for a phone notice")
-    s.set_defaults(func=cmd_plan)
+                   help="print only what became worth doing since the last check today (for a phone notice)")
+    s.set_defaults(func=cmd_opps)
 
     s = sub.add_parser("guide", parents=[common],
                        help="the usual prices the addon shows on tooltips: buy at, sell at, ideal weekly sell")
@@ -1095,8 +1065,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--notify-url", metavar="URL",
                    help="address of 'serve' on this PC, e.g. http://hub:3600/import: the gaming PCs' uploaders call it "
                         "after sending a game file, and the import starts at once ('' to unset)")
-    s.add_argument("--plan-gold", type=float, metavar="G",
-                   help="gold the plan may use in all, stock included (0 to unset; default 600)")
     s.set_defaults(func=cmd_config)
 
     s = sub.add_parser("snapshots", parents=[common], help="list imported snapshots and hour-of-day coverage")

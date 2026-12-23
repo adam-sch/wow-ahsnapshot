@@ -18,10 +18,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
 sys.path.insert(0, str(ROOT / "tests"))
-import plan_test as world  # noqa: E402
-from ahsnap import plan, plan_html, store  # noqa: E402
+import guide_test  # noqa: E402
+import opps_test  # noqa: E402
+from ahsnap import market, opps, plan_html, store  # noqa: E402
 
-TZ = plan.PLAN_TZ
+TZ = market.PLAN_TZ
 
 
 def browser() -> str | None:
@@ -38,20 +39,23 @@ def main() -> int:
     failures = 0
     tmp = Path(tempfile.mkdtemp(prefix="ahs-page-"))
     try:
-        start = datetime(2026, 12, 14, 4, 0, tzinfo=TZ)
-        conn = world.build(tmp / "a.sqlite", start, 7, world.spike_world, {"12820": 100})
-        conn.execute("UPDATE items SET name = 'Item ' || key")
-        t = int(datetime(2026, 12, 20, 10, 0, tzinfo=TZ).timestamp())
-        store.import_trades(conn, [f"1|{t}|B|12820|10|90000|", f"2|{t + 60}|P|12820|4|12500|3"])
-        extras = {"commands": [{"name": "Send", "how": "how", "text": "run \\\\\\\\NAS\\\\x"}],
+        guide_test.AT = opps_test.at(22, 23, 40)
+        w = guide_test.World(tmp, hours=216)
+        conn = w.conn
+        w.add("100", opps_test.jump, name="Moonberry", qty=20000, n=200)
+        w.add("101", lambda t: 10000, name="Flat Bread", qty=20000, n=200)
+        w.add("102", lambda t: 2000, name="Dense Grinding Stone", qty=30000, n=300, days=lambda d: 2400)
+        t = int(opps_test.at(22, 10).timestamp())
+        store.import_trades(conn, [f"1|{t}|B|101|40|320000|", f"2|{t + 60}|P|101|4|12500|3"])
+        extras = {"commands": [{"name": "Send", "how": "how", "text": "run \\\\NAS\\x"}],
                   "pcs": [{"name": "PC", "last": t, "addon": "1", "ok": True}]}
-        states = {"midday Sunday, with stock": (conn, datetime(2026, 12, 20, 12, 10, tzinfo=TZ), extras),
-                  "weekend buying": (conn, datetime(2026, 12, 19, 12, 10, tzinfo=TZ), extras),
-                  "midweek": (conn, datetime(2026, 12, 16, 17, 10, tzinfo=TZ), {}),
+        states = {"something to buy and to list": (conn, opps_test.at(22, 10, 10), extras),
+                  "nothing to buy": (conn, opps_test.at(22, 17, 10), extras),
+                  "old prices": (conn, opps_test.at(23, 9, 40), {}),
                   "no data at all": (store.connect(tmp / "b.sqlite"), datetime(2026, 12, 20, 12, 10, tzinfo=TZ), {})}
         for name, (db, at, more) in states.items():
             page = tmp / "page.html"
-            page.write_text(plan_html.render(db, plan.make_plan(db, at=at), more), encoding="utf-8")
+            page.write_text(plan_html.render(db, opps.build(db, at), more), encoding="utf-8")
             r = subprocess.run([chrome, "--headless", "--no-sandbox", "--disable-gpu", "--enable-logging=stderr", "--v=0",
                                 "--window-size=900,2000", "--virtual-time-budget=2000", "--dump-dom", page.as_uri()],
                                capture_output=True, text=True, timeout=120)
@@ -59,10 +63,9 @@ def main() -> int:
             when = re.search(r'<p id="when">(.*?)</p>', r.stdout, re.S)
             ok = not errors and when and len(when.group(1)) > 5 and '<footer>' in r.stdout
             if db is conn:
-                timed = re.search(r'<div id="week">(.*?)</header>', r.stdout, re.S)
-                ok = ok and timed and timed.group(1).count("<b>") == 7 and "14:30 List" in timed.group(1)
-                enough = name != "midweek"          # its prices start two days before: too few for best times
-                ok = ok and "<path " in r.stdout and bool(re.search(r'<table class="stack rest">.*?<td data-l="Buy at">', r.stdout, re.S)) == enough and "undefined" not in re.sub(r"<script>.*?</script>", "", r.stdout, flags=re.S)
+                shown = re.sub(r"<script>.*?</script>", "", r.stdout, flags=re.S)
+                ok = (ok and "<path " in shown and "undefined" not in shown and "NaN" not in shown and 'data-l="Ideal weekly sell"' in shown
+                      and 'data-l="Buy at"' in shown and ("Buy up to" in shown) == name.startswith("something"))
             print(f"  [{'ok' if ok else 'FAIL'}] page runs without errors: {name}" + ("" if ok else f" {errors[:2]}"))
             failures += not ok
     finally:

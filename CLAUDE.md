@@ -16,4 +16,4 @@ WoW: Forever auction house snapshot addon (`addon/AHSnapshot`, Lua 5.1) plus a P
 - The server allows one full scan per account every 15 minutes. AHSnapshot starts the scan itself on AH open. Auctionator is installed too, but its own full scan (autoscan / replicate scan) is off on every PC as of 2026-12; if it is ever turned on, the addon records that scan instead of competing for the cooldown.
 - Addon test (no game needed): `python tests/addon_sim.py` runs the real addon under LuaJIT with a mocked WoW API (needs `pip install lupa`).
 - Analyzer: `python analyzer/ahs.py -h`.
-- Before advice that costs gold goes into the plan, the addon or a phone alert, follow the checklist in `docs/GAME-FACTS.md`: prove the game rule (one unit tried in the game), read the hotfix notes (`python analyzer/ahs.py hotfixes`), and test on days with today's rules.
+- Before advice that costs gold goes into the addon, the dashboard or a phone alert, follow the checklist in `docs/GAME-FACTS.md`: prove the game rule (one unit tried in the game), read the hotfix notes (`python analyzer/ahs.py hotfixes`), and test on days with today's rules.

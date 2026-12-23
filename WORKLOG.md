@@ -3,6 +3,17 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-22 (evening): opportunities instead of the plan, addon 0.10.0
+
+- **Direction:** no fixed plan or routine any more. Quick and long opportunities worth real gold, listings of 2 to 8 hours, nothing for 1 or 2 g.
+- **Four studies** (scripts not kept): what sells, quick trades, long trades, conversions. What survived is in `opps.py`: dumped stacks (found by the addon in its own scan), evening jumps, Darkmoon Faire goods. What failed is listed there too, so nobody repeats it. `plan.py` and its trades are gone.
+- **How much sells:** `guide.flow` measures it on this house, about five times the regional figure. Four 2-hour listings, repriced, beat one 8-hour listing for the same deposit.
+- **Replay** of 12-19 to 12-22 with the real code and 600 g: +33 to +110 g in all, depending on how fast listings sell; worst day -6 g; the 5-95% range of the evening trades alone includes a loss. These days were also in the data the rules came from. Half the evening listings never reached their price.
+- **A trial as the player** found 11 ways to lose gold or time, all fixed and tested: the same buy advised again after buying it, Faire goods losing their price on the first selling day, "Saturday" for a date in January, a crash that looked like the best buy.
+- Ideas outside the addon: artisan Craftsman's Writs (about 55 g expected in all, once each; prove the payout with one), steel and bronze bars (about 7 g a go).
+- Work on a new version happens in a separate worktree: the hourly import and the upload call run from this checkout.
+- **Next:** score the first ten settled trades of each kind and stop a kind whose total is negative. Set the rules again once there are two more weeks of hours. Look at the Faire's dates in the game before buying for it.
+
 ## 2026-12-22 (10:50): the chain is live
 
 - The service on port 3600 runs `ahs.py serve`, and `config --notify-url` is set, so an upload starts its import. Both HAMBOX users have changed over by themselves (seen in `ahs.py status`); a save at 10:34 went out on Windows' signal. HAMPOST still needs the setup line once.

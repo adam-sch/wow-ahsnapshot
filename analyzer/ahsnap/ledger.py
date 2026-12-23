@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 
-MAX_AGE = 14                       # days a purchase counts as held
+MAX_AGE = 30                       # days a purchase counts as held
 # Deposit for a 24 hour listing, as a share of the vendor sell price; other durations in proportion.
 # Read off the game on 2026-12-21: 269 Dark Iron Ore (vendor price 5s) cost 8g 7s for 24 hours.
 DEPOSIT_24H = 0.60

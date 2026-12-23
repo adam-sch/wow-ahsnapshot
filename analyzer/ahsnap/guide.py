@@ -21,18 +21,16 @@ import re
 import sqlite3
 import statistics
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import hotfixes, ledger, umbral
-from .plan import CRASH, CUT, PLAN_TZ
+from .market import CRASH, CUT, HOUSE, PLAN_TZ, PLAYER_HOURS
 
-HOUSE = "Alliance"
 LOOK_H = 168
 HALF_LIFE_H = 24
 BUY_Q, SELL_Q = 0.25, 0.70
 MIN_HOURS = 24                     # with a price; 48 were no better in the test
-PLAYER_HOURS = range(9, 24)        # labels of the scans between 09:30 and midnight, Pacific
 MARGIN = 0.05                      # least return after the cut and one lost deposit to call it a margin
 MARGIN_DAYS = 5                    # days with prices before a margin is called one
 MOVED_UP, MOVED_DOWN = 1.5, 0.67   # now over this times "sell at" or under this times "buy at": the price has moved
@@ -46,6 +44,8 @@ HOLD_H = 3                         # a price counts when the cheapest listing st
 MIN_GAIN = 0.05                    # least profit, as a share of what it cost, to call a price good enough
 TOP = 1.3                          # times the usual selling price: listings above that were rarely reached again
 DEPOSIT_SHARE = 0.25               # list for the longest time whose deposit is at most this share of the profit
+OWN_SHARE = {2: 0.25, 8: 0.5, 72: 2.0}     # of an hour's flow, by hours on sale (72: relisted over three days)
+FLOW_PER_SOLD = 5                  # flow() against the regional sales figure, where there are too few hours
 WEEK_MIN_GAIN = 1.05               # below this over the 3-day price, there is no weekly peak worth a wait
 
 
@@ -56,6 +56,7 @@ class Point:
     mkt: float
     qty: float
     n: float | None = None         # auctions
+    med: float | None = None       # median asking price of the units on sale
 
 
 @dataclass
@@ -69,8 +70,12 @@ class Guide:
     now: int | None = None         # latest cheapest listing
     hours: int = 0                 # of the last week, with a price
     mid: float | None = None       # median market value of the last 3 whole days
-    sold: float = 0.0              # units an auction house sells in a day
+    sold: float = 0.0              # units an average US auction house sells in a day
+    flow: float = 0.0              # units that change hands here in an hour, see flow()
     name: str = ""
+    only_held: bool = False        # shown because the player holds it, not because its price can be trusted
+    hotfix: bool = False           # named in a note of the last week: old prices may no longer hold
+    pts: list = field(default_factory=list, repr=False)     # the last week's hours
     usual: float = 0.0             # median market value of the last 72 hours
 
 
@@ -93,27 +98,54 @@ def points(conn: sqlite3.Connection, key: str, at_ts: int, look_h: int) -> list[
     found: dict[int, list[tuple]] = defaultdict(list)
     # umbral.series() reads the same rows, but looks through every house: too slow for a thousand items
     for region, house_id in _houses(conn):
-        feed = {ts: (low, mkt, qty or 0, None) for ts, low, mkt, qty in conn.execute(
-            "SELECT ts, minp, mkt, qty FROM ext_hourly WHERE source = ? AND region = ? AND house_id = ? AND key = ? "
+        feed = {ts: (low, mkt, qty or 0, None, med) for ts, low, mkt, qty, med in conn.execute(
+            "SELECT ts, minp, mkt, qty, med FROM ext_hourly WHERE source = ? AND region = ? AND house_id = ? AND key = ? "
             "AND ts BETWEEN ? AND ?", (umbral.SOURCE, region, house_id, key, since, at_ts)) if low and mkt}
-        feed.update({ts: (low, mkt, qty or 0, n) for ts, low, mkt, qty, n in conn.execute(
-            "SELECT s.updated, p.minp, p.mkt, p.qty, p.n FROM ext_scans s JOIN ext_prices p ON p.scan_id = s.id AND p.key = ? "
+        feed.update({ts: (low, mkt, qty or 0, n, med) for ts, low, mkt, qty, n, med in conn.execute(
+            "SELECT s.updated, p.minp, p.mkt, p.qty, p.n, p.med FROM ext_scans s JOIN ext_prices p ON p.scan_id = s.id AND p.key = ? "
             "WHERE s.source = ? AND s.region = ? AND s.house_id = ? AND s.updated BETWEEN ? AND ?",
             (key, umbral.SOURCE, region, house_id, since, at_ts)) if low and mkt})
         for ts, row in feed.items():
             found[ts // 3600].append(row)
-    for ts, low, p10, qty, n in conn.execute(
-            "SELECT s.ts, p.min, p.p10, p.quantity, p.auctions FROM prices p JOIN snapshots s ON s.id = p.snapshot_id "
+    for ts, low, p10, qty, n, med in conn.execute(
+            "SELECT s.ts, p.min, p.p10, p.quantity, p.auctions, p.p50 FROM prices p JOIN snapshots s ON s.id = p.snapshot_id "
             "WHERE p.key = ? AND s.house = ? AND s.no_buyout < 0.05 * s.auctions AND s.ts BETWEEN ? AND ?",
             (key, HOUSE, since, at_ts)):
-        found[ts // 3600].append((low, p10, qty, n))
+        found[ts // 3600].append((low, p10, qty, n, med))
     out = []
     for h, rows in sorted(found.items()):
-        low, mkt, qty, n = zip(*rows)
-        n = [x for x in n if x is not None]
+        low, mkt, qty, n, med = zip(*rows)
+        n, med = [x for x in n if x is not None], [x for x in med if x]
         out.append(Point(h * 3600, statistics.median(low), statistics.median(mkt), statistics.median(qty),
-                         statistics.median(n) if n else None))
+                         statistics.median(n) if n else None, statistics.median(med) if med else None))
     return out
+
+
+def under(p: Point, price: float) -> float:
+    """About how many units were on sale for less than `price`, from what is known of the book: the cheapest,
+    the average of the cheapest 15% and the median. Never more than half of it."""
+    if price <= p.minp:
+        return 0.0
+    mkt, med = max(p.mkt, p.minp), max(p.med or 0, p.mkt, p.minp)
+    marks = [(p.minp, min(0.05, 1 / (p.n or 50))), (mkt, 0.10), (med, 0.50)]
+    for (x0, s0), (x1, s1) in zip(marks, marks[1:]):
+        if price <= x1:
+            return p.qty * (s0 + (s1 - s0) * (price - x0) / (x1 - x0) if x1 > x0 else s0)
+    return p.qty * 0.50
+
+
+def flow(pts: list[Point], at_ts: int) -> float:
+    """Units gone from under the next cheapest price in an hour, averaged over the last week. That is what
+    buyers, resellers and cancellations take off the market together, not sales alone: compared with
+    15-minute scans and our own sales, one seller gets a part of it (OWN_SHARE)."""
+    last = [p for p in pts if p.ts > at_ts - LOOK_H * 3600]
+    gone = [under(a, b.minp) for a, b in zip(last, last[1:]) if b.ts - a.ts == 3600]
+    return statistics.mean(gone) if len(gone) >= 12 else 0.0
+
+
+def own_units(flow_h: float, hours: int) -> int:
+    """Units one seller can expect to get rid of with a listing that long."""
+    return int(OWN_SHARE.get(hours, 0.25) * flow_h)
 
 
 def quantile(values: list[tuple[float, float]], q: float) -> float:
@@ -132,10 +164,11 @@ def target(g: Guide, cost: float | None, lost: float = 0.0) -> int:
     return max(g.sell, math.ceil((cost * (1 + MIN_GAIN) + lost) / (1 - CUT)) if cost else 0)
 
 
-def list_hours(vendor: float | None, price: float, cost: float | None, lost: float = 0.0) -> int:
-    """How long to list for at `price`: 24, 8 or 2 hours; 0 when even that deposit is too much for the profit."""
+def list_hours(vendor: float | None, price: float, cost: float | None, lost: float = 0.0, longest: int = 8) -> int:
+    """How long to list for at `price`: 8 or 2 hours, at most `longest`; 0 when even 2 hours cost too much of the
+    profit. Deposits cost the same by the hour, and four listings of 2 hours, repriced, sold more than one of 8."""
     profit = price * (1 - CUT) - (cost or 0) - lost
-    return next((h for h in (24, 8, 2) if ledger.deposit(vendor, h) <= DEPOSIT_SHARE * profit), 0)
+    return next((h for h in (8, 2) if h <= longest and ledger.deposit(vendor, h) <= DEPOSIT_SHARE * profit), 0)
 
 
 def held_high(pts: list[Point]) -> dict[date, float]:
@@ -199,7 +232,7 @@ def prices(conn: sqlite3.Connection, key: str, at: datetime, week_pts: list[Poin
     weight = {p.ts: 0.5 ** ((at_ts - p.ts) / 3600 / HALF_LIFE_H) for p in pts}
     g = Guide(key, _floor3(quantile([(p.mkt, weight[p.ts]) for p in pts], BUY_Q)),
               _floor3(quantile([(p.minp, weight[p.ts]) for p in pts], SELL_Q)), now=int(pts[-1].minp), hours=len(pts))
-    g.margin = _margin(conn, g, pts, at_ts)
+    g.margin, g.pts = _margin(conn, g, pts, at_ts), pts
     today = at.astimezone(timezone.utc).date()
     days = _days(conn, key, today) if days is None else days
     hours: dict[date, int] = defaultdict(int)
@@ -390,11 +423,12 @@ def build(conn: sqlite3.Connection, at: datetime | None = None, remember: bool =
         g = prices(conn, key, at, pts, days) if now else None
         if g:
             g.sure, g.sold, g.name = now, sold, name
+            g.flow = flow(pts, at_ts) or FLOW_PER_SOLD * sold / 24
             if g.now > MOVED_UP * g.sell or g.now < MOVED_DOWN * g.buy:
                 g.sure, g.margin = LOW, None
             g.usual = f.usual
             if hotfixes.naming(conn, name, at.astimezone(PLAN_TZ).date()):      # its old prices may no longer hold
-                g.sure, g.week, g.margin = LOW, 0, None
+                g.sure, g.week, g.margin, g.hotfix = LOW, 0, None, True
             out.append(g)
     have = {g.key for g in out}
     for key in also:
@@ -403,7 +437,8 @@ def build(conn: sqlite3.Connection, at: datetime | None = None, remember: bool =
             sales = umbral.sales(conn, key)
             named = conn.execute("SELECT name FROM items WHERE key = ?", (key,)).fetchone()
             g.name = (named and named[0]) or key
-            g.sure, g.sold = LOW, (sales["sold_per_day"] if sales else 0) or 0
+            g.sure, g.only_held, g.sold = LOW, True, (sales["sold_per_day"] if sales else 0) or 0
+            g.flow = flow(points(conn, key, at_ts, LOOK_H), at_ts) or FLOW_PER_SOLD * g.sold / 24
             out.append(g)
     if remember:
         with conn:

@@ -599,89 +599,101 @@ def repeat_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> 
     return checks
 
 
-def buy_list_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> list[tuple[str, bool]]:
-    """What is on sale at or under the plan's limits is shown after a scan, and never when it should not be."""
-    def run(plan: str, bought: int = 0, setup: str = ""):
+def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> list[tuple[str, bool]]:
+    """What a scan finds worth buying: dumped stacks and the analyzer's buys, and nothing that only looks cheap."""
+    LEATHER = 8170
+
+    def run(plan: str, offers=((60, 700), (400, 1100), (900, 1300)), setup: str = "", item: int = LEATHER, vendor: int = 0):
         lua, sim = new_runtime()
         sim.epoch, sim.faction = epoch, "Alliance"
-        sim.baseNames = lua.table_from({**base_names, 12820: "Winterfall Firewater"})
-        sim.vendor = lua.table_from(VENDOR)
+        sim.baseNames = lua.table_from({**base_names, item: "Rugged Leather"})
+        sim.vendor = lua.table_from({**VENDOR, item: vendor})
         lua.execute(plan.replace("NOW", str(epoch)))
         lua.execute(setup)
-        if bought:
-            lua.globals().C_AuctionHouse.StartCommoditiesPurchase(12820, bought)
-            lua.globals().C_AuctionHouse.ConfirmCommoditiesPurchase(12820, bought)
-            sim.fire("COMMODITY_PURCHASE_SUCCEEDED")
         rows = make_auctions(random.Random(seed), False, gear_price)
-        rows += [dict(itemID=12820, name="Winterfall Firewater", quality=1, count=n, buyout=p * n, band=2, key="12820",
-                      link="|cffffffff|Hitem:12820::|h[Winterfall Firewater]|h|r") for n, p in ((30, 13000), (40, 13800), (99, 13801))]
+        rows += [dict(itemID=item, name="Rugged Leather", quality=1, count=n, buyout=p * n, band=2, key=str(item),
+                      link=f"|cffffffff|Hitem:{item}::|h[Rugged Leather]|h|r") for n, p in offers]
         sim.auctions = to_lua(lua, rows)
         sim.loaded = lua.table_from({13926: True, 15216: True, 12359: True})
         sim.fire("AUCTION_HOUSE_SHOW")
         sim.run(60)
-        return ([x for x in sim.log.values() if "BUY|r" in x], sim.overview(), lua, sim)
+        return [x for x in sim.log.values() if "BUY|r" in x], sim.overview(), lua, sim
 
-    plan = ("AHSnapshotPlanData = { made = NOW - 3600, seen = NOW - 90000, free = { all = 3000000, weekly = 2000000, quick = 1000000 }, "
-            'items = { [12820] = { limit = 13800, units = 50, pot = "quick", list = 16500, hours = 24%s } } }')
-    buys, frame, lua, sim = run(plan % "")
-    checks = [("units at or under the limit are reported, up to the plan's number, with what to list at",
-               len(sim.errors) == 0 and len(buys) == 1 and "Winterfall Firewater: up to 50 at 1g 38s 0c or less (cheapest 1g 30s 0c), "
-               "then list at 1g 65s 0c for 24 h." in buys[0]),
-              ("no usual prices in the file: the panel gives no advice", frame is not None and "NO ADVICE" in frame)]
-    buys, _, _, _ = run(plan % "", bought=35)
-    checks.append(("what you bought since the plan was made comes off the number", len(buys) == 1 and "up to 15 at" in buys[0]))
-    buys, _, _, _ = run((plan % "").replace("quick = 1000000", "quick = 300000"))
-    checks.append(("never more than the plan's free gold", len(buys) == 1 and "up to 21 at" in buys[0]))
-    two = (plan % "").replace("items = {", 'items = { [12359] = { limit = 20000, units = 5, pot = "weekly" },')
-    buys, _, _, _ = run(two)
-    checks.append(("the gold is shared: the better buy first, and the quick trades have a pot of their own",
-                   len(buys) == 2 and "Thorium Bar" in buys[0] and "up to 0" not in "".join(buys)))
-    _, _, _, sim = run("AHSnapshotPlanData = nil", setup="SIM.vendor[12820] = 99999")
-    checks.append(("a price under the vendor price in the item's data is never offered as a deal",
-                   not any("vendor" in x.lower() for x in sim.log.values())))
-    fell = (plan % "").replace("limit = 13800,", "limit = 13800, usual = 20000,")
-    buys, frame, lua, sim = run(fell)
-    checks.append(("most of the offer far under its usual price: no BUY, but a warning to find out why",
-                   not buys and any("CHECK FIRST" in x and "Winterfall Firewater fell to 1g 30s 0c (usual 2g 0s 0c)"
-                                                      in x for x in sim.log.values())))
-    buys, _, _, sim = run((plan % "").replace("limit = 13800,", "limit = 13800, usual = 19000,"))
-    checks.append(("a few units far under it are still a buy", len(buys) == 1 and not any("CHECK FIRST" in x for x in sim.log.values())))
-    timed = (plan % ', when = NOW + 5400').replace('pot = "quick"', 'pot = "timed"')
-    buys, _, _, _ = run(timed.replace("quick = 1000000", "quick = 0, timed = 300000"))
-    checks.append(("a timed trade has its own pot, and says when to list",
-                   len(buys) == 1 and "up to 21 at" in buys[0] and "for 24 h from " in buys[0]))
-    buys, _, _, _ = run(timed)
-    checks.append(("without gold for the timed trades none is offered", len(buys) == 0))
-    buys, _, _, _ = run((plan % "").replace("weekly = 2000000", "weekly = 0"))
-    checks.append(("an empty weekend pot does not stop quick buys", len(buys) == 1))
-    guide = (plan % "").replace("items = {", "guide = { [12820] = { 14000, 17200, 19500, 3 }, [12359] = { 0, 21000, 0 }, [5530] = 7 }, items = {")
+    # usual price 11 s; 0.95 x 11 s / 1.15 = 9.08 s is the most to pay
+    plan = "AHSnapshotPlanData = { made = NOW - 3600, guide = {}, layers = { [8170] = { 1100, 900 } } }"
+    dumped = ((300, 700), (8000, 1100), (900, 1300))
+    buys, frame, lua, sim = run(plan, dumped)
+    gain = 300 * (1100 * 0.95 - 700)
+    checks = [("a stack dumped far under a normal market is found, with its cost, price and gain",
+               len(sim.errors) == 0 and len(buys) == 1 and "300 Rugged Leather at up to 9s 8c each, about 21g in all" in buys[0]
+               and "to sell at once at 11s, 2 h: up to +10g 35s after fees" in buys[0] and gain == 103500),
+              ("the overview shows it first", "BUY NOW, SELL TODAY (a test)\n  300 Rugged Leather | up to 9s 8c each\n      sell at once at 11s, 2 h | 21g in, up to +10g" in frame)]
+    for label, offers in (("the whole market is down: no bargain", ((300, 700), (8000, 720), (900, 1300))),
+                          ("a small stack: not worth the effort", ((60, 700), (8000, 1100))),
+                          ("a little under the market: no", ((300, 960), (8000, 1100))),
+                          ("a normal market: no", ((8000, 1100),))):
+        buys, _, _, sim = run(plan, offers)
+        checks.append((label, not buys and len(sim.errors) == 0))
+    buys, _, _, _ = run(plan.replace("900 }", "100 }"), dumped)
+    checks.append(("no more than one seller gets rid of", not buys))
+    buys, _, _, _ = run(plan.replace("{ 1100, 900 }", "{ 110000, 900 }"), ((300, 60000), (14000, 110000)))
+    checks.append(("no more than 150 g in one trade", len(buys) == 1 and "25 Rugged Leather" in buys[0]))
+    buys, _, _, _ = run(plan, dumped, setup="SIM.money = 140000")
+    checks.append(("no more than you can pay, with its share of the gain", len(buys) == 1 and "200 Rugged Leather" in buys[0] and "+6g 90s" in buys[0]))
+    buys, _, _, _ = run(plan, dumped, vendor=5000)
+    checks.append(("a deposit that eats the gain: no", not buys))
+    _, _, lua, sim = run(plan.replace("guide = {}", "guide = { [8170] = { 900, 1150, 0, 2, 1200 } }"), dumped)
+    lua.eval("C_AuctionHouse.StartCommoditiesPurchase")(LEATHER, 300)
+    sim.fire("COMMODITY_PRICE_UPDATED", 700, 210000)
+    lua.eval("C_AuctionHouse.ConfirmCommoditiesPurchase")(LEATHER, 300)
+    sim.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    sim.bags = to_lua(lua, [[LEATHER, 300, False]])
+    sim.fire("BAG_UPDATE_DELAYED")
+    sim.run(1)
+    text = sim.overview()
+    checks.append(("once bought it is not offered again, but to be listed at once at the price it had before",
+                   "BUY NOW" not in text and "LIST NOW" in text and "300 Rugged Leather | 11s each" in text and "what it cost before" in text))
+    buy = ("AHSnapshotPlanData = { made = NOW - 3600, guide = {}, buys = { [8170] = { kind = 'evening', limit = 1100, sell = 1500, units = 400, hours = 8, "
+           "from = NOW - 100, to = NOW + 9000, list = NOW + 10000, last = NOW + 15000, why = 'dearer in the evening on 4 of the last 5 days' } } }")
+    buys, frame, lua, sim = run(buy, ((2000, 1050), (2000, 1200)))
+    checks.append(("an evening item at its price: buy, and list later", len(buys) == 1 and "400 Rugged Leather at up to 11s each, about 42g in all" in buys[0]
+                   and "+12g" in buys[0] and "8 h: up to" in buys[0]))
+    checks.append(("its tooltip says why", "Buy up to 11s, sell from " in lua.eval("SIM.hover")(LEATHER) and "4 of the last 5 days" in lua.eval("SIM.hover")(LEATHER)))
+    buys, _, _, _ = run(buy.replace("guide = {}", "guide = {}, own = { [8170] = { n = 300, cost = 1000, lost = 0, target = 1500 } }"), ((2000, 1050), (2000, 1200)))
+    checks.append(("what you hold already comes off", not buys))
+    for label, p, offers in (("too dear", buy, ((2000, 1150),)), ("before its hours", buy.replace("NOW - 100", "NOW + 5000"), ((2000, 1050),)),
+                             ("after them", buy.replace("to = NOW + 9000", "to = NOW - 10"), ((2000, 1050),)),
+                             ("its market has broken", buy, ((2000, 700),)),
+                             ("a file over 36 h old", buy.replace("NOW - 3600", "NOW - 140000"), ((2000, 1050),)),
+                             ("no file", "AHSnapshotPlanData = nil", dumped),
+                             ("a damaged file", "AHSnapshotPlanData = { made = NOW, layers = 5, buys = { [8170] = { limit = 'x' } } }", dumped),
+                             ("a damaged entry", "AHSnapshotPlanData = { made = NOW, layers = { [8170] = { 'x' } } }", dumped),
+                             ("a file of an older analyzer", "AHSnapshotPlanData = { made = NOW, items = { [8170] = { limit = 2000, units = 50 } } }", dumped)):
+        buys, _, _, sim = run(p, offers)
+        checks.append((f"no buy: {label}", not buys and len(sim.errors) == 0 and any("Saved snapshot" in x for x in sim.log.values())))
+    buys, _, _, _ = run(plan, dumped, setup="SIM.faction = 'Horde'")
+    checks.append(("no buy on a Horde character", not buys))
+    _, _, lua, sim = run(plan, dumped)
+    lua.eval("SlashCmdList.AHSNAPSHOT")("buys off")
+    checks.append(("/ahs buys off", "BUY NOW" not in sim.overview() and any("are off." in x for x in sim.log.values())))
+
+    guide = ("AHSnapshotPlanData = { made = NOW - 3600, guide = { [8170] = { 1000, 1200, 1500, 3, 900 }, [12359] = { 0, 21000, 0 }, [5530] = 7 }, "
+             "own = { [8170] = { n = 5, cost = 900, lost = 0, target = 1200 } } }")
     _, _, lua, sim = run(guide)
     tip = lua.eval("SIM.hover")
-    checks.append(("usual prices are on the tooltip, below the plan's",
-                   tip(12820).split("\n") == ["AH plan: buy at 1g 38s or less, list at 1g 65s", "AH prices | confidence: high", "  Buy at | 1g 40s",
-                                              "  Sell at | 1g 72s", "  Ideal weekly sell | 1g 95s", "  On sale at " + tip(12820).split("On sale at ")[1]]
-                   and tip(12820).endswith(" | 1g 30s")))
-    checks.append(("only the prices that are known, and no rating counts as low", tip(12359).split("\n")[:2] == ["AH prices | confidence: low", "  Sell at | 2g 10s"] and "Buy at" not in tip(12359)))
+    lines = tip(LEATHER).split("\n")
+    checks.append(("tooltip: what yours cost, the three prices, how sure, and the last scan",
+                   lines[:5] == ["Yours cost 9s: sell at 12s or more", "AH prices | confidence: high", "  Buy at | 10s", "  Sell at | 12s", "  Ideal weekly sell | 15s"]
+                   and lines[5].startswith("  On sale at ") and len(lines) == 6))
+    checks.append(("only the prices that are known, and no rating counts as low",
+                   tip(12359).split("\n")[:2] == ["AH prices | confidence: low", "  Sell at | 2g 10s"] and "Buy at" not in tip(12359)))
     checks.append(("no entry, a damaged one or no item: nothing", tip(1) == "" and tip(5530) == "" and tip(None) == ""))
     lua.eval("SlashCmdList.AHSNAPSHOT")("prices off")
-    checks.append(("/ahs prices off hides them", "AH prices" not in tip(12820) and "AH plan" in tip(12820)))
+    checks.append(("/ahs prices off hides them", "AH prices" not in tip(LEATHER) and "Yours cost" in tip(LEATHER)))
     _, _, lua, _ = run(guide.replace("made = NOW - 3600", "made = NOW - 140000"))
-    checks.append(("older prices show their age, the old plan is gone", lua.eval("SIM.hover")(12820).startswith("AH prices (38 h old)")))
+    checks.append(("older prices show their age", lua.eval("SIM.hover")(LEATHER).startswith("AH prices (38 h old)")))
     _, _, lua, _ = run(guide.replace("made = NOW - 3600", "made = NOW - 300000"))
-    checks.append(("over three days old they are not shown", lua.eval("SIM.hover")(12820) == ""))
-    for label, p in (("a plan over 36 h old gives no advice", (plan % "").replace("NOW - 3600", "NOW - 140000")),
-                     ("before its buying window an item is not shown", plan % ", from = NOW + 5000, to = NOW + 9000"),
-                     ("after its buying window neither", plan % ", from = NOW - 9000, to = NOW - 5000"),
-                     ("nothing under the limit: no line", (plan % "").replace("13800", "12999")),
-                     ("no plan file: no line", "AHSnapshotPlanData = nil"),
-                     ("a damaged plan file breaks nothing", "AHSnapshotPlanData = { items = 5 }"),
-                     ("a damaged entry breaks nothing", "AHSnapshotPlanData = { made = NOW, items = { [12820] = 'x', [12359] = { limit = 'y' } } }")):
-        buys, frame, _, sim = run(p)
-        checks.append((label, not buys and "or less" not in frame and len(sim.errors) == 0
-                       and not any("Error while" in x for x in sim.log.values())))
-    _, _, lua, sim = run(plan % "")
-    lua.globals().SlashCmdList.AHSNAPSHOT("buys off")
-    checks.append(("/ahs buys off says how old the list is", any("Buy list is off: 1 items, 6" in x for x in sim.log.values())))
+    checks.append(("over three days old they are not shown", lua.eval("SIM.hover")(LEATHER) == ""))
     return checks
 
 
@@ -689,13 +701,13 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     """The panel beside the auction house: what to list, buy and wait for, in every state."""
     FIRE, RUM, ORE, POWDER, FISH = 12820, 21151, 11370, 5530, 13934
     names = {FIRE: "Winterfall Firewater", RUM: "Rumsey Rum", ORE: "Dark Iron Ore", POWDER: "Blinding Powder", FISH: "Mightfish Steak"}
-    base = ("AHSnapshotPlanData = { made = NOW - 3600, seen = NOW - 90000, free = { all = 3000000, timed = 3000000 }, "
-            "items = { [12820] = { limit = 13800, units = 50, pot = 'timed', list = 16500, hours = 8, when = NOW + 5400 } }, "
-            "guide = { [12820] = { 13700, 15900, 15900, 2, 200 }, [21151] = { 3800, 4400, 5400, 1, 400, 9 }, "
-            "[11370] = { 3500, 3700, 4600, 1, 900 }, [5530] = { 98, 110, 146, 3, 600 }, [13934] = { 1500, 2000, 0, 1, 190 } }, "
-            "own = { [21151] = { n = 70, cost = 3724, lost = 0, target = 4430, hours = 8 }, [11370] = { n = 268, cost = 3533, lost = 100, target = 4015, hours = 2 }, "
-            "[5530] = { n = 7000, cost = 79, lost = 0, target = 110, hours = 2 } }, "
-            "sched = { { NOW + 7200, NOW + 9000, 'Buy', 'Rumsey Rum' }, { NOW - 100, NOW + 50, 'List', 'gone by' } } }")
+    base = ("AHSnapshotPlanData = { made = NOW - 3600, "
+            "buys = { [12820] = { kind = 'evening', limit = 13800, sell = 18000, units = 50, hours = 8, from = NOW - 100, to = NOW + 9000, "
+            "list = NOW + 5400, last = NOW + 12000, why = 'dearer in the evening' } }, "
+            "guide = { [12820] = { 13700, 15900, 15900, 2, 100 }, [21151] = { 3800, 4400, 5400, 1, 300 }, "
+            "[11370] = { 3500, 3700, 4600, 1, 900 }, [5530] = { 98, 110, 146, 3, 200 }, [13934] = { 1500, 2000, 0, 1, 190 } }, "
+            "own = { [21151] = { n = 70, cost = 3724, lost = 0, target = 4430 }, [11370] = { n = 268, cost = 3533, lost = 100, target = 4015 }, "
+            "[5530] = { n = 7000, cost = 79, lost = 0, target = 110 } } }")
     market = {FIRE: [(30, 13000), (99, 13801)], RUM: [(1, 3000), (90, 5000), (900, 5100)], ORE: [(4000, 3100)],
               POWDER: [(6000, 111)], FISH: [(3000, 1374)]}
     bags = [[RUM, 50, False], [RUM, 20, False], [ORE, 268, False], [POWDER, 7000, False], [FISH, 100, False], [RUM, 9, True], [777, 3, False]]
@@ -726,17 +738,17 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
               ("no error in it", len(sim.errors) == 0 and not any("overview has a problem" in x for x in sim.log.values()))]
     at = next((i for i, x in enumerate(rows) if x.startswith("LIST NOW")), None)
     rum = 70 * (4999 * 0.95 - 3724)
-    checks.append(("what you hold at its price: list it 1 copper under the going price, for as long as the deposit allows",
-                   at is not None and rows[at + 1] == "  70 Rumsey Rum | 49s 99c each" and "24 h, +7g 18s after fees, deposit 21s" in rows[at + 2]
+    checks.append(("what you hold at its price: list it 1 copper under the going price, for 2 hours",
+                   at is not None and rows[at + 1] == "  70 Rumsey Rum | 49s 99c each" and rows[at + 2] == "      2 h | +7g 18s"
                    and abs(rum - 71750) < 60))
     checks.append(("one odd cheap unit is not the going price, soulbound units don't count", "  70 Rumsey Rum | 49s 99c each" in rows))
-    checks.append(("no more than sells while it is up, and never so long that the deposit eats the profit",
-                   "  7000 Blinding Powder | at 1s 10c" in rows and "      sells slowly: list 50 at a time for 2 h" in rows))
-    checks.append(("under its price: wait, and for how much", "  268 Dark Iron Ore | until 40s 15c" in rows and "      now 31s, confidence low" in rows))
+    checks.append(("a listing worth less than 5 g gets no row of its own", "Blinding Powder" not in text and "      and 1 small ones" in rows))
+    checks.append(("under its price: wait, and for how much", "  268 Dark Iron Ore | until 40s 15c" in rows and "      now 31s; target: low confidence" in rows))
     checks.append(("an item without a purchase on record is only advised on when its price is sure", "Mightfish" not in text and "777" not in text))
-    checks.append(("the plan's buy with its limit and when to list it", "  30 Winterfall Firewater | 1g 38s each or less" in rows
-                   and any(x.startswith("      list at 1g 65s for 8 h, ") for x in rows)))
-    checks.append(("what comes next, not what is over", any("Buy | Rumsey Rum" in x for x in rows) and "gone by" not in text))
+    at = next((i for i, x in enumerate(rows) if x.startswith("BUY NOW")), 99)
+    checks.append(("what to buy comes first: how much, to what price, what it costs and brings, and when to list it",
+                   at < 4 and rows[at + 1] == "  30 Winterfall Firewater | up to 1g 38s each" and rows[at + 2].startswith("      sell ")
+                   and rows[at + 2].endswith(" at 1g 70s, 8 h | 39g in, up to +9g 32s")))
     checks.append(("it fits the panel", len(rows) <= 26))
 
     sim.bags = to_lua(lua, [[ORE, 268, False]])
@@ -749,7 +761,7 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     sim.fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
     sim.fire("BAG_UPDATE_DELAYED")
     sim.run(1)
-    checks.append(("your own listing is the cheapest: match it, don't undercut it", "  70 Rumsey Rum | 50s each" in sim.overview().split("\n")
+    checks.append(("your own listing is the cheapest: match it, don't undercut it", "  35 of 70 Rumsey Rum | 50s each" in sim.overview().split("\n")
                    and "Your listings: 1 still up" in sim.overview()))
     lua.globals().SlashCmdList.AHSNAPSHOT("overview off")
     hidden = sim.overview() is None
@@ -761,13 +773,13 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
 
     sim.fire("AUCTION_HOUSE_CLOSED")
     sim.fire("AUCTION_HOUSE_SHOW")
-    checks.append(("closed and opened again soon: the last scan's buys are still there", "Winterfall Firewater | 1g 38s each or less" in sim.overview()))
+    checks.append(("closed and opened again soon: the last scan's buys are still there", "Winterfall Firewater | up to 1g 38s each" in sim.overview()))
     lua.eval("C_AuctionHouse.StartCommoditiesPurchase")(FIRE, 25)
     lua.eval("C_AuctionHouse.ConfirmCommoditiesPurchase")(FIRE, 25)
     sim.fire("COMMODITY_PURCHASE_SUCCEEDED")
     sim.fire("BAG_UPDATE_DELAYED")
     sim.run(1)
-    checks.append(("what you just bought comes off the buys", "  25 Winterfall Firewater | 1g 38s each or less" in sim.overview()))
+    checks.append(("what you just bought comes off the buys", "  5 Winterfall Firewater" in sim.overview() or "BUY NOW" not in sim.overview()))
     # /reload: the game writes the saved table, loads the addon again and reads it back
     saved = "AHSnapshotDB = " + serialize(lua.globals().AHSnapshotDB)
     lua2, sim2 = lupa.LuaRuntime(unpack_returned_tuples=True), None
@@ -781,7 +793,7 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     sim2.fire("ADDON_LOADED", "AHSnapshot")
     sim2.fire("AUCTION_HOUSE_SHOW")
     checks.append(("after a /reload the overview still knows the last scan, its buys and your purchases",
-                   "LIST NOW" in sim2.overview() and "  25 Winterfall Firewater | 1g 38s each or less" in sim2.overview() and len(sim2.errors) == 0))
+                   "LIST NOW" in sim2.overview() and sim2.overview().count("Firewater") == sim.overview().count("Firewater") and len(sim2.errors) == 0))
     # a new visit two hours later: no prices to list at until the scan is in
     sim.fire("AUCTION_HOUSE_CLOSED")
     sim.run(2 * 3600)
@@ -792,37 +804,27 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     checks.append(("old prices only remind, without a price to list at", "LIST AFTER A NEW SCAN" in late and "was 50s" in late and "at 49s" not in late
                    and "BUY" not in late and "waiting for the scan" in late))
 
-    _, text, _, sim = start(setup="SIM.deposit = function(id, code, units) return id == 5530 and 9999999 or 1 end")
-    checks.append(("the game's own deposit is used: too dear, so wait", "Blinding Powder | at 1s 10c" in text
-                   and "the deposit is too dear for this price" in text and "deposit 1c" in text))
-    _, text, _, _ = start(setup="SIM.money = 50000")
-    checks.append(("never more than you can pay for", "  3 Winterfall Firewater | 1g 38s each or less" in text))
+    _, text, _, sim = start(setup="SIM.deposit = function(id, code, units) return id == 21151 and 9999999 or 1 end")
+    checks.append(("the game's own deposit is used: too dear, so wait", "Rumsey Rum | at 49s 99c" in text
+                   and "the deposit is too dear for this price" in text))
+    _, text, _, _ = start(setup="SIM.money = 350000")
+    checks.append(("never more than you can pay for", "  26 Winterfall Firewater | up to 1g 38s each" in text))
     _, text, _, sim = start(plan=base.replace("made = NOW - 3600", "made = NOW - 150000"))
     checks.append(("an old file: no advice, and what to do about it", "NO ADVICE: the prices are 41 h old." in text and "LIST" not in text and "BUY" not in text))
     _, text, _, sim = start(plan="AHSnapshotPlanData = nil")
     checks.append(("no file", "NO ADVICE: no prices on this PC yet." in text and len(sim.errors) == 0))
     _, text, _, sim = start(plan="AHSnapshotPlanData = { made = NOW, items = 3, guide = { [21151] = 'x', [11370] = { 'a' } }, own = { [21151] = { target = {} } }, sched = { 1, {} } }")
     checks.append(("a damaged file breaks neither the scan nor the window", len(sim.errors) == 0 and any("Saved snapshot" in x for x in sim.log.values())))
-    _, text, _, _ = start(plan=base.replace("limit = 13800", "limit = 12000, from = NOW - 60, to = NOW + 6000"))
-    checks.append(("too dear in its buying hours: the price to watch for", "BUY ONLY IF IT DROPS" in text
-                   and "  Winterfall Firewater | to 1g 20s, now 1g 30s" in text and "BUY (" not in text))
+    _, text, _, _ = start(plan=base.replace("limit = 13800", "limit = 12000"))
+    checks.append(("too dear in its buying hours: nothing is said of it", "Firewater" not in text and "No trade worth 5 gold right now." in text))
     _, text, _, _ = start(bags=[], plan=base.replace("limit = 13800", "limit = 100"))
-    checks.append(("nothing to do says so", "Nothing to list or buy right now." in text and "Buy | Rumsey Rum" in text))
+    checks.append(("nothing to do says so", "No trade worth 5 gold right now." in text))
     _, text, lua, sim = start(setup="SIM.map, SIM.zone, SIM.subzone = 1446, 'Tanaris', 'Gadgetzan'")
     checks.append(("the neutral house: these are not its prices, in the panel, in chat or on tooltips", "for the Alliance house" in text and "LIST" not in text
                    and not any("BUY|r" in x for x in sim.log.values()) and "On sale at" not in lua.eval("SIM.hover")(FIRE)))
     _, text, lua, _ = start(setup="SIM.faction = 'Horde'")
     checks.append(("a Horde character: no Alliance prices, in the panel or on tooltips", "for the Alliance house" in text and "LIST" not in text
                    and lua.eval("SIM.hover")(RUM) == ""))
-    cheap = base.replace("own = {", "cheap = { [13934] = { 1500, 2200, 1700, 40 }, [11370] = { 3500, 4700, 9000, 100 } }, own = {")
-    _, text, _, _ = start(plan=cheap)
-    checks.append(("cheap things outside the plan are a test: few, with the return after fees; a broken price is not cheap",
-                   "CHEAP NOW (a test: about 1 in 4 lost)" in text and "  40 Mightfish Steak | 15s each or less" in text
-                   and "list at 22s for 24 h, up to +2g 32s" in text and "Dark Iron Ore | 35s" not in text))
-    _, text, _, _ = start(plan=cheap, setup=f"AHSnapshotDB.trades = {{ '1|{epoch - 90000}|B|{FISH}|5|7000|' }}")
-    checks.append(("not the same thing twice within two days", "CHEAP NOW" not in text))
-    _, text, _, _ = start(plan=cheap, setup="SIM.money = 40000")
-    checks.append(("nor without the gold for it", "CHEAP NOW" not in text))
     _, _, lua, _ = start(plan=base.replace("[13934] = { 1500, 2000, 0, 1, 190 }", "[13934] = { 4000, 5000, 0, 3, 190, 0 }"), setup="SIM.vendor[13934] = 9000")
     tip = lua.eval("SIM.hover")(FISH)
     checks.append(("the tooltip says when the price has moved, and never promises a vendor's price", "The price has moved" in tip and "vendor" not in tip.lower()))
@@ -832,34 +834,51 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     _, text, _, _ = start(bags=[[ORE, 768, False]], setup=buy(ORE, 500, 500 * 5000))
     market[ORE] = [(4000, 3100)]
     checks.append(("bought dear since the plan was made: it waits for what that really cost", "LIST NOW" not in text and "  768 Dark Iron Ore | until 50s" in text))
+    _, text, _, _ = start(setup=buy(FIRE, 30, 30 * 13000, 4000), bags=bags + [[FIRE, 30, False]])
+    checks.append(("a buy of an hour ago is not advised again, and waits for its evening", "BUY NOW" not in text and "  30 Winterfall Firewater | list " in text))
+    _, text, _, _ = start(bags=bags + [[FIRE, 50, False]])
+    checks.append(("nor one made on another PC, once it is in the bags", "BUY NOW" not in text))
+    later = base.replace("buys = {", "buys = { [13934] = { kind = 'event', limit = 1500, sell = 2600, units = 900, hours = 8, from = NOW - 100, to = NOW + 900000, "
+                         "list = NOW + 950000, last = NOW + 999000, why = 'for the Faire' },")
+    _, text, _, _ = start(plan=later, setup="SIM.money = 3000000")
+    rows = text.split("\n")
+    checks.append(("what sells today first, then what waits for weeks, with a date and at most a quarter of your gold",
+                   rows[1] == "BUY NOW, SELL TODAY (a test)" and "BUY NOW, SELL LATER (a test)" in rows and any(x.startswith("  545 Mightfish Steak") for x in rows)
+                   and any("sell from " in x and "26s" in x for x in rows)))
+    falling = base.replace("target = 4015", "target = 4015, slow = true")
+    _, text, _, _ = start(plan=falling)
+    checks.append(("stock whose price has not come for days: what selling now brings", "now 31s; low for days: selling now gets 79g" in text))
     known = base.replace("own = {", f"known = {{ ['{epoch - 60}|{RUM}'] = true }}, own = {{")
     _, text, _, _ = start(plan=known, setup=buy(RUM, 10, 10 * 90000))
     checks.append(("a purchase the plan counts is not counted twice", "  70 Rumsey Rum | 49s 99c each" in text))
-    _, text, _, _ = start(plan=base.replace("seen = NOW - 90000", "known = {}, seen = NOW").replace("units = 50", "units = 30"), setup=buy(FIRE, 25, 25 * 13000))
-    checks.append(("a purchase never uploaded still comes off, whatever another PC sent later", "  5 Winterfall Firewater | 1g 38s each or less" in text))
+    _, text, _, _ = start(plan=base.replace("own = {", "known = {}, own = {"), setup=buy(RUM, 30, 30 * 9000))
+    checks.append(("a purchase never uploaded still counts, whatever another PC sent later", "LIST NOW" not in text and "Rumsey Rum | until" in text))
     market[RUM] = [(3, 9000), (2, 5000000)]
     _, text, _, _ = start()
-    checks.append(("a few absurd listings don't set the price", "  70 Rumsey Rum | 57s 20c each" in text and "others ask more, but it usually sells at 44s" in text))
+    checks.append(("a few absurd listings don't set the price", "  70 Rumsey Rum | 57s 20c each" in text and "usually sells at 44s" in text))
     market.pop(RUM)
     _, text, _, _ = start()
     checks.append(("none on sale: the best time to list", " | 57s 20c each" in text and "none on sale now" in text))
     market[RUM] = [(1, 3000), (90, 5000), (900, 5100)]
     _, text, _, _ = start(bags=[[ORE, 268, False]])
     checks.append(("what is at a good price in the bank or the mail", "NOT IN YOUR BAGS" in text and "  Rumsey Rum: bank or mail? | 49s 99c each" in text))
-    slot = base.replace("target = 4430, hours = 8", "target = %d, hours = 8, from = NOW - 60, to = NOW + 3600")
-    _, text, _, _ = start(plan=slot % 6000)
-    checks.append(("in its listing hours at the plan's price, with where the market is", "  70 Rumsey Rum | 60s each" in text.replace("60s each", "60s each") and "8 h, " in text
-                   and "the market is at 50s before its evening jump" in text))
-    _, text, _, _ = start(plan=slot % 9000)
+    slot = lambda price: base.replace("target = 4430", f"target = {price}, from = NOW - 60, to = NOW + 3600")   # noqa: E731
+    _, text, _, _ = start(plan=slot(6000))
+    checks.append(("in its listing hours at the plan's price, with where the market is", "  70 Rumsey Rum | 60s each" in text and "      8 h, for the evening rise | " in text))
+    _, text, _, _ = start(plan=slot(9000))
     checks.append(("the market has crashed: not even in its listing hours", "LIST NOW" not in text and "  70 Rumsey Rum | until 90s" in text))
     _, text, lua, sim = start()
     lua.eval("C_AuctionHouse.PostCommodity")(lua.table_from({"itemID": ORE}), 3, 40, 5000)
     sim.fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
     sim.fire("BAG_UPDATE_DELAYED")
     sim.run(1)
-    checks.append(("your listing is undercut", "Undercut: your Dark Iron Ore | 50s, now 31s" in sim.overview()))
+    checks.append(("your listing is undercut", "Undercut: Dark Iron Ore | 50s, now 31s" in sim.overview()))
     _, text, lua, _ = start(plan=base.replace("[13934] = { 1500, 2000, 0, 1, 190 }", "[13934] = { 1000, 1300, 0, 3, 190 }"), setup="SIM.vendor[13934] = 1500")
     checks.append(("a vendor pays more than the market: not advised", "Mightfish" not in text))
+    _, text, _, _ = start(plan=base.replace("target = 4430", "target = 4430, from = NOW + 900000, to = NOW + 990000"))
+    checks.append(("kept for its day: not listed before", "LIST NOW" not in text and "  70 Rumsey Rum | list " in text))
+    _, text, _, _ = start(setup=buy(FISH, 100, 100 * 1000) + f"; AHSnapshotDB.quick = {{ [13934] = {{ t = {epoch + 100}, sell = 1370 }} }}", bags=[[FISH, 900, False]])
+    checks.append(("a dumped stack goes back up at once, at the price it had before", "LIST NOW" in text and "Mightfish Steak | 13s 70c each" in text and "what it cost before" in text))
     _, text, _, sim = start(setup="C_Container = nil; GetMoney = nil; HasNewMail = nil; C_AuctionHouse.CalculateCommodityDeposit = nil")
     checks.append(("a client without these functions still shows the rest", text is not None and "BUY" in text and len(sim.errors) == 0))
     return checks
@@ -1186,7 +1205,7 @@ def main() -> None:
     checks.extend(unreadable_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(repeat_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(trade_checks(int(start.timestamp())))
-    checks.extend(buy_list_checks(args.seed, base_names, gear_price, int(start.timestamp())))
+    checks.extend(find_checks(args.seed, base_names, gear_price, int(start.timestamp())))
     checks.extend(overview_checks(int(start.timestamp()), args.seed, base_names, gear_price))
 
     out = Path(args.out)

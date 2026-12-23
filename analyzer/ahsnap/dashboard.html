@@ -16,20 +16,16 @@ repeating-linear-gradient(0deg,var(--thread) 0 1px,transparent 1px 3px),repeatin
 header,main,footer{padding-inline:max(16px,calc((100vw - 1240px)/2))}
 header{background:var(--band);color:#f3f5ee;padding-block:22px 26px}
 h1,h2,h3{font-family:"Iowan Old Style",Palatino,"Palatino Linotype",Georgia,serif;font-weight:600;line-height:1.12;margin:0;text-wrap:balance}
-h1{font-size:clamp(30px,4.4vw,44px);margin-top:22px}h2{font-size:26px;color:var(--head)}h3{font-size:21px;color:var(--head)}
+h1{font-size:clamp(30px,4.4vw,44px)}h2{font-size:26px;color:var(--head)}h3{font-size:21px;color:var(--head)}
 header p{margin:8px 0 0;color:#d3dfd0;max-width:80ch}
 button,select,input{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:6px 14px;cursor:pointer}
 button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--sell);outline-offset:2px}header button:focus-visible{outline-color:#fff}button,select{max-width:100%}
-#cmd{background:#0000002e;border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}
+#cmd{background:var(--band);color:#f3f5ee;border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}
 #cmd p{margin:0;font-size:15px;grid-column:1/-1}#cmd code{font:14px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;background:#0000003d;border-radius:8px;padding:9px 12px}
 #cmd button{background:#f3f5ee;color:#1f3a28;border:0;font-weight:600;min-width:104px}
 .tabs{display:flex;flex-wrap:wrap;gap:6px}.tabs button{min-height:40px;padding:4px 14px}
 .tabs [aria-pressed=true]{background:var(--head);color:var(--card);border-color:var(--head)}
 #cmd .tabs{grid-column:1/-1}#cmd .tabs button{background:transparent;color:#f3f5ee;border:1px solid #ffffff59;font-weight:400;min-width:0}#cmd .tabs [aria-pressed=true]{background:#f3f5ee;color:#1f3a28}
-#week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:20px}
-#week>div{background:#ffffff14;border-radius:8px;padding:9px 11px;font-size:14px;line-height:1.4}#week>.today{background:#f3f5ee;color:#1f2723}
-#week b{display:block;font-size:15px}#week p{margin:6px 0 0;color:inherit}#week em{font-style:normal;font-weight:600;color:#b5dcbc}#week em.l{color:#dcc0e8}#week .today em{color:#2c6b40}#week .today em.l{color:#77458f}
-@media(max-width:1000px){#week{grid-template-columns:minmax(0,1fr);gap:4px}#week>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 10px}#week b{grid-row:1/9}#week p{margin:0;grid-column:2}}
 main{padding-block:26px 10px;display:grid;gap:34px}
 section>p{margin:4px 0 12px;color:var(--soft);max-width:75ch}
 .card,.table{background:var(--card);border:1px solid var(--line);border-radius:12px}
@@ -69,14 +65,13 @@ details>div{padding:4px 18px 16px}
 header{padding-block:12px 14px}#cmd{padding:10px}#cmd p{font-size:14px}#cmd .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}#cmd .tabs button{flex:none}#cmd code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cmd button{min-width:84px}h1{margin-top:16px;font-size:26px}}
 </style></head><body>
 <header>
-<div id="cmd"><div class="tabs" id="cmdtabs" role="group" aria-label="Which command"></div><p id="cmdhow"></p><code id="cmdtext"></code><button id="copy" aria-live="polite">Copy</button></div>
 <h1 id="title"></h1><p id="when"></p>
-<div id="week"></div>
 </header>
 <main>
 <section id="act"><div class="top"><h2>Do now</h2><div class="tabs range" role="group" aria-label="Chart range"></div></div><div id="do"></div></section>
 <div id="stats" class="card"></div>
-<section id="hold"><h2>What you hold</h2><p>From the trades your addon recorded in the last 7 days. "Profit now" is what you would gain at the cheapest price on the market, after the 5% cut, if all of it sold. A large stock takes days to sell and pushes the price down.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>Units<th>Listed<th>Cost each<th>Break even<th>Cheapest now<th>Profit now</tr></thead><tbody></tbody></table></div></section>
+<section id="qk"><h2>Watch</h2><p>Worth buying once the price is at its limit, in the hours or days named. Trades under 5 g are left out. Stacks dumped far under the market show up only in the game, right after a scan.</p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>Sell at</span><span>7 days</span></div></div></section>
+<section id="hold"><h2>What you hold</h2><p>From the trades your addon recorded in the last 30 days. "Profit now" is what you would gain at the cheapest price on the market, after the 5% cut, if all of it sold. "Days" is how long one seller needs for it.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>Units<th>Listed<th>Cost each<th>Break even<th>Cheapest now<th>Profit now</tr></thead><tbody></tbody></table></div></section>
 <section id="times"><h2>Best times to buy and sell</h2><p>The hour each item was cheapest and the later hour it sold best, over the last days, with recent days counting more. <span class="key"></span> cheapest, <span class="key l"></span> dearest. "After fees" is a fair test: each day is scored with hours chosen from the other days. It is about a week of prices, so expect less than it shows.</p>
 <div class="table"><table class="stack best"><thead><tr><th>Item<th>09:30 to 23:30<th>Buy at<th>Sell at<th>After fees<th>Cheapest day<th>Dearest day</tr></thead><tbody></tbody></table></div>
 <details><summary></summary><div><table class="stack rest"><thead><tr><th>Item<th>09:30 to 23:30<th>Buy at<th>Sell at<th>After fees<th>Cheapest day<th>Dearest day</tr></thead><tbody></tbody></table></div></details>
@@ -85,13 +80,13 @@ header{padding-block:12px 14px}#cmd{padding:10px}#cmd p{font-size:14px}#cmd .tab
 <div class="card"><label class="soft" for="pick">Item </label><select id="pick"></select><figure id="big" style="margin-top:12px"></figure>
 <h3 style="margin-top:20px">Its usual week</h3><p class="soft" id="typnote" style="margin:4px 0 0"></p><div id="typical"></div></div></section>
 <section id="guide"><h2>Price guide</h2><p>The same three prices the addon shows on tooltips, for every item whose price can be trusted. "Buy at" is a dip that comes back often, "sell at" is what a listing usually gets, and the weekly price is reached within 7 days about 2 times in 3. Confidence is measured: high was within 10% of the later price 3 times in 4, medium within 20% and low within 35% about 7 times in 10.</p>
-<label class="soft" for="find">Find an item </label><input id="find" type="search" autocomplete="off"><div class="table" style="margin-top:12px"><table class="stack"><thead><tr><th>Item<th>Buy at<th>Sell at<th>Ideal weekly sell<th>Cheapest now<th>Confidence<th>Resell</tr></thead><tbody></tbody></table></div><p id="more" class="soft" style="margin-top:8px"></p></section>
-<section id="qk"><h2>Test trades, waiting for their time or price</h2><p>Each keeps its own record from Dec 22 and is dropped when it stops working. At most half of the plan's gold goes into them.</p><div class="table list"><div class="row cols"><span>Item</span><span>Against its limit</span><span>Now</span><span>Buy at</span><span>List at</span><span>7 days</span></div></div></section>
-<section id="fix"><h2>Hotfixes that touch your items</h2><p>From Blizzard's notes of the last two weeks. The plan won't buy an item for a week after a note names it.</p><div class="card"><ul></ul></div></section>
+<label class="soft" for="find">Find an item </label><input id="find" type="search" autocomplete="off"><div class="table" style="margin-top:12px"><table class="stack"><thead><tr><th>Item<th>Buy at<th>Sell at<th>Ideal weekly sell<th>Cheapest now<th>Confidence</tr></thead><tbody></tbody></table></div><p id="more" class="soft" style="margin-top:8px"></p></section>
+<section id="fix"><h2>Hotfixes that touch your items</h2><p>From Blizzard's notes of the last two weeks. An item is not called an opportunity for a week after a note names it.</p><div class="card"><ul></ul></div></section>
 <div class="two"><section id="log"><h2>Your latest trades</h2><p>They arrive after a /reload and an upload.</p><div class="table"><table class="stack"><thead><tr><th>Item<th>When<th>What<th>Units<th>Each<th>Total</tr></thead><tbody></tbody></table></div></section>
 <section id="pcs"><h2>Your PCs</h2><p>When each last sent its scans.</p><div class="table"><table><thead><tr><th>PC and user<th>Last upload<th>Addon</tr></thead><tbody></tbody></table></div></section></div>
+<section><h2>Upload commands</h2><p>Scans are sent by themselves after a /reload or logout. These are for a new PC, or when something is stuck.</p><div id="cmd"><div class="tabs" id="cmdtabs" role="group" aria-label="Which command"></div><p id="cmdhow"></p><code id="cmdtext"></code><button id="copy" aria-live="polite">Copy</button></div></section>
 </main>
-<footer><p id="trial"></p><p id="old"></p><p>Prices are gold per unit, the average of the cheapest 15% of units on the market, unless it says cheapest. A limit is worked out again every hour from the last 3 days. The auction house keeps your deposit on what does not sell or is cancelled; break even prices include the deposits already lost.</p>
+<footer><p id="trial"></p><p id="old"></p><p>Prices are gold per unit, the average of the cheapest 15% of units on the market, unless it says cheapest. The auction house keeps your deposit on what does not sell or is cancelled; break even prices include the deposits already lost.</p>
 <p>Data by <a href="https://umbralmarket.com/forever">Umbral Market</a>. For personal use.</p></footer>
 <script>{
 const D=__DATA__,TZ="America/Los_Angeles",WD=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],id=x=>document.getElementById(x);
@@ -114,16 +109,13 @@ b.textContent=ok?"Copied":"Press Ctrl+C";clearTimeout(b.t);b.t=setTimeout(()=>b.
 
 /* head */
 id("trial").textContent=D.trial;id("old").textContent=D.notesOld?"The hotfix notes have not been read for over a day: look at them before buying.":"";
-{const w=id("week");for(const[n,d]of D.week.entries()){const e=$("div",w,n?"":"today");$("b",e,"",n?`${d.day} ${d.date.split(" ")[1]}`:`Today, ${d.day}`);
-if(!d.rows.length)$("p",e,"",n?"No test trades.":"No more test trades today.");for(const r of d.rows){const q=$("p",e);$("em",q,r.what==="List"?"l":"",`${r.when.replace("-","–")} ${r.what} `);q.append(r.names.join(", "))}}
-const inSlot=(o,t)=>{const q=o&&o[wday(t)],h=hour(t);return!!q&&h>=q[0]&&h<q[1]};
-const tick=()=>{const t=nowS(),old=t-D.at>3*3600||D.items.some(i=>inSlot(i.buySlots,t)!==inSlot(i.buySlots,D.at)||inSlot(i.listSlots,t)!==inSlot(i.listSlots,D.at));
+{const tick=()=>{const t=nowS(),old=t-D.at>3*3600;
 id("title").textContent=(old?"Out of date: ":"")+D.title;document.querySelectorAll("[data-ts]").forEach(e=>e.textContent=ago(t-e.dataset.ts));const age=D.through?(t-D.through)/3600:0;
 id("when").textContent=D.through?`Prices from ${hm(D.through)} Pacific`+(age>3?`, ${age>48?Math.round(age/24)+" days":Math.round(age)+" hours"} old: check in game first.`:"."):"No prices yet."};
 tick();setInterval(tick,6e4)}
 
 /* figures */
-{const v=D.holdings.reduce((a,h)=>a+(h.gain||0),0),st=[[g(D.stock*1e4),`in stock, of ${D.gold} g`],[g(v,1),"profit if sold now",v<0],[D.soldUnits||D.fees?g(D.profit,1):"none yet","profit so far",D.profit<0],[g(D.fees),"lost on deposits"]];
+{const v=D.holdings.reduce((a,h)=>a+(h.gain||0),0),st=[[g(D.stock),"paid for your stock"],[g(v,1),"profit if sold now",v<0],[D.soldUnits||D.fees?g(D.profit,1):"none yet","profit so far",D.profit<0],[g(D.fees),"lost on deposits"]];
 for(const[a,b,bad]of st){const d=$("div",id("stats"));$("b",d,bad?"bad":"",a);$("span",d,"",b)}}
 
 /* charts */
@@ -133,19 +125,18 @@ const hi0=i=>Math.max(...i.p.slice(-1),...i.dp.slice(-1),i.list||0,i.limit||0);
 const draw=([i,svg,tip])=>{
  const W=svg.clientWidth,H=svg.clientHeight,slim=W<520,L=hi0(i)>=1e6?66:slim?44:50,T=12,B=H-26,P=line(i,range),wk=range==="7d";svg.replaceChildren();tip.style.visibility="hidden";if(!W)return;
  if(P.length<2){S(svg,"text",{x:L,y:H/2},"No price history yet.");return}
- const refs=[];if(i.list!=null)refs.push([i.list,"var(--sell)","list at "+g(i.list)]);if(i.held&&i.even!=null)refs.push([i.even,"var(--ink)","break even "+g(i.even)]);const lim=i.limit!=null&&i.action!=="LIST";if(lim)refs.push([i.limit,"var(--price)","pay up to "+cap(i.limit)]);
+ const refs=[];if(i.list!=null)refs.push([i.list,"var(--sell)","list at "+g(i.list)]);if(i.held&&i.even!=null)refs.push([i.even,"var(--ink)","break even "+g(i.even)]);const lim=i.limit!=null;if(lim)refs.push([i.limit,"var(--price)","pay up to "+cap(i.limit)]);
  const tw=s=>{const e=S(svg,"text",{},s),w=e.getComputedTextLength();e.remove();return w},R=W-(slim||!refs.length?8:14+Math.max(...refs.map(r=>tw(r[2]))));
  const v=P.map(p=>p[1]),so=[...v].sort((a,b)=>a-b),rv=refs.map(r=>r[0]),hi=Math.max(so[Math.floor((so.length-1)*.99)],...rv)*1.06,lo=Math.min(so[0],...rv)*.94;
  const t0=wk?D.at-7*86400:P[0][0],t1=wk?D.at:P.at(-1)[0],x=t=>L+(t-t0)/(t1-t0)*(R-L),y=c=>B-(Math.min(c,hi)-lo)/(hi-lo)*(B-T);
  if(wk){const h0=Math.ceil(t0/3600)*3600,run=(test,fill)=>{let s=null;for(let t=h0;t<=t1+3600;t+=3600){const on=t<=t1&&test(t);if(on&&s==null)s=t;if(!on&&s!=null){S(svg,"rect",{x:x(s),y:T,width:Math.max(0,x(Math.min(t,t1))-x(s)),height:B-T,fill});s=null}}};
-  const slot=o=>t=>{const q=o[wday(t)];return q&&hour(t)>=q[0]&&hour(t)<q[1]};
-  if(i.kind==="timed"){run(slot(i.buySlots),"var(--zone)");run(slot(i.listSlots),"var(--sellzone)")}if(i.kind==="spike")run(t=>hour(t)>=D.rush[0]&&hour(t)<D.rush[1],"var(--shade)");
+  if(i.kind==="evening"){run(t=>hour(t)>=9&&hour(t)<14,"var(--zone)");run(t=>hour(t)>=15&&hour(t)<23,"var(--sellzone)")}
   const mids=[];for(let t=h0;t<=t1;t+=3600)if(hour(t)===0)mids.push(t);
   for(const m of mids)S(svg,"line",{x1:x(m),x2:x(m),y1:T,y2:B,stroke:"var(--line)"});
   const ed=[t0,...mids,t1];const long=(R-L)/7>tw("Wed 20")+8;let end=0;for(let n=0;n<ed.length-1;n++){const a=x(ed[n]),b=x(ed[n+1]),m=(ed[n]+ed[n+1])/2,s=wday(m)+(long?" "+f(m,{day:"numeric"}):""),w=tw(s),c=Math.min((a+b)/2,W-w/2);if((n||b-a>w)&&c-w/2>end+3){S(svg,"text",{x:c,y:H-7,"text-anchor":"middle"},s);end=c+w/2}}}
  else{let last=-99;for(const p of P)if(wday(p[0])==="Mon"){S(svg,"line",{x1:x(p[0]),x2:x(p[0]),y1:T,y2:B,stroke:"var(--line)"});if(x(p[0])-last>58&&x(p[0])+tw("Dec 28")/2<=W){S(svg,"text",{x:x(p[0]),y:H-7,"text-anchor":"middle"},f(p[0],{month:"short",day:"numeric"}));last=x(p[0])}}}
  const raw=(hi-lo)/4,mg=10**Math.floor(Math.log10(raw)),st=[1,2,5,10].map(k=>k*mg).find(s=>s>=raw),dp=Math.max(0,-Math.floor(Math.log10(st/1e4)+1e-9)),ax=c=>c>=1e4?+(c/1e4).toFixed(dp)+"g":hi>=300?+(c/100).toFixed(1)+"s":Math.round(c)+"c";for(let c=Math.ceil(lo/st)*st;c<=hi;c+=st){S(svg,"line",{x1:L,x2:R,y1:y(c),y2:y(c),stroke:"var(--line)","stroke-width":.6});S(svg,"text",{x:L-7,y:y(c)+4,"text-anchor":"end"},ax(c))}
- if(lim&&i.kind!=="timed")S(svg,"rect",{x:L,y:y(i.limit),width:R-L,height:B-y(i.limit),fill:"var(--zone)"});
+ if(lim&&i.kind!=="evening")S(svg,"rect",{x:L,y:y(i.limit),width:R-L,height:B-y(i.limit),fill:"var(--zone)"});
  for(const[c,col]of refs)S(svg,"line",{x1:L,x2:R,y1:y(c),y2:y(c),stroke:col,"stroke-width":1.5,"stroke-dasharray":"5 4"});
  let d="",pr=null;for(const p of P){d+=(pr==null||p[0]-pr>(wk?4*3600:2.5*86400)?"M":"L")+x(p[0]).toFixed(1)+" "+y(p[1]).toFixed(1);pr=p[0]}
  S(svg,"path",{d,fill:"none",stroke:"var(--price)","stroke-width":2,"stroke-linejoin":"round"});const e=P.at(-1);S(svg,"circle",{cx:x(e[0]),cy:y(e[1]),r:4.5,fill:"var(--price)",stroke:"var(--card)","stroke-width":2});
@@ -166,25 +157,24 @@ const acts=D.items.filter(i=>i.action==="BUY"||i.action==="LIST");
 const many=acts.length>4,buys=acts.filter(i=>i.action==="BUY"),host=many?$("div",id("do"),"table list"):id("do");if(!acts.length)id("act").querySelector(".range").hidden=true;
 if(many){if(buys.length)$("p",id("do"),"soft",`${buys.length} buys, about ${g(buys.reduce((a,i)=>a+i.units*i.now,0))} in all. Open a row for its chart.`).style.margin="0";id("do").prepend(id("do").lastChild);
  const h=$("div",host,"row cols");for(const x of["Item","Against its limit","Now",buys.length===acts.length?"Buy at":"At","Do","7 days"])$("span",h,"",x)}
-for(const i of acts){const buy=i.action==="BUY";let box=host;if(many){box=$("details",host);const m=$("summary",box,"row");$("b",m,"",i.name);$("span",m,"away",buy?Math.round((1-i.now/i.limit)*100)+"% under":"");$("span",m,"",i.now==null?"–":cap(i.now));$("span",m,"",buy?cap(i.limit):g(i.list));$("span",m,"",buy?"Buy "+i.units:"List "+i.toList);spark(i,m)}
- const a=$("article",box,many?"":"card"+(buy?"":" l")),l=$("div",a);$("div",l,"tag"+(buy?"":" l"),buy?`Buy up to ${i.units}`:`List ${i.toList}`);$("h3",l,"",i.name);
+for(const i of acts){const buy=i.action==="BUY";let box=host;if(many){box=$("details",host);const m=$("summary",box,"row");$("b",m,"",i.name);$("span",m,"away",buy?Math.round((1-i.now/i.limit)*100)+"% under":"");$("span",m,"",i.now==null?"–":cap(i.now));$("span",m,"",buy?cap(i.limit):g(i.list));$("span",m,"",buy?"Buy "+i.units:"List "+i.units);spark(i,m)}
+ const a=$("article",box,many?"":"card"+(buy?"":" l")),l=$("div",a);$("div",l,"tag"+(buy?"":" l"),buy?`Buy up to ${i.units}`:`List ${i.units}`);$("h3",l,"",i.name);
  const dl=$("dl",l),kv=(k,v)=>{const d=$("div",dl);$("dt",d,"",k);$("dd",d,"",v)};if(i.now!=null)kv("Now",cap(i.now));if(buy)kv("Pay at most",cap(i.limit));if(i.list!=null)kv("List at",g(i.list));
- if(i.held&&i.even)kv("Break even",g(i.even));if(buy)kv("Costs",g(i.units*i.now));if(i.gain>0)kv("Profit if sold",g(i.gain,1));
- $("p",l,"",(i.held?`You hold ${i.held}${i.listed?`, ${i.listed} listed`:""}. `:"")+(i.list!=null?(i.kind==="spike"||i.kind==="timed"&&buy)&&i.nextList!=="now"?`List it from ${i.nextList}, for ${i.hours} hours.`:`List ${buy?"straight away":"now"} for ${i.hours} hours.`:"")+(i.reached?` The cheapest listing was at that price or above in ${i.reached[0]} of the last ${i.reached[1]} hours.`:"")+(i.record?` This trade ${i.record.startsWith("test")?"has no record yet: its "+i.record:i.record}.`:""));
- $("p",l,"soft",i.deposit<100?"The deposit is next to nothing.":`Deposit about ${g(i.deposit)}, lost on what does not sell.`);chart(i,$("figure",a))}
+ if(i.held&&i.even)kv("Break even",g(i.even));if(buy)kv("Costs",g(i.units*i.limit));if(i.gain>0)kv("Gain if sold",g(i.gain,1));
+const later=i.listFrom&&i.listFrom>nowS();$("p",l,"",(i.held?`You hold ${i.held}${i.listed?`, ${i.listed} listed`:""}. `:"")+(later?`List it from ${i.listFrom-nowS()<6*86400?hm(i.listFrom):f(i.listFrom,{month:"short",day:"numeric"})}, for ${i.hours} hours.`:`List ${buy?"straight away":"now"} for ${i.hours} hours, then again at the new price.`));if(buy)$("p",l,"soft","Why: "+i.reason+".");
+ if(!buy)$("p",l,"soft",i.deposit<100?"The deposit is next to nothing.":`Deposit about ${g(i.deposit)}, lost on what does not sell.`);chart(i,$("figure",a))}
 if(!acts.length)$("p",id("do"),"card",D.through?"Nothing to buy or list right now.":"No prices yet.").style.padding="18px";
 
 /* holdings */
 const cells=(tr,v)=>v.forEach(([l,x,c,small])=>{const t=$("td",tr,c||"",x);t.dataset.l=l;if(small)$("small",t,"",small)});
 if(!D.holdings.length)id("hold").hidden=true;
-for(const h of D.holdings)cells($("tr",id("hold").querySelector("tbody")),[["Item",by[h.key].name],["Units",h.units.toLocaleString("en-US"),"",h.days>=2?`${Math.round(h.days)} days of sales`:""],["Listed",h.listed||"–"],["Cost each",h.cost?g(h.cost):"?"],["Break even",h.even?g(h.even):"?"],["Cheapest now",h.low?g(h.low):"?"],["Profit now",h.gain==null?"?":g(h.gain,1),h.gain<0?"bad":""]]);
+for(const h of D.holdings)cells($("tr",id("hold").querySelector("tbody")),[["Item",by[h.key].name],["Units",h.units.toLocaleString("en-US"),"",h.days>=2?`${Math.round(h.days)} days to sell`:""],["Listed",h.listed||"–"],["Cost each",h.cost?g(h.cost):"?"],["Break even",h.even?g(h.even):"?"],["Cheapest now",h.low?g(h.low):"?"],["Profit now",h.gain==null?"?":g(h.gain,1),h.gain<0?"bad":""]]);
 
 /* watch lists */
-const rows=(sec,L,last)=>{const box=id(sec).querySelector(".list");if(!L.length)id(sec).hidden=true;for(const i of L){const d=$("details",box),o=i.limit&&i.now?i.now/i.limit-1:null,no=!!i.blocked||/^(too|under)/.test(i.reason),m=$("summary",d,"row"+(o==null||no?" none":""));$("b",m,"",i.name);
- $("span",m,"away",o==null?i.reason.replace(/ \(.*/,""):i.blocked?i.blocked.startsWith("on hold")?"on hold":i.blocked.split(":")[0]:o>0?Math.max(1,Math.round(o*100))+"% above":i.reason.startsWith("too")||i.reason.startsWith("under")?i.reason:o>-.005?"at its limit":Math.round(-o*100)+"% under");$("span",m,o!=null&&o<=0&&!no?"ok":"",i.now==null?"–":cap(i.now));$("span",m,"",i.limit==null?"–":cap(i.limit));$("span",m,"",last(i));spark(i,m);
- const n=$("div",d);if(i.note)$("p",n,"soft",i.note[0].toUpperCase()+i.note.slice(1)+"."+(i.record?" "+i.record[0].toUpperCase()+i.record.slice(1)+".":""));d.addEventListener("toggle",()=>{if(d.open&&!d.dataset.c){d.dataset.c=1;chart(i,$("figure",n))}})}};
-const idle=D.items.filter(i=>!acts.includes(i)&&i.kind!=="own"&&!i.held);
-rows("qk",idle,i=>i.list==null?"–":g(i.list));
+const rows=(sec,L,last)=>{const box=id(sec).querySelector(".list");if(!L.length)id(sec).hidden=true;for(const i of L){const d=$("details",box),o=i.limit&&i.now?i.now/i.limit-1:null,no=false,m=$("summary",d,"row"+(o==null||no?" none":""));$("b",m,"",i.name);
+const t=nowS(),shut=i.buyFrom>t;$("span",m,"away",(o==null?"":o>.005?Math.max(1,Math.round(o*100))+"% above":"at its limit")+(shut?`, from ${hm(i.buyFrom)}`:""));$("span",m,o!=null&&o<=0&&!no?"ok":"",i.now==null?"–":cap(i.now));$("span",m,"",i.limit==null?"–":cap(i.limit));$("span",m,"",last(i));spark(i,m);
+ const n=$("div",d);if(i.gain)$("p",n,"soft",`${i.units} at ${cap(i.limit)} cost ${g(i.units*i.limit)} and would gain ${g(i.gain)} after fees. ${i.reason[0].toUpperCase()+i.reason.slice(1)}. Sell from ${i.listFrom-t<6*86400?hm(i.listFrom):f(i.listFrom,{month:"short",day:"numeric"})}.`);d.addEventListener("toggle",()=>{if(d.open&&!d.dataset.c){d.dataset.c=1;chart(i,$("figure",n))}})}};
+rows("qk",D.items.filter(i=>i.action==="WATCH"),i=>i.list==null?"–":g(i.list));
 
 /* best times */
 {const sec=id("times"),pc=(x,s)=>(x>=0?s?"+":"":"−")+Math.abs(x*100).toFixed(0)+"%",L=D.times||[],yes=L.filter(r=>r.sure==="promising"||r.sure==="good"),no=L.filter(r=>!yes.includes(r));if(!L.length)sec.hidden=true;
@@ -197,13 +187,13 @@ cell(tr,"Cheapest day",r.cheap?r.cheap.replace("-","–"):"–",r.cheap?`low in 
 yes.forEach(r=>put(r,sec.querySelector(".best tbody")));no.forEach(r=>put(r,sec.querySelector(".rest tbody")));if(!yes.length)sec.querySelector(".best").parentNode.hidden=true;if(!no.length)sec.querySelector("details").hidden=true;
 sec.querySelector("summary").textContent=`${no.length} more raid items, herbs and food: buying at their best hour did not reliably pay after fees`;
 const days=L.filter(r=>r.cheap),top=k=>{const m={};for(const r of days)m[r[k]]=(m[r[k]]||0)+1;return Object.entries(m).sort((a,b)=>b[1]-a[1])[0]};
-id("daynote").textContent=days.length?`Days run from 16:00 to 16:00 (17:00 in summer). ${top("cheap")[0].replace("-","–")} was the cheapest day for ${top("cheap")[1]} of ${days.length} items, ${top("dear")[0].replace("-","–")} the dearest for ${top("dear")[1]}. These items move together, so a few weeks count as a few tries, not dozens: treat days as a lead, not a rule. ${D.weekendTest[0].toUpperCase()+D.weekendTest.slice(1)}.`:""}
+id("daynote").textContent=days.length?`Days run from 16:00 to 16:00 (17:00 in summer). ${top("cheap")[0].replace("-","–")} was the cheapest day for ${top("cheap")[1]} of ${days.length} items, ${top("dear")[0].replace("-","–")} the dearest for ${top("dear")[1]}. These items move together, so a few weeks count as a few tries, not dozens: treat days as a lead, not a rule.`:""}
 
 /* price guide */
 {const G=D.guide||[],sec=id("guide"),body=sec.querySelector("tbody"),W=["","Low","Medium","High"];if(!G.length)sec.hidden=true;
 const show=q=>{body.replaceChildren();const L=G.filter(r=>r[0].toLowerCase().includes(q)),n=q?60:15;
-for(const r of L.slice(0,n))cells($("tr",body),[["Item",r[0]],["Buy at",r[1]?g(r[1]):"–"],["Sell at",r[2]?g(r[2]):"–"],["Ideal weekly sell",r[3]?g(r[3]):"–"],["Cheapest now",r[6]?g(r[6]):"–"],["Confidence",W[r[4]]],["Resell",r[5]>0?"+"+r[5]+"%":"not worth it"]]);
-id("more").textContent=L.length>n?`Showing ${n} of ${L.length}${q?"":", the best resellers first"}. Type a name to find the rest.`:L.length?`${L.length} items.`:"No item with that name has a price that can be trusted yet."};
+for(const r of L.slice(0,n))cells($("tr",body),[["Item",r[0]],["Buy at",r[1]?g(r[1]):"–"],["Sell at",r[2]?g(r[2]):"–"],["Ideal weekly sell",r[3]?g(r[3]):"–"],["Cheapest now",r[5]?g(r[5]):"–"],["Confidence",W[r[4]]]]);
+id("more").textContent=L.length>n?`Showing ${n} of ${L.length}${q?"":", the ones most gold changes hands in first"}. Type a name to find the rest.`:L.length?`${L.length} items.`:"No item with that name has a price that can be trusted yet."};
 id("find").oninput=e=>show(e.target.value.trim().toLowerCase());show("")}
 
 /* price explorer */

@@ -15,9 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "analyzer"))
-from ahsnap import guide, plan, store, umbral  # noqa: E402
+from ahsnap import guide, market, opps, store, umbral  # noqa: E402
 
-TZ = plan.PLAN_TZ
+TZ = market.PLAN_TZ
 HOUSE = 110
 AT = datetime(2026, 12, 20, 21, 40, tzinfo=TZ)
 failures = 0
@@ -156,20 +156,16 @@ def main() -> int:
     conn.execute("UPDATE ext_sales SET sold_per_day = 200 WHERE key = '101'")
     conn.commit()
 
-    print("the file for the addon")
-    p = plan.make_plan(conn, at=AT)
-    text = plan.game_file(p, 5, guide.build(conn, AT)).decode()
-    check("[100] = { 8000, 13000, " in text and ", 54 }," in text.split("[100] = ")[1].split("\n")[0], "prices, confidence, sales and return of each item")
-    ts = int(AT.timestamp())
-    store.import_trades(conn, [f"1|{ts - 7200}|B|101|10|90000|", f"2|{ts - 7200}|B|100|10|125000|"])
-    p = plan.make_plan(conn, at=AT)
-    text = plan.game_file(p, 5, []).decode()
-    at_price = next(ln for tp in p.trades for ln in tp.lines if ln.key == "101")
-    dear = next(ln for tp in p.trades for ln in tp.lines if ln.key == "100")
-    check(at_price.action == "LIST" and at_price.list_price == 9999 and "[101] = { n = 10, cost = 9000, lost = 0, target = 10000" in text,
-          "held and at its usual selling price: list it")
-    check(dear.action == "HOLD" and dear.target == math.ceil(12500 * 1.05 / 0.95) and "wait until" in dear.reason, "bought too dear: wait for a price that pays")
-    check(plan._plain('a"b\\c\n') == "abc" and "sched = {" in text, "nothing in a name can end the string")
+    print("how much changes hands")
+    one = lambda ts, low, mkt, med: guide.Point(ts, low, mkt, 1000, 100, med)      # noqa: E731
+    p = one(0, 100, 110, 200)
+    check(guide.under(p, 100) == 0 and abs(guide.under(p, 110) - 100) < 1e-9 and abs(guide.under(p, 155) - 300) < 1e-9 and guide.under(p, 999) == 500,
+          "units under a price, read off the cheapest, the cheapest 15% and the median, never over half")
+    steady = [one(h * 3600, 100 if h % 2 else 110, 110, 200) for h in range(1, 41)]
+    check(abs(guide.flow(steady, 41 * 3600) - 50) < 1.5 and guide.flow(steady[:8], 41 * 3600) == 0, "what is gone by the next hour, averaged; too few hours: unknown")
+    check(guide.own_units(200, 2) == 50 and guide.own_units(200, 8) == 100, "one seller gets a part of it")
+    check(guide.list_hours(100, 10000, 5000) == 8 and guide.list_hours(100, 10000, 5000, longest=2) == 2 and guide.list_hours(50000, 10000, 9000) == 0,
+          "8 hours or 2, and none when the deposit is too dear")
 
     print(f"\n{'FAILED: ' + str(failures) if failures else 'all passed'}")
     return 1 if failures else 0
