@@ -31,6 +31,7 @@ from . import guide, hotfixes, ledger, umbral
 from .market import CUT, DAY_START_HOUR, HOUSE, PLAN_TZ, PLAYER_HOURS, STALE_AFTER, g
 
 TRADE_MAX = 150_0000               # copper in one trade
+MIN_UNIT = 300                     # copper: cheaper goods come by the thousand and block the bags and the mailbox
 MIN_GAIN = 5_0000                  # least gain of a trade worth the effort, after fees
 EVENING_GAIN = 8_0000              # of an evening trade: in a replay they brought a third of what they promised
 LEAVING_HOUR = 22                  # from then on, a listing should last the night
@@ -184,7 +185,7 @@ def layer(item: guide.Guide, at_ts: int) -> Layer | None:
         usual = item.mid
     units = guide.own_units(item.flow, 8)
     # even a stack at a third of its price would not make enough
-    if not usual or units < 1 or units * usual * 0.6 < MIN_GAIN:
+    if not usual or usual < MIN_UNIT or units < 1 or units * usual * 0.6 < MIN_GAIN:
         return None
     return Layer(item.key, int(usual), min(units, max(1, int(TRADE_MAX // (usual * 0.5)))))
 
@@ -215,7 +216,7 @@ def evening(item: guide.Guide, vendor: int | None, at: datetime) -> Opp | None:
     last = item.pts[-1]
     units = int(min(guide.own_units(item.flow, 8), 0.15 * last.qty, TRADE_MAX // limit))
     each = sell * (1 - CUT) - limit - ledger.deposit(vendor, 8)
-    if units < 1 or units * each < EVENING_GAIN or limit > item.sell or each < 0.10 * limit or last.mkt < EVENING_FLOOR * day3:
+    if units < 1 or limit < MIN_UNIT or units * each < EVENING_GAIN or limit > item.sell or each < 0.10 * limit or last.mkt < EVENING_FLOOR * day3:
         return None
     return Opp("evening", item.key, item.name, units, limit, sell, units * each, 8, _at(today, 9, 30), _at(today, 13, 59),
                _at(today, 14, 30), _at(today, 18), f"dearer in the evening on {wins} of the last {len(ratios)} days", int(last.mkt))
@@ -240,7 +241,7 @@ def event(conn: sqlite3.Connection, ev: Event, name: str, at: datetime, held: bo
     limit = int((level * (1 - CUT) - fee) / EVENT_RETURN)
     units = int(min(EVENT_LISTINGS * guide.own_units(guide.item_flow(conn, key, pts, at_ts), 2), TRADE_MAX // max(limit, 1)))
     gain = units * (level * (1 - CUT) - limit - fee)
-    if not held and (units < 1 or gain < EVENT_GAIN):
+    if not held and (units < 1 or limit < MIN_UNIT or gain < EVENT_GAIN):
         return None
     return Opp("event", key, name, units, limit, int(level), gain, 8, _at(first, 9, 30), _at(last, 23, 59),
                _at(ev.opens - timedelta(days=2), 9, 30), _at(ev.closes - timedelta(days=1), 22),

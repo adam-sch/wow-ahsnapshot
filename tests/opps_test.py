@@ -69,6 +69,11 @@ def main() -> int:
     check(opps.evening(short, 0, at(22, 10, 10)) is None, "fewer than four days of hours: no")
     check(opps.evening(item, None, at(22, 10, 10)) is None, "vendor price unknown, so the deposit too: no")
 
+    opps.MIN_UNIT, usual = 10001, opps.MIN_UNIT
+    check(opps.evening(item, 0, at(22, 10, 10)) is None and opps.layer(item, int(at(22, 10, 10).timestamp())) is None, "too cheap a unit: thousands of them block the mailbox")
+    opps.MIN_UNIT = usual
+    check(opps.evening(item, 0, at(22, 10, 10)) is not None and opps.layer(item, int(at(22, 10, 10).timestamp())) is not None, "from 3 s a unit on: offered")
+
     print("goods for an event")
     e = by.get("106")
     check(e is not None and e.kind == "event" and e.sell == 2400 and e.limit == int(2400 * 0.95 / 1.25), "a quarter must be left even at the last Faire's prices")

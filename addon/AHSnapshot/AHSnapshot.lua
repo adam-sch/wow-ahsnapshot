@@ -574,7 +574,7 @@ end
 
 -- How likely a purchase makes gold within three days, and a listing sells within 8 hours when it is put up again
 -- whenever it runs out. Measured on one week; see analyzer/ahsnap/chance.py, which has the same formulas.
-local Chance = { FILE_AGE = 12 * 3600, SCAN_AGE = 3600, BUY_MIN = 50000, BUY_BOOK = 0.3, DIP = 0.90, STAKE = 300000, SHARE = 0.5, GAIN = 1.10 }
+local Chance = { FILE_AGE = 12 * 3600, SCAN_AGE = 3600, BUY_MIN = 50000, BUY_BOOK = 0.3, DIP = 0.90, STAKE = 300000, SHARE = 0.5, GAIN = 1.10, UNIT = 300 }
 do
   local ln, min = math.log, math.min
   local function Logit(x)
@@ -1479,7 +1479,8 @@ do
   end
 
   -- Items rated high to buy, the biggest first: { id, units, cost, percent, sell }. None you hold already, none that
-  -- is among the opportunities or too small to bring a few gold, none whose usual selling price is no gain; and for
+  -- is among the opportunities or too small to bring a few gold, none whose usual selling price is no gain, none under 3 s a unit
+  -- (thousands of them block the bags and the mailbox); and for
   -- at most Chance.SHARE of your gold in all.
   function Overview.Sure(bags, posts, finds)
     local out, own, bought, taken, purse = {}, PlanPart("own"), UnseenBuys(), {}, GetMoney and GetMoney() or math.huge
@@ -1488,7 +1489,7 @@ do
     purse = purse * Chance.SHARE
     for itemID in pairs(type(db.live.book) == "table" and db.live.book or {}) do
       local percent, word, cost, units, price = Chance.Buy(itemID)
-      if word == "high" and cost >= Chance.STAKE and not taken[itemID] and not own[itemID] and not bought[tostring(itemID)]
+      if word == "high" and cost >= Chance.STAKE and price >= Chance.UNIT and not taken[itemID] and not own[itemID] and not bought[tostring(itemID)]
         and not bags[itemID] and not posts.units[itemID] then
         local sell, guide = ceil(price * Chance.GAIN / SALE_CUT), GuideFor(itemID)
         if guide[2] >= sell then out[#out + 1] = { id = itemID, percent = percent, cost = cost, units = units, sell = sell } end

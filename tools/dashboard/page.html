@@ -474,7 +474,7 @@ const days=L.filter(r=>r.cheap),top=k=>{const m={};for(const r of days)m[r[k]]=(
 id("daynote").textContent=days.length?`Days run from 16:00 to 16:00 (17:00 in summer). ${top("cheap")[0].replace("-","–")} was the cheapest day for ${top("cheap")[1]} of ${days.length} items`+(top("dear")[0]!=="null"?`, ${top("dear")[0].replace("-","–")} the dearest for ${top("dear")[1]}`:"")+". These items move together, so a few weeks count as a few tries, not dozens: treat days as a lead, not a rule.":""}
 
 {const G=D.guide||[],sec=id("guide"),body=sec.querySelector("tbody"),W=["","Low","Medium","High"];if(!G.length)sec.closest(".room").hidden=true;
-const SORT=[["Most traded"],["Best to buy now",r=>r[12]*10+r[13]],["Good time to sell",r=>r[2]&&r[5]>=r[2]?r[15]:0]],bar=id("gsort");let way=Math.min(SORT.length-1,+kept.get("gsort")||0);
+const SORT=[["Most traded"],["Best to buy now",r=>r[5]<300?0:r[12]*10+r[13]],["Good time to sell",r=>r[2]&&r[5]>=r[2]?r[15]:0]],bar=id("gsort");let way=Math.min(SORT.length-1,+kept.get("gsort")||0);
 const pay=c=>c?g(c):"–",peak=(l,c,t)=>[l,pay(c),"",c&&dayAt(t)],rate=(tr,l,w,p,small)=>{const t=$("td",tr);t.dataset.l=l;if(p===0)t.append("–");else $("span",t,"sure s"+w,W[w]+(p?`, ${p}%`:""));if(small)coins($("small",t),small)};
 const show=()=>{const q=id("find").value.trim().toLowerCase(),k=SORT[way][1];body.replaceChildren();const L=G.filter(r=>r[0].toLowerCase().includes(q)&&(!k||q||k(r))),n=q?60:innerWidth<760?8:15;if(k)L.sort((a,b)=>k(b)-k(a));
 for(const[name,buy,sell,high,sure,now,,highAt,tue,tueAt,sat,satAt,buyP,buyW,under,sellP,sellW,atP]of L.slice(0,n)){const tr=$("tr",body);

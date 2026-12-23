@@ -723,6 +723,10 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     checks.append(("nor does a price that has just broken", "HIGH BUY" not in frame and "the price has just broken" in lua.eval("SIM.hover")(LEATHER)))
     _, frame, _, _ = run(rated.replace("guide = {", "own = { [8170] = { n = 5, cost = 900, lost = 0, target = 1400 } }, guide = {", 1), dumped)
     checks.append(("what you hold already is not offered again", "HIGH BUY" not in frame))
+    cheap = rated.replace("1000, 1400, 1500, 3, 1300", "200, 400, 400, 3, 13000").replace("1250, 40", "340, 40")
+    for price, there in ((290, False), (300, True)):
+        _, frame, _, _ = run(cheap, ((90000, price),))
+        checks.append((f"goods at {price}c a unit are {'offered' if there else 'too cheap: thousands of them block the mailbox'}", ("HIGH BUY" in frame) == there))
     return checks
 
 

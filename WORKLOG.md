@@ -3,6 +3,11 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-22 (23:20): nothing under 3 s a unit, 0.11.2
+
+- Items under 3 silver a unit are no longer suggested as buys (opportunities, dumped stacks, high buy confidence, "Best to buy now"): 50 g of them is thousands of units, which block the bags and the mailbox. Their prices and ratings stay on tooltips.
+- The Blinding Powder was given away. Gifts leave no record, so the trade records count it as held until its purchases are 30 days old.
+
 ## 2026-12-22 (23:05): the addon says its version, 0.11.1
 
 - At login and after each `/reload` it prints "version 0.11.1 loaded." in chat, so you can see whether an update has arrived.
