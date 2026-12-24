@@ -9,6 +9,10 @@ brought 8 to 16% on average, 0% if only half the units that left the market coun
 14%. A lost trade cost about a quarter of the stake. Most of it is the price against the last day's: high needs a
 dip of 10%, others called high won about half the time. With over twice the usual amount on sale such buys won 41%
 and lost 8% (82 cases of 5 g and more, 2026-12-15 to 12-21), against 66% and +9% for the others: those are low. The level moves with the market: say "in the test week".
+High also needs the lowest price of the last 24 hours. Sold within a day, such buys won 68% (12-15 to 12-19), 62% (to
+12-22) and 59% (12-22 evening to 12-23, not seen by the fit; only 22 cases), the other high ones 56, 46 and 49%. The cut was
+chosen with all of these days in view. Low kept losing on the unseen hours too (21% won); medium against high is not settled
+there. The percentage did not hold on those hours, so only the word is shown.
 
 Sell: would the units one seller can place be bought within 8 hours, when listed now at a price and relisted at
 that price when a 2-hour listing runs out? "Bought" is read from the hourly scans: the cheapest price rose above
@@ -18,7 +22,9 @@ known result, by two ways of matching them: 0 to 2 false hits, 1 to 3 of 10 sale
 Fitted on 2026-12-16 to 12-22 on the items of the price guide. With each day judged by the others, a listing
 1 copper under the cheapest sold in 17-24% of the cases called low, 49-61% of the medium and 79-87% of the high
 ones, by day. One 2-hour listing without relisting sold in 55% of the high cases. 19 posts of the player's own were
-too few to confirm it. It says nothing about profit.
+too few to confirm it. On 16,591 cases of 12-22 evening to 12-23 it was 3 to 6 points too high, so its start was lowered
+from -0.67 to -0.92. Of 28 posts of the player's own, high sold out in 7 of 11, medium in 5 of 7 and low in 5 of 10: the
+scans miss sales at the front that do not move the cheapest price, so low is too gloomy there. It says nothing about profit.
 
 The analyzer works out what the last three days say (record()), the addon does the rest from its own scan:
 keep both formulas the same as in AHSnapshot.lua (tests/chance_test.py compares them)."""
@@ -29,7 +35,7 @@ import math
 import statistics
 
 # start, level among the peaks, price against the market, price over "sell at", stock, nobody under us, record, 17:00-21:00
-SELL = (-0.67, 0.54, -6.00, -1.80, -0.54, 0.50, 0.44, -0.30)
+SELL = (-0.92, 0.54, -6.00, -1.80, -0.54, 0.50, 0.44, -0.30)
 POINTS = (0.1, 0.3, 0.5, 0.7, 0.9)
 LOOK_H, PEAK_H = 80, 8             # hours looked back, and how long a listing gets
 MIN_SEEN, MIN_SPAN_H = 24, 72      # hours with a price, and how far back they have to reach
@@ -129,14 +135,20 @@ def stock(pts) -> int:
     return round(statistics.median(seen)) if len(seen) >= STOCK_SEEN else 0
 
 
-def buy(price: float, usual: float, start: float, glut: bool = False) -> float | None:
+def lowest(pts) -> int:
+    """The cheapest price of the last 24 hours, the latest included."""
+    return round(min((p.minp for p in pts if p.ts >= pts[-1].ts - 86400), default=0))
+
+
+def buy(price: float, usual: float, start: float, glut: bool = False, at_low: bool = True) -> float | None:
     """The chance that buying at `price` (the average of the units to buy) makes gold within three days.
-    `glut`: over GLUT times the usual units are on sale."""
+    `glut`: over GLUT times the usual units are on sale. `at_low`: the cheapest unit costs no more than the lowest
+    price of the last 24 hours."""
     if not usual or price < BUY_FLOOR * usual:
         return None
     d = math.log(price / usual)
     chance = 1 / (1 + math.exp(-(start / 100 - (BUY_UNDER * max(d, -0.2) if d < 0 else BUY_OVER * min(d, 0.25)))))
-    return min(chance, GLUT_CHANCE if glut else 1.0 if price <= BUY_DIP * usual else BUY_MEDIUM)
+    return min(chance, GLUT_CHANCE if glut else 1.0 if price <= BUY_DIP * usual and at_low else BUY_MEDIUM)
 
 
 def buy_shown(chance: float) -> int:
@@ -148,10 +160,10 @@ def buy_word(chance: float) -> str:
     return "high" if chance >= BUY_HIGH else "medium" if chance >= BUY_MEDIUM else "low"
 
 
-def high_under(usual: float, start: float) -> int:
+def high_under(usual: float, start: float, low: float = math.inf) -> int:
     """Up to this price a buy is rated high; 0 when there is no such price."""
     gap = _logit(BUY_HIGH) - start / 100
-    return 0 if gap > BUY_UNDER * 0.2 else int(usual * min(BUY_DIP, math.exp(-gap / BUY_UNDER)))
+    return 0 if gap > BUY_UNDER * 0.2 else int(min(low, usual * min(BUY_DIP, math.exp(-gap / BUY_UNDER))))
 
 
 def shown(chance: float) -> int:

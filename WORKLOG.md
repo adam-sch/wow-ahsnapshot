@@ -3,6 +3,20 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-23 (evening): stricter ratings, a tooltip to read at a glance, 0.13.0
+
+- **Ratings checked on hours they had not seen** (12-22 17:00 to 12-23 18:00) and on the player's own posts:
+  - Buy: "high" now also needs the lowest price of the last 24 hours. Such buys, sold within a day, won 68, 62 and 59% in the three periods, the other high ones 56, 46 and 49%. Reproduced from the same hourly prices; the cut was picked with all periods in view, and the last has 22 cases. The others read "medium". The percentage did not hold on the new hours, so only the word is shown.
+  - Sell: it held, 3 to 6 points too high; its start went from -0.67 to -0.92. Own posts sold out: high 7 of 11 (all misses Blinding Powder), medium 5 of 7, low 5 of 10.
+  - Dropped, none better than the present formula: a new fit, more weight on recent days, trends over 24 and 72 h, days of stock, upside.
+  - After a high buy, waiting for the usual selling price earned as much as or a little more than selling from +10%, so the overview says that price from the start and does not change its mind after the purchase.
+- **Overview:** the rating stands in its colour before each item; what to buy is ordered by how far the whole purchase is under its last day's price (a small lead in a replay, ten orders compared); new list "Almost worth buying"; stock that waits shows its chance to sell at the price waited for; it says why there is nothing to buy.
+- **Tooltip:** one row for each question. Peaks have their date back. A purchase shows its cost at once, a buy whose price has broken is not called a buy, and a damaged number hides its own row only.
+- **`ahs.py gone ITEM [units]`** takes goods you gave away off your stock; their cost counts as a loss. Used for the Blinding Powder.
+- **Uploader:** two Windows users of one PC updating the addon at the same moment no longer get "being used by another process".
+- **Seen in the game's files:** the greeting of 0.12.0 runs on HAMBOX and HAMPOST. `GetReplicateItemTimeLeft` gives 1 to 4, not 0 to 3: the stored bands are one too high and unknown stands for the longest; only `deals.py` uses them. To do: subtract 1 in the addon and convert old rows.
+- **Next:** from 12-26 the 3-day results of the high buys since 12-22; record price rank and units ahead with each post, because low is too gloomy at the front; the 30 g minimum (10 g made more in a replay, with 75 small trades instead of 12). Still open: the overview's "still up" and deposits against the game once, a backup of the database (about 750 MB).
+
 ## 2026-12-23 (00:16): a greeting, and checks while you type, 0.12.0
 
 - **Greeting:** at login the hall's orc or dwarf drops in for ten seconds (`Welcome.lua`, picture from `tools/welcome/build.py`). Never after a `/reload` or in combat. The game finds new files only at a full start. `/ahs welcome` shows one, `off` stops them.

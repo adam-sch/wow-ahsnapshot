@@ -75,7 +75,7 @@ TRADES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS trades (  -- your own auction house trades (addon 0.7.0 and later)
     ts     INTEGER NOT NULL,         -- server epoch; for a sale, when its money was taken from the mail
     seq    INTEGER NOT NULL,         -- the addon's running number, keeps equal trades apart
-    kind   TEXT NOT NULL,            -- B bought, P posted, S sold
+    kind   TEXT NOT NULL,            -- B bought, P posted, S sold, G gone (given away or used up; `ahs.py gone`)
     key    TEXT NOT NULL,            -- item key, or the item's name if no item of that name is known yet
     qty    INTEGER NOT NULL,
     amount INTEGER,                  -- copper: B total paid, P buyout per unit, S sale price before the cut

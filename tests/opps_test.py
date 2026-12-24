@@ -6,10 +6,14 @@ Run: python tests/opps_test.py
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import date, datetime
 from pathlib import Path
 
@@ -179,6 +183,14 @@ def main() -> int:
     r = ledger.result(tr, "11371", t0)
     check(r.lost_deposits == (10 + 6) * 300 and r.listed == 6 and round(r.profit) == 59400 - 2970 - 40000 - 16 * 300,
           "what runs out unsold loses its deposit, what sells does not, and the profit counts it")
+    tr.execute("DELETE FROM trades")
+    store.import_trades(tr, [f"1|{t0 - 9000}|B|11371|10|100000|"])
+    with contextlib.redirect_stdout(io.StringIO()):
+        cli.cmd_gone(argparse.Namespace(item="iron bar", units=4), tr)
+        some = ledger.result(tr, "11371", int(time.time()) + 1)
+        cli.cmd_gone(argparse.Namespace(item="11371", units=None), tr)
+    check((some.position.units, some.profit, some.sold, some.matched) == (6, -40000, 0, 0)
+          and ledger.result(tr, "11371", int(time.time()) + 1).position.units == 0, "given away: off the stock, and its cost is a loss")
 
     print("dashboard and export")
     data = plan_html.page_data(conn, board)

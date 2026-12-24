@@ -2,7 +2,8 @@
 
 Units are matched first in, first out. A purchase older than MAX_AGE days no longer counts as
 held: most stock trades within days, and units you used up yourself leave no trade record,
-so without a limit they would count as held for ever and block new purchases.
+so without a limit they would count as held for ever and block new purchases. `ahs.py gone` records what
+was given away or used up (kind G): what it cost is then a loss.
 
 Deposits: the auction house keeps the deposit of what does not sell and returns it, unit by unit,
 with a sale. Cancelling loses it too. The game records no loss of its own, so it is worked out here
@@ -54,7 +55,8 @@ class ItemResult:
     listed: int = 0                # units posted, not yet expired and not known to be sold
     lost_deposits: float = 0.0     # copper, on listings that ran out unsold
     lost_on_held: float = 0.0      # the part of it lost since the oldest unit still held was bought
-    profit: float = 0.0            # on sold units whose purchase is on record, less lost deposits
+    gone: int = 0                  # given away or used up
+    profit: float = 0.0            # on sold units whose purchase is on record, less lost deposits and what is gone
     matched: int = 0               # sold units matched to a recorded purchase
     position: Position = field(default_factory=Position)
 
@@ -75,13 +77,16 @@ def result(conn: sqlite3.Connection, key: str, at: int) -> ItemResult:
             out.posted += qty
             hours = DURATION_H.get(extra, 24)
             posts.append([ts + hours * 3600, qty, deposit(vendor, hours), ts])
-        elif kind == "S":
+        elif kind in "SG":
             net = (amount or 0) - (extra or 0)
-            out.sold += qty
-            out.received += net
+            if kind == "S":
+                out.sold += qty
+                out.received += net
+            else:
+                out.gone += qty
             # which listing sold is not on record: the newest are taken first, since what older
             # ones had left came back and was posted again
-            gone = qty
+            gone = qty if kind == "S" else 0
             for post in reversed(posts):
                 took = min(gone, post[1])
                 post[1] -= took
@@ -94,7 +99,7 @@ def result(conn: sqlite3.Connection, key: str, at: int) -> ItemResult:
                 take = min(left, lots[0][1])
                 if lots[0][2] is not None:
                     out.profit += net * take / qty - take * lots[0][2]
-                    out.matched += take
+                    out.matched += take if kind == "S" else 0
                 lots[0][1] -= take
                 left -= take
                 if not lots[0][1]:

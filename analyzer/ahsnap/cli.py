@@ -441,13 +441,27 @@ def cmd_trades(args, conn):
         r = ledger.result(conn, key, now)
         total += r.profit
         rows.append([analysis.item_label(conn, key) if not key[:1].isalpha() else key, f"{r.bought:g}",
-                     format_money(r.paid), r.posted, r.sold, format_money(r.received),
+                     format_money(r.paid), r.posted, r.sold, format_money(r.received), r.gone or "-",
                      format_money(round(r.lost_deposits)) if r.lost_deposits else "-",
-                     f"{r.profit / 10000:+.2f}g" if r.matched or r.lost_deposits else "-", r.position.units,
+                     f"{r.profit / 10000:+.2f}g" if r.matched or r.lost_deposits or r.gone else "-", r.position.units,
                      format_money(r.position.unit_cost) if r.position.unit_cost else "-"])
-    _table(["item", "bought", "paid", "posted", "sold", "received", "fees lost", "profit", "held", "cost each"], rows)
-    print(f"\nProfit on sales with a recorded purchase, less deposits lost: {total / 10000:+.2f}g. "
+    _table(["item", "bought", "paid", "posted", "sold", "received", "given away", "fees lost", "profit", "held", "cost each"], rows)
+    print(f"\nProfit on sales with a recorded purchase, less deposits lost and what goods given away had cost: {total / 10000:+.2f}g. "
           f"A relisted unit counts as posted again. Purchases older than {ledger.MAX_AGE} days no longer count as held.")
+
+
+def cmd_gone(args, conn):
+    now = int(time.time())
+    rows = [k for k in ledger.held_keys(conn, now) if args.item in (k, analysis.item_label(conn, k)) or args.item.lower() in analysis.item_label(conn, k).lower()]
+    if len(rows) != 1:
+        sys.exit("Not one item you hold by that name" + (": " + ", ".join(analysis.item_label(conn, k) for k in rows) if rows else "."))
+    held = ledger.result(conn, rows[0], now).position
+    units = args.units or held.units
+    if not 0 < units <= held.units:
+        sys.exit(f"You hold {held.units} of it.")
+    with conn:
+        conn.execute("INSERT INTO trades VALUES (?, 0, 'G', ?, ?, NULL, NULL)", (now, rows[0], units))
+    print(f"{units} {analysis.item_label(conn, rows[0])} are off your stock; what they cost counts as a loss.")
 
 
 def cmd_status(args, conn):
@@ -1029,6 +1043,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("trades", parents=[common],
                        help="your own auction house trades: bought, posted, sold, profit and what you hold")
     s.set_defaults(func=cmd_trades)
+
+    s = sub.add_parser("gone", parents=[common], help="take what you gave away or used up off your stock")
+    s.add_argument("item", help="its name, or a part of it")
+    s.add_argument("units", nargs="?", type=int, help="how many (default: all you hold)")
+    s.set_defaults(func=cmd_gone)
 
     s = sub.add_parser("status", parents=[common],
                        help="each gaming PC's uploader: last run, addon version, up to date with dist, last error")

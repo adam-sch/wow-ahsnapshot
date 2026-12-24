@@ -85,6 +85,7 @@ class Guide:
     start: int = 0
     stock: int = 0                 # units usually on sale
     glut: bool = False             # far more than that now
+    low: int = 0                   # the cheapest price of the last 24 hours
     won: float = 0.0
     peaks: list = field(default_factory=list)      # empty = no rating of a listing
     cost: float = 0.0              # of a unit, for as many as chance.py buys
@@ -278,12 +279,12 @@ def chances(g: Guide, at_ts: int) -> None:
     found = chance.steady(g.pts, g.flow, price_at)
     if found:
         g.day, g.start = found
-        g.stock = chance.stock(g.pts)
+        g.stock, g.low = chance.stock(g.pts), chance.lowest(g.pts)
         g.glut = 0 < chance.GLUT * g.stock < p.qty
         units = max(1.0, min(0.5 * g.flow, chance.BUY_CAP / max(p.mkt, p.minp), chance.BUY_BOOK * p.qty))
         g.cost = average_cost(p, units)
         if young and units * g.cost >= chance.BUY_MIN:
-            g.good = chance.buy(g.cost, g.day, g.start, g.glut)
+            g.good = chance.buy(g.cost, g.day, g.start, g.glut, p.minp <= g.low)
     found = chance.record(g.pts, g.flow, under)
     if found and g.sell:
         g.won, g.peaks = found

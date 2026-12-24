@@ -211,7 +211,7 @@ function Update-Addon($m, [string]$Dist) {
     foreach ($f in @($m.addon.files)) {
       $target = Join-Relative $dir ([string]$f.path)
       if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-Sha256 $target) -eq $f.sha256) { continue }
-      $pending += [pscustomobject]@{ Src = (Join-Relative $from ([string]$f.path)); Target = $target; Tmp = "$target.ahs-update.tmp"; Sha = $f.sha256 }
+      $pending += [pscustomobject]@{ Src = (Join-Relative $from ([string]$f.path)); Target = $target; Tmp = "$target.$PID.ahs-update.tmp"; Sha = $f.sha256 }
     }
     if ($pending.Count -eq 0) { continue }
     try {
@@ -221,7 +221,11 @@ function Update-Addon($m, [string]$Dist) {
         Copy-Item -LiteralPath $p.Src -Destination $p.Tmp -Force
         if ((Get-Sha256 $p.Tmp) -ne $p.Sha) { throw "$($p.Src) does not match the manifest (publish in progress?)" }
       }
-      foreach ($p in $pending) { Move-Item -LiteralPath $p.Tmp -Destination $p.Target -Force }
+      foreach ($p in $pending) {
+        # two Windows users of one PC may do this at the same moment: what counts is that the file is there
+        try { Move-Item -LiteralPath $p.Tmp -Destination $p.Target -Force -ErrorAction Stop }
+        catch { if (-not (Test-Path -LiteralPath $p.Target -PathType Leaf) -or (Get-Sha256 $p.Target) -ne $p.Sha) { throw } }
+      }
       Write-Output ("updated    addon {0} in {1} ({2} files); /reload in game to load it" -f $m.addon.version, $dir, $pending.Count)
       $Run.Updates += "addon $($m.addon.version) installed in $dir"
     } catch {
