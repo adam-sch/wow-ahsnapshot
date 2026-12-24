@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -161,6 +161,11 @@ def main() -> int:
     lua = opps.game_file(board, [(noon, "100")]).decode()
     check(f'[100] = {{ kind = "evening", limit = 10000, sell = 15000, units = {o.units}, hours = 8, from = ' in lua and f'["{noon}|100"] = true' in lua
           and "layers = {" in lua and "guide = {" in lua, "opportunities, layers, prices and known purchases")
+    fresh, board.through = board.through, board.at - timedelta(hours=30)
+    old = opps.game_file(board).decode()
+    check(f"prices = {int(board.through.timestamp())}," in old and "kind = " not in old and "guide = {\n[" in old,
+          "prices 30 h old: the file says so, and offers nothing to buy")
+    board.through = fresh
     check(opps._plain('a"b\\c\n') == "abc", "nothing in a text can end the string")
 
     print("your trades")

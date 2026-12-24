@@ -432,10 +432,10 @@ def game_file(board: Board, known=(), scans=()) -> bytes:
                                  f"{i.high_at}, {i.tue}, {i.tue_at}, {i.sat}, {i.sat_at}, {i.day}, {i.start}"
                                  + (f", {i.won:.2f}, " + ", ".join(map(str, i.peaks)) if i.peaks else ", nil" * 6 if i.day else "")
                                  + (f", {i.stock}, {i.low}" if i.day else "") + " },")
-    for s in board.layers:
+    for s in [] if board.stale else board.layers:                # from old prices, nothing to buy
         if s.key.isdigit():
             rows["layers"].append(f"[{s.key}] = {{ {s.usual}, {s.units} }},")
-    for o in board.opps:
+    for o in [] if board.stale else board.opps:
         if o.key.isdigit():
             rows["buys"].append(f'[{o.key}] = {{ kind = "{o.kind}", limit = {o.limit}, sell = {o.sell}, units = {o.units}, hours = {o.hours}, '
                                 f'from = {o.buy_from}, to = {o.buy_to}, list = {o.list_from}, last = {o.list_to}, why = "{_plain(o.why)}" }},')
@@ -449,7 +449,7 @@ def game_file(board: Board, known=(), scans=()) -> bytes:
                 fields.append("slow = true")
             rows["own"].append(f"[{h.key}] = {{ {', '.join(fields)} }},")
     lines = ["-- Written by ahs.py; do not edit. Prices in copper per unit.", "AHSnapshotPlanData = {",
-             f"made = {int(board.at.timestamp())},"]
+             f"made = {int(board.at.timestamp())}," + (f" prices = {int(board.through.timestamp())}," if board.through else "")]
     for name, body in rows.items():
         lines += [f"{name} = {{", *body, "},"]
     lines += ["known = {", *(f'["{ts}|{_plain(key)}"] = true,' for ts, key in known), "},",

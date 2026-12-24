@@ -3,6 +3,15 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-23 (night): the data is safe, 0.13.1
+
+- **Backup:** the first import of each day saves the whole database, checked and compressed, as `backup/ahsnapshot-<weekday>.sqlite.gz` on the share (`store.backup`): seven copies. To restore: stop `ahs-import.timer`, `ahs-plan-push.timer` and `ah-dashboard.service`, unpack one over `analyzer/ahsnapshot.sqlite`, start them again. It does not help when the whole PC is lost.
+- **Old prices no longer look new:** `PlanData.lua` was dated by when it was written, every hour, also while the price feed was down. It now has `prices` too, the time of the newest price; the addon goes by that, and nothing to buy is sent with prices over two and a half hours old.
+- **A half-written game file** stopped `push` and `import`, and with them prices for every PC. Now it is a warning, and it is read next time.
+- **Daily prices** were only fetched by hand (`fetch --history`) and had stopped on 12-22. The import fetches them once a day.
+- **Faster:** three indexes; the plan and the page take about half the time in a measurement on a copy, with the same result.
+- **Open:** the database grows by about 230 MB in 19 hours, mostly price-feed rows. Random-suffix gear is 72% of the feed and nothing but `history --source umbral` reads it; the neutral house is little used. Dropping either cannot be undone, so it is the player's decision. The phone alert marks an item as told before it is sent, and cuts texts at 200 characters.
+
 ## 2026-12-23 (evening): stricter ratings, a tooltip to read at a glance, 0.13.0
 
 - **Ratings checked on hours they had not seen** (12-22 17:00 to 12-23 18:00) and on the player's own posts:

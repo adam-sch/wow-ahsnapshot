@@ -6,12 +6,16 @@ so the database is the long-term history. Importing is idempotent.
 
 from __future__ import annotations
 
+import contextlib
 import glob
+import gzip
 import os
 import re
+import shutil
 import sqlite3
 import statistics
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from . import luatable
@@ -54,6 +58,7 @@ CREATE TABLE IF NOT EXISTS prices (
     PRIMARY KEY (snapshot_id, key)
 );
 CREATE INDEX IF NOT EXISTS prices_by_key ON prices(key);
+CREATE INDEX IF NOT EXISTS items_by_id ON items(item_id);
 CREATE TABLE IF NOT EXISTS listings (
     snapshot_id TEXT NOT NULL REFERENCES snapshots(id),
     key         TEXT NOT NULL,
@@ -137,6 +142,8 @@ CREATE TABLE IF NOT EXISTS ext_daily (
 );
 -- TradeSkillMaster's region-wide sales values per item ID, as the source passes them on;
 -- one row per item and day.
+CREATE INDEX IF NOT EXISTS ext_hourly_by_key ON ext_hourly(key);
+CREATE INDEX IF NOT EXISTS ext_daily_by_key ON ext_daily(key);
 CREATE TABLE IF NOT EXISTS ext_sales (
     region       TEXT NOT NULL,
     key          TEXT NOT NULL,      -- plain item ID
@@ -220,6 +227,32 @@ def broken_sql(alias: str = "s") -> str:
     """SQL condition, true for incomplete scans; bind the threshold share as its parameter."""
     a = f"{alias}." if alias else ""
     return f"({a}no_buyout IS NOT NULL AND {a}auctions > 0 AND {a}no_buyout > ? * {a}auctions)"
+
+
+def backup(conn: sqlite3.Connection, folder: Path, today: date | None = None) -> Path | None:
+    """Once a day, a checked and compressed copy of the whole database in `folder`, one for each day of the week.
+    To restore: stop everything that uses the database, unpack the copy over it, start again."""
+    today = today or date.today()
+    target = folder / f"ahsnapshot-{today:%a}.sqlite.gz"
+    if target.exists() and date.fromtimestamp(target.stat().st_mtime) == today:
+        return None
+    folder.mkdir(exist_ok=True)
+    source = conn.execute("PRAGMA database_list").fetchone()[2]
+    if not source:
+        return None
+    copy, packed = Path(source + ".copy"), target.with_name(target.name + ".tmp")
+    try:
+        with contextlib.closing(sqlite3.connect(copy)) as out:
+            conn.backup(out)
+            if out.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("the database is damaged; the older copies are kept")
+        with open(copy, "rb") as f, gzip.open(packed, "wb", compresslevel=1) as z:
+            shutil.copyfileobj(f, z, 1 << 20)
+        os.replace(packed, target)
+    finally:
+        copy.unlink(missing_ok=True)
+        packed.unlink(missing_ok=True)
+    return target
 
 
 def connect(db_path: Path | str = DEFAULT_DB) -> sqlite3.Connection:

@@ -161,6 +161,9 @@ def test_histories(tmp: Path) -> None:
     check(n == 5, f"5 item-days stored, the day without listings left out ({n})")
     check(umbral.backfill_daily(conn, fake, "us", 110, UPDATED) is None and fake.paths("/history") == 1,
           "unchanged publish time: daily history not downloaded again")
+    other, noon = FakeClient(), 1797847200 // 86400 * 86400 + 12 * 3600
+    done = [umbral.refresh_daily(conn, other, "us", 110, noon + h * 3600) for h in (0, 5, 13, 15)]
+    check(done == [True, False, False, True] and other.paths("/history") == 2, "the import asks for it once a day, from 02:00 UTC on")
     fake.updated = UPDATED + 3600
     n = umbral.backfill_daily(conn, fake, "us", 110, UPDATED + 3600)
     check(n == 5 and conn.execute("SELECT COUNT(*) FROM ext_daily").fetchone()[0] == 5,
@@ -288,6 +291,13 @@ def test_import_hook(tmp: Path) -> None:
         text = out.getvalue()
         check("Warning: could not fetch Umbral Market prices" in text and "Database now holds" in text,
               "a network failure only warns; the import finishes")
+
+        half = tmp / "half" / "AHSnapshot.lua"
+        half.parent.mkdir()
+        half.write_text('AHSnapshotDB = {\n["version"] = 3,\n["snapsh', encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["import", "--db", str(db), "--local-only", "--file", str(half)])
+        check("Warning: could not read" in out.getvalue() and "Database now holds" in out.getvalue(), "nor does a half-written game file stop it")
 
         umbral.Client = FakeClient
         with contextlib.redirect_stdout(io.StringIO()) as out:

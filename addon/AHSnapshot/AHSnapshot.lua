@@ -42,7 +42,7 @@
 --   quick     = { [itemID] = { t, sell } },               -- dumped stacks bought, to be sold the same day
 --   panel     = { x, y },                                 -- where the overview was dragged to
 --   greeted   = { t, lines, rich },                       -- the last greetings, not to be repeated; 1,000 gold was seen
---   seenVersion = "0.13.0",                               -- its news was said
+--   seenVersion = "0.13.1",                               -- its news was said
 -- }
 -- PACKED (since 0.7.0): the table is stored as a few long strings, { "key=value;key=value;...", ... },
 -- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
@@ -106,7 +106,7 @@
 local ADDON_NAME = ...
 
 -- Said at login. The .toc has it too, but the game may still hold the .toc from before the update after a /reload.
-local VERSION = "0.13.0"
+local VERSION = "0.13.1"
 local NEWS = "shorter item tooltips, stricter buy ratings, and what is almost worth buying in the overview."   -- said once
 
 local DB_VERSION         = 3
@@ -499,9 +499,16 @@ local function OwnPrices()
 end
 
 -- Part of the analyzer's data, such as "buys", or an empty table when it is missing, too old or for another house.
+-- The age of the prices in the file, which can be older than the file itself; nil without a file.
+local function PriceAge()
+  local data = AHSnapshotPlanData
+  local t = type(data) == "table" and (tonumber(data.prices) or tonumber(data.made) or 0)
+  return t and GetServerTime() - t
+end
+
 local function PlanPart(name)
   local data = AHSnapshotPlanData
-  local fresh = type(data) == "table" and GetServerTime() - (tonumber(data.made) or 0) <= PLAN_MAX_AGE and OwnPrices()
+  local fresh = type(data) == "table" and PriceAge() <= PLAN_MAX_AGE and OwnPrices()
   local part = fresh and data[name]
   return type(part) == "table" and part or {}
 end
@@ -510,7 +517,7 @@ end
 local function GuideFor(itemID)
   local data = AHSnapshotPlanData
   if type(data) ~= "table" or type(data.guide) ~= "table" then return nil end
-  local age = GetServerTime() - (tonumber(data.made) or 0)
+  local age = PriceAge()
   local guide = data.guide[itemID]
   if age > GUIDE_MAX_AGE or not OwnPrices() or type(guide) ~= "table" then return nil end
   for i = 1, 3 do
@@ -1751,9 +1758,9 @@ do
     if HasNewMail and HasNewMail() then Add("MAIL is waiting: collect sales before you list", nil, GOLD) end
 
     local data, bags, posts = AHSnapshotPlanData, Bags(), Posts(now)
-    local old = type(data) ~= "table" or type(data.guide) ~= "table" or now - (tonumber(data.made) or 0) > PLAN_MAX_AGE
+    local old = type(data) ~= "table" or type(data.guide) ~= "table" or PriceAge() > PLAN_MAX_AGE
     if old then
-      Add("NO ADVICE: " .. (type(data) == "table" and data.made and format("the prices are %d h old.", floor((now - data.made) / 3600))
+      Add("NO ADVICE: " .. (type(data) == "table" and data.made and format("the prices are %d h old.", floor(PriceAge() / 3600))
         or "no prices on this PC yet."), nil, GOLD)
       Add("Run the uploader, then type /reload.")
     else
@@ -1778,7 +1785,7 @@ do
         Add("      " .. Rough(row.cost) .. " in all", "sell from " .. Coin(row.sell), GREY, row.id)
       end
       if fresh and #finds + #sure == 0 then
-        local h = (now - data.made) / 3600
+        local h = PriceAge() / 3600
         Add(not db.settings.buyList and "Buy advice is off: /ahs buys on" or h * 3600 > Chance.FILE_AGE and format("Prices %d h old: no ratings to buy by.", floor(h))
           or format("No good trade of %d g or more right now.", Chance.STAKE / 10000), nil, GREY)
       end
@@ -2185,8 +2192,8 @@ local function Greet(asked)
   table.insert(lines, line[2])
   while #lines > 12 do table.remove(lines, 1) end
   db.greeted.rich = last.rich or rich or nil
-  local made = type(AHSnapshotPlanData) == "table" and tonumber(AHSnapshotPlanData.made)
-  local hours = made and floor((now - made) / 3600)
+  local age = PriceAge()
+  local hours = age and floor(age / 3600)
   AHSnapshotWelcome.Show(line, AHSnapshotWelcome.Title(UnitName("player"), context),
     "AHSnapshot " .. VERSION .. (hours and format(", prices %s", hours < 1 and "under an hour old" or hours .. " h old") or ""))
   return true
@@ -2350,7 +2357,7 @@ SlashCmdList.AHSNAPSHOT = function(input)
     local data = AHSnapshotPlanData
     local count = 0
     for _ in pairs(type(data) == "table" and type(data.guide) == "table" and data.guide or {}) do count = count + 1 end
-    local age = count > 0 and GetServerTime() - (tonumber(data.made) or 0) or 0
+    local age = count > 0 and PriceAge() or 0
     Print(count == 0 and "No usual prices on this PC yet. They arrive with the uploader; type /reload after that."
       or format("Usual prices on tooltips are %s: %d items, %d h old%s.", state, count, floor(age / 3600),
         age > GUIDE_MAX_AGE and " (too old to show: let the uploader run, then /reload)" or ""))

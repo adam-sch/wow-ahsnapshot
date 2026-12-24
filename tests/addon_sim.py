@@ -704,6 +704,8 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     checks.append(("/ahs prices off hides them", tip(LEATHER) == "Yours cost | 9s\nSell from | 12s"))
     _, _, lua, _ = run(guide.replace("made = NOW - 3600", "made = NOW - 140000"))
     checks.append(("older prices show their age", "Usual (38 h old) | " in lua.eval("SIM.hover")(LEATHER)))
+    _, _, lua, _ = run(guide.replace("made = NOW - 3600", "made = NOW - 60, prices = NOW - 140000"))
+    checks.append(("a new file with old prices is as old as its prices", "Usual (38 h old) | " in lua.eval("SIM.hover")(LEATHER)))
     _, _, lua, _ = run(guide.replace("made = NOW - 3600", "made = NOW - 300000"))
     checks.append(("over three days old they are not shown", lua.eval("SIM.hover")(LEATHER) == ""))
 

@@ -6,6 +6,7 @@ folder, and the analysis PC imports from it.
 
 from __future__ import annotations
 
+import gzip
 import os
 import shutil
 import sqlite3
@@ -72,6 +73,14 @@ def main() -> None:
         r = sync.import_folder(conn, share)
         checks.append(("analysis PC imports both PCs' snapshots", r.imported == total))
         checks.append(("corrupt file reported, not recorded", len(r.errors) == 1))
+        saved = store.backup(conn, tmp / "backup")
+        again = store.backup(conn, tmp / "backup")
+        with gzip.open(saved) as f:
+            (tmp / "restored.sqlite").write_bytes(f.read())
+        back = store.connect(tmp / "restored.sqlite")
+        checks.append(("one backup a day, and it can be restored", again is None and [p.name for p in (tmp / "backup").iterdir()] == [saved.name]
+                       and back.execute("SELECT COUNT(*) FROM prices").fetchone()[0] == conn.execute("SELECT COUNT(*) FROM prices").fetchone()[0]
+                       and not list(tmp.glob("*.copy"))))
         r = sync.import_folder(conn, share)
         checks.append(("re-import adds nothing, retries the corrupt file",
                        r.imported == 0 and r.new_files == 1 and len(r.errors) == 1))

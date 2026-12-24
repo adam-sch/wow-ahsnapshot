@@ -7,6 +7,7 @@ import contextlib
 import csv
 import os
 import socket
+import sqlite3
 import sys
 import time
 from datetime import datetime, timedelta
@@ -130,7 +131,11 @@ def _import(args, conn):
         for err in r.errors:
             print(f"  could not read {err} (will retry next import)")
     for path in paths:
-        r = store.import_file(conn, path)
+        try:
+            r = store.import_file(conn, path)
+        except (OSError, ValueError) as exc:       # half written: the share and the feed go on
+            print(f"Warning: could not read {path} ({exc}); will retry next import.")
+            continue
         print(f"{path}\n  {r.snapshots_in_file} snapshots in file: {r.imported} new, "
               f"{r.skipped} already imported ({r.prices:,} price rows added)"
               + (f", {r.trades} new trades" if r.trades else ""))
@@ -143,6 +148,11 @@ def _import(args, conn):
     _import_hotfixes(conn)
     if folder:
         _export_plan(conn, folder)
+        try:
+            if saved := store.backup(conn, folder / "backup"):
+                print(f"Database saved to {saved}")
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            print(f"Warning: no backup of the database ({exc}); will retry next import.")
     total = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
     neutral = conn.execute("SELECT COUNT(*) FROM snapshots WHERE house_src = 'guess'").fetchone()[0]
     print(f"Database now holds {total} snapshots: {args.db}")
@@ -181,7 +191,12 @@ def _import_umbral(conn, client=None) -> None:
     if not specs:
         return
     try:
-        _report_fetch(umbral.fetch_latest(conn, client or umbral.Client(), specs))
+        client = client or umbral.Client()
+        results = umbral.fetch_latest(conn, client, specs)
+        _report_fetch(results)
+        for r in results:                          # its daily prices, once a day: yesterday is complete now
+            if r.house_id is not None and r.spec.faction == "alliance" and umbral.refresh_daily(conn, client, r.spec.region, r.house_id):
+                print("  daily prices brought up to date")
     except Exception as exc:  # network, API or anything else: the game data import goes on
         print(f"Warning: could not fetch Umbral Market prices ({exc}); will retry next import.")
 
@@ -340,16 +355,20 @@ def cmd_push(args, conn):
         print(f"{args.db}\n  {r.written} snapshots copied to {folder}, {r.already_there} were already there")
         return
     paths = _game_files(args)
-    if not paths:
-        sys.exit("Could not find AHSnapshot.lua on this PC. Log out or /reload once in game, or pass --file.")
+    if not paths:                                  # no error: the hourly import after it must still run
+        print("Could not find AHSnapshot.lua on this PC. Log out or /reload once in game, or pass --file.")
     for path in paths:
-        r = sync.push_file(path, folder)
+        try:
+            r = sync.push_file(path, folder)
+        except (OSError, ValueError) as exc:
+            print(f"Warning: could not read {path} ({exc}); will retry next time.")
+            continue
         print(f"{path}\n  {r.written} new snapshots copied to {folder}, {r.already_there} were already there")
         if r.outdated:
             print(f"  {r.outdated} not copied: {OUTDATED_NOTE}")
     for copied in auctionator.archive_local(folder, socket.gethostname().upper()):
         print(f"  Auctionator price history copied to {copied}")
-    print("All usable snapshots from this PC are in the shared folder; in game, '/ahs clear yes' "
+    print("The snapshots read from this PC are in the shared folder; in game, '/ahs clear yes' "
           "is safe whenever you want to shrink the game file.")
 
 

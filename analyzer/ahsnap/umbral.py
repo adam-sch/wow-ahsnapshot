@@ -500,6 +500,16 @@ def backfill_daily(conn: sqlite3.Connection, client: Client, region: str, house_
     return n
 
 
+def refresh_daily(conn: sqlite3.Connection, client: Client, region: str, house_id: int, now: float | None = None) -> bool:
+    """The daily history again on the first call of a UTC day, from 02:00 on, when the day before is complete."""
+    meta_key, day = f"umbral_history_day|{region}|{int(house_id)}", _day(int((now or time.time()) - 2 * 3600))
+    if _meta_get(conn, meta_key) == day:
+        return False
+    backfill_daily(conn, client, region, house_id)
+    _meta_set(conn, meta_key, day)
+    return True
+
+
 def liquid_items(conn: sqlite3.Connection, region: str, house_id: int, limit: int) -> list[str]:
     """The `limit` plain stackable items with the most auctions in a house's newest stored scan.
     Stackable means more units listed than auctions."""
