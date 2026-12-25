@@ -57,6 +57,8 @@ def main() -> int:
           days=lambda d: 2400 if date(2026, 12, 7) <= d <= date(2026, 12, 12) else 1700)
 
     print("evening jumps")
+    check(not any(o.kind == "evening" for o in opps.build(conn, at(22, 10, 10)).opps), "trades for the evening are not offered: they lost gold")
+    opps.EVENINGS = True                                         # but still work
     board = opps.build(conn, at(22, 10, 10))
     by = {o.key: o for o in board.opps}
     o = by.get("100")
@@ -246,7 +248,7 @@ def main() -> int:
     conn.commit()
     for name in ("opps", "plan"):
         out = subprocess.run(ahs + [name, "--db", str(tmp / "g.sqlite"), "--at", "2026-12-22 10:10", "--out", str(tmp / "o.txt")], capture_output=True, text=True)
-        check(out.returncode == 0 and "Moonberry" in out.stdout and (tmp / "o.txt").read_text(encoding="utf-8").strip() == out.stdout.strip(), f"ahs.py {name}")
+        check(out.returncode == 0 and "Auction house, Tue 2026-12-22 10:10" in out.stdout and (tmp / "o.txt").read_text(encoding="utf-8").strip() == out.stdout.strip(), f"ahs.py {name}")
     out = subprocess.run(ahs + ["opps", "--db", str(tmp / "empty.sqlite")], capture_output=True, text=True)
     check(out.returncode != 0 and "fetch --history" in out.stderr, "no Umbral prices: says how to get them")
     tr.commit()

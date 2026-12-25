@@ -12,7 +12,7 @@ changes nothing: one Christmas cannot tell its effect from the week's own trend.
 that lies wholly inside the period would have nothing left; equal weights cancel out there, as they should.
 
 Weighed: "buy at" and "sell at" (guide.prices), best hours and weekdays (rhythm), the weekday bars of the dashboard.
-Not weighed, because they take medians, maxima or counts: flow, the 7-day high and night peaks, price confidence, evening trades,
+Not weighed, because they take medians, maxima or counts: flow, the highs of the last days, price confidence, evening trades,
 deals. Not cured by a weight: the ratings in chance.py, fitted on 2026-12-15 to 12-23. Fit them again on ordinary weeks."""
 
 from __future__ import annotations

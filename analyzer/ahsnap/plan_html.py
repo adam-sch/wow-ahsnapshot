@@ -46,7 +46,8 @@ def page_data(conn: sqlite3.Connection, board: Board, extras: dict | None = None
             "periods": [[p.name, f"{p.first}", f"{p.last}", p.weight] for p in periods.PERIODS],
             "hotfixes": [{k: n[k] for k in ("day", "line", "named")} for n in sorted(hotfixes.touching(
                 conn, [i["name"] for i in order], board.at.date()), key=lambda n: (n["day"], n["named"]), reverse=True)[:12]],
-            "guide": [[g.name, g.buy if g.buy < g.sell else 0, g.sell, g.high, g.sure, g.now, round(g.flow), g.high_at, g.tue, g.tue_at, g.sat, g.sat_at, *_rated(g)]
+            "guideDays": guide.day_letters(board.at),
+            "guide": [[g.name, g.buy if g.buy < g.sell else 0, g.sell, g.high, g.sure, g.now, round(g.flow), g.high_at, g.week, *_rated(g)]
                       for g in sorted(board.guide, key=lambda g: -g.flow * g.sell)],
             "items": order, "holdings": _holdings(board), "trades": _trades(conn, at), "credit": umbral.CREDIT,
             "commands": [], "pcs": []} | (extras or {})

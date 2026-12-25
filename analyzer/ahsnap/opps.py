@@ -38,6 +38,9 @@ LEAVING_HOUR = 22                  # from then on, a listing should last the nig
 
 LAYER_FLOW = 2                     # units an hour: slower things did not sell again in time
 
+# Buying in the morning for the evening is not offered since 2026-12-25: replayed over 12-18 to 12-24 with all fees, 4 of 10
+# such trades won and they lost 40 g together, 38 of it on the last three days. Try them again on days after the holidays.
+EVENINGS = False
 EVENING_DAYS, EVENING_SEEN = 5, 4  # days looked at, and needed
 EVENING_SHARE = 0.66               # of them on which the evening paid more than the fees
 EVENING_BEAT = 1.10                # evening price after the cut against the morning's
@@ -315,7 +318,7 @@ def build(conn: sqlite3.Connection, at: datetime | None = None, remember: bool =
             continue
         if spot := layer(item, at_ts):
             board.layers.append(spot)
-        if opp := evening(item, ledger.vendor_price(conn, item.key), at):
+        if EVENINGS and (opp := evening(item, ledger.vendor_price(conn, item.key), at)):
             board.opps.append(opp)
     for ev in EVENTS:
         for name in ev.items:
@@ -335,7 +338,7 @@ def _bought_for(conn: sqlite3.Connection, key: str, opps: list[Opp], at: datetim
     name = guide.name_of(conn, key)
     later = [o for ev in EVENTS if name in ev.items and (o := event(conn, ev, name, at, held=True))]
     day = later or [o for o in opps if o.key == key]
-    if at.hour >= BUY_HOURS.stop and not any(o.kind == "event" for o in day):     # the evening of today, not tomorrow's
+    if EVENINGS and at.hour >= BUY_HOURS.stop and not any(o.kind == "event" for o in day):     # the evening of today, not tomorrow's
         noon = at.replace(hour=BUY_HOURS.stop - 1, minute=30, second=0, microsecond=0)
         day, item = [], guide.prices(conn, key, noon)
         if item:
@@ -364,7 +367,11 @@ def render(board: Board) -> str:
             out.append(f"  {o.want} {o.name}  at {g(o.limit)} or less, now {g(o.now)}; buy {_when(o.buy_from, at_ts)}, "
                        f"sell {_when(o.list_from, at_ts)} at {g(o.sell)}, up to {g(o.brings)}; {o.why}")
     if board.stock:
+        known = [h for h in board.stock if h.cost and h.now]
         out += ["", "YOUR STOCK"]
+        if known:
+            tied = sum(h.held * h.cost for h in known)
+            out[-1] += f": {g(tied)} tied up, {g(sum(h.held * (h.now * (1 - CUT) - h.cost) for h in known))} if all sold at the cheapest price now"
         for h in board.stock:
             paid = f", paid {g(h.cost)}" if h.cost else ""
             out.append(f"  {h.held} {h.name}{f' ({h.listed} listed)' if h.listed else ''}{paid}, now {g(h.now)}: "
@@ -439,9 +446,10 @@ def game_file(board: Board, known=(), scans=()) -> bytes:
     for i in board.guide:
         if i.key.isdigit():      # a dip above the selling price is no price to buy at
             rows["guide"].append(f"[{i.key}] = {{ {i.buy if i.buy < i.sell else 0}, {i.sell}, {i.high}, {i.sure}, {i.flow:.1f}, "
-                                 f"{i.high_at}, {i.tue}, {i.tue_at}, {i.sat}, {i.sat_at}, {i.day}, {i.start}"
+                                 f"{i.high_at}, 0, 0, 0, 0, {i.day}, {i.start}"
                                  + (f", {i.won:.2f}, " + ", ".join(map(str, i.peaks)) if i.peaks else ", nil" * 6 if i.day else "")
-                                 + (f", {i.stock}, {i.low}" if i.day else "") + " },")
+                                 + (f", {i.stock}, {i.low}" if i.day else "")
+                                 + (f", week = {{ {', '.join(map(str, i.week))} }}" if any(i.week) else "") + " },")
     for s in [] if board.stale else board.layers:                # from old prices, nothing to buy
         if s.key.isdigit():
             rows["layers"].append(f"[{s.key}] = {{ {s.usual}, {s.units} }},")
@@ -459,6 +467,7 @@ def game_file(board: Board, known=(), scans=()) -> bytes:
                 fields.append("slow = true")
             rows["own"].append(f"[{h.key}] = {{ {', '.join(fields)} }},")
     lines = ["-- Written by ahs.py; do not edit. Prices in copper per unit.", "AHSnapshotPlanData = {",
+             f'days = "{guide.day_letters(board.at)}",',
              f"made = {int(board.at.timestamp())}," + (f" prices = {int(board.through.timestamp())}," if board.through else "")]
     for name, body in rows.items():
         lines += [f"{name} = {{", *body, "},"]

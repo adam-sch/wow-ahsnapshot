@@ -1,7 +1,11 @@
 """Usual prices for the addon's tooltips: what an item often dips to ("buy at"), what a listing usually gets
-("sell at"), and three plain facts: the highest price of the last 7 days, and the peaks of the last Tuesday
-and Saturday nights, each with its time. For the player's own auction house, worked out again at every import
-from the feed's hours and the player's own scans.
+("sell at"), and the highest price of each of the last seven days. For the player's own auction house, worked out
+again at every import from the feed's hours and the player's own scans.
+
+The seven days replace the peaks of Tuesday and Saturday nights: over 12-14 to 12-24, only 3 to 5% of 710 items had
+the high of their week on such a night, no more than on any other. What did hold on later days (7,902 cases, 708 items,
+12-21 to 12-23) is how many of the seven days were at least 10% dearer than now: with 5 to 7 of them the price rose
+10% within a day in 63% of cases, with 2 to 4 in 39%, with 0 or 1 in 18%.
 
 The settings of buy and sell were chosen on 2026-12-14 to 12-21, judged only on later days than the ones a
 price was made from. In that test a dip to "buy at" came within 48 hours for 79% of items, and a listing at
@@ -33,14 +37,15 @@ BUY_Q, SELL_Q = 0.25, 0.70
 MIN_HOURS = 24                     # with a price; 48 were no better in the test
 MOVED_UP, MOVED_DOWN = 1.5, 0.67   # now over this times "sell at" or under this times "buy at": the price has moved
 # peaks
-HISTORY_D = 14                     # days of scans anything here looks at; the nights' peaks use all of them
+HISTORY_D = 14                     # days of scans anything here looks at
 HIGH_D = 7
+DEARER = 1.10                      # times the price now: a day that high was a better one to sell on
 HELD_S = 110 * 60                  # a price counts when the scans of the next two hours or so still had it
 GAP_S = 75 * 60                    # with no more than this between them
 FREAK = 5                          # times the usual cheapest price: somebody's dream, not a price
 SHELF = 0.2                        # a scan with less than this share of the usual units on sale does not count
 FEED_LAG_S = 25 * 60               # a scan the feed labels 14:00 was taken between about 14:15 and 14:35
-NIGHT = range(17, 24)              # Pacific
+OPENS_H = 9                        # Pacific: a day's high is one between 09:00 and midnight, when the player lists
 RATE_MAX_AGE = 2 * 3600            # points are labelled by the hour: up to about an hour and a half old in truth
 # what you hold
 MIN_GAIN = 0.05                    # least profit, as a share of what it cost, to call a price good enough
@@ -68,10 +73,7 @@ class Guide:
     sell: int = 0
     high: int = 0                  # highest price of the last 7 days, and when (unix seconds)
     high_at: int = 0
-    tue: int = 0                   # highest on a Tuesday night of the last two weeks, and when
-    tue_at: int = 0
-    sat: int = 0
-    sat_at: int = 0
+    week: list = field(default_factory=list)       # the highest price of each of the last 7 finished days, oldest first; 0 = not known
     sure: int = 0                  # 3 high, 2 medium, 1 low, 0 not shown
     now: int | None = None         # latest cheapest listing
     mid: float | None = None       # median market value of the last 3 whole days
@@ -267,9 +269,31 @@ def peak(seen: list[tuple[int, int]], wanted=lambda t: True) -> tuple[int, int]:
     return best
 
 
-def night(weekday: int):
-    """Is a local time on the evening of that weekday (0 = Monday), 17:00 to midnight?"""
-    return lambda t: t.weekday() == weekday and t.hour in NIGHT
+def daily_highs(seen: list[tuple[int, int]], at: datetime) -> list[int]:
+    """The highest price, held for about two hours, of each of the last 7 finished days, oldest first; 0 where none is known."""
+    today, by_day = at.astimezone(PLAN_TZ).date(), defaultdict(list)
+    for ts, low in seen:
+        t = datetime.fromtimestamp(ts, PLAN_TZ)
+        if t.hour >= OPENS_H:
+            by_day[t.date()].append((ts, low))
+        elif t.hour < 3:                               # whether the last evening price held
+            by_day[t.date() - timedelta(days=1)].append((ts, low))
+    out = []
+    for n in range(HIGH_D, 0, -1):
+        day = today - timedelta(days=n)
+        out.append(peak(by_day[day], lambda t: t.date() == day)[0])
+    return out
+
+
+def day_letters(at: datetime) -> str:
+    """The first letters of the days of daily_highs()."""
+    today = at.astimezone(PLAN_TZ).date()
+    return "".join("MTWTFSS"[(today - timedelta(days=n)).weekday()] for n in range(HIGH_D, 0, -1))
+
+
+def dearer(g: Guide) -> tuple[int, int]:
+    """On how many of the last 7 days the price got at least DEARER times the latest one, and how many are known."""
+    return sum(x >= DEARER * g.now for x in g.week if g.now), sum(x > 0 for x in g.week)
 
 
 def chances(g: Guide, at_ts: int) -> None:
@@ -321,8 +345,7 @@ def prices(conn: sqlite3.Connection, key: str, at: datetime, all_pts: list[Point
     g.mid = statistics.median(last) if len(last) >= 2 else None
     seen = readings(conn, key, at_ts)
     g.high, g.high_at = peak([r for r in seen if r[0] > at_ts - HIGH_D * 86400])
-    g.tue, g.tue_at = peak(seen, night(1))
-    g.sat, g.sat_at = peak(seen, night(5))
+    g.week = daily_highs(seen, at)
     return g
 
 

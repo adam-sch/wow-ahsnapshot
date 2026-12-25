@@ -84,7 +84,7 @@ def main() -> int:
     early = guide.prices(conn, "106", datetime(2026, 12, 19, 21, 40, tzinfo=TZ))
     check(early.buy == early.sell == 12300, "nothing later than the time asked for is used")
 
-    print("the high and the night peaks")
+    print("the high and the last seven days")
     lag = guide.FEED_LAG_S
     ts = lambda d, h: int(datetime(2026, 12, d, h, tzinfo=TZ).timestamp())      # noqa: E731
     odd = {(14, 9): 30000, (14, 10): 30000, (14, 11): 31000, (15, 12): 25000, (15, 13): 24000, (15, 14): 24000, (16, 20): 45000,
@@ -93,17 +93,18 @@ def main() -> int:
     w.add("107", lambda t: odd.get((t.day, t.hour), 10000))
     g7 = guide.prices(conn, "107", AT)
     check((g7.high, g7.high_at) == (30000, ts(14, 9) + lag), "the highest price of the last 7 days, and when; no freak price")
-    check((g7.tue, g7.tue_at) == (17000, ts(15, 18) + lag), "Tuesday night: 17:00 to midnight, whatever the noon was")
-    check((g7.sat, g7.sat_at) == (15000, ts(19, 21) + lag), "Saturday night: what held for two hours, not one high scan")
+    check(g7.week == [10000, 30000, 24000, 10000, 10000, 10000, 15000] and guide.day_letters(AT) == "SMTWTFS",
+          "the high of each finished day, 09:00 to midnight: not one high scan, nothing of the night, nothing of today")
+    check(guide.dearer(g7) == (3, 7), "three of them at least 10% over the price now")
     late = guide.prices(conn, "107", AT + timedelta(days=1))
-    check(late.high == 24000 and late.tue == 17000, "a week later the high is gone, the nights of two weeks stay")
+    check(late.high == 24000 and late.week[:2] == [30000, 24000] and len(late.week) == 7, "a day later the high is gone, and the days move on by one")
     seen = [(0, 100), (900, 95), (3600, 90), (7200, 90), (3600 * 5, 500), (3600 * 5 + 900, 500), (3600 * 6, 80), (3600 * 7, 80)]
     check(guide.peak(seen) == (90, 0) and guide.peak([(0, 100), (3600 * 3, 100)]) == (0, 0) and guide.peak([]) == (0, 0),
           "two scans 15 minutes apart, or with a gap between them, do not count")
     conn.execute("UPDATE ext_prices SET qty = 10 WHERE key = '107' AND minp IN (30000, 31000, 25000, 24000)")
     check(guide.prices(conn, "107", AT).high == 17000, "nor does one with hardly any on sale")
     w.add("112", lambda t: 10000, present=lambda s: datetime.fromtimestamp(s, TZ).weekday() != 5)
-    check(guide.prices(conn, "112", AT).sat == 0, "no scan on a Saturday night: no peak")
+    check(guide.prices(conn, "112", AT).week[-1] == 0, "no scan on a day: a gap")
 
     print("how sure")
     good = dict(name="Moonberry", quality=1, sold=300, rate=0.6, avg_sale=10000)

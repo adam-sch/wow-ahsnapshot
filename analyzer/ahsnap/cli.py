@@ -398,17 +398,15 @@ def _page_extras(folder: Path | None) -> dict:
     return extras
 
 
-def _peak(price: int, ts: int) -> str:
-    return f"{market.g(price)} {datetime.fromtimestamp(ts, market.PLAN_TZ):%d %b %H:%M}" if price else "-"
-
-
 def cmd_guide(args, conn):
     rows = guide.build(conn)
     if args.item:
         rows = [g for g in rows if args.item.lower() in g.name.lower() or args.item == g.key]
-    print(f"{'':<34}{'buy at':>9}{'sell at':>9}{'7-day high':>12}  {'Tuesday night':<22}{'Saturday night':<22}sure")
+    print(f"{'':<34}{'buy at':>9}{'sell at':>9}{'7-day high':>12}{'days 10% dearer':>17}  the last 7 days' highs, oldest first")
     for g in sorted(rows, key=lambda g: (-g.sure, g.name)):
-        print(f"{g.name[:33]:<34}{market.g(g.buy):>9}{market.g(g.sell):>9}{market.g(g.high or None):>12}  {_peak(g.tue, g.tue_at):<22}{_peak(g.sat, g.sat_at):<22}{guide.WORDS[g.sure]}")
+        n, known = guide.dearer(g)
+        print(f"{g.name[:33]:<34}{market.g(g.buy):>9}{market.g(g.sell):>9}{market.g(g.high or None):>12}{f'{n} of {known}' if known else '-':>17}  "
+              f"{' '.join(market.g(x or None) for x in g.week)}  ({guide.WORDS[g.sure]})")
     print(f"{len(rows)} items. {umbral.CREDIT}")
 
 
@@ -1073,7 +1071,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_opps)
 
     s = sub.add_parser("guide", parents=[common],
-                       help="the prices the addon shows on tooltips: buy at, sell at, highest in 7 days, Tuesday and Saturday night peaks")
+                       help="the prices the addon shows on tooltips: buy at, sell at, and the highest price of each of the last 7 days")
     s.add_argument("item", nargs="?", help="part of an item's name, or its ID (default: all of them)")
     s.set_defaults(func=cmd_guide)
 
