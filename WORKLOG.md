@@ -14,7 +14,7 @@ work can resume from any machine.
 - [x] Phone alert: a message over 200 characters no longer loses its end, the rest comes an hour later
 - [x] Remaining audits: dashboard and alerts as the player; dead code and game facts
 - [x] More data: record what becomes of the player's own posts (0.15.0, entry below)
-- [ ] When about 60 posts are settled (`ahs.py outcomes`): compare the sell chances with what sold, correct the formula if it is as gloomy as 32 earlier posts suggest
+- [ ] From about 60 settled posts per chance shown (`ahs.py outcomes`; the low ones come first, high ones take weeks): compare the sell chances with what sold, correct the formula if it is as gloomy as 32 earlier posts suggest
 - [ ] Waiting for the player: which outside source of data to add, if any (entry below)
 - [ ] After 12-26: three-day results of the high buys since 12-22
 - [ ] Waiting for the player, in the game: one Darkmoon deck from single cards (buy one Portals set, combine it, read the deposit, list the deck); what Smelt Dark Iron requires; "still up" against the Auctions tab, and the deposit against the Sell view; the date of January's Faire in the calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
@@ -28,7 +28,8 @@ work can resume from any machine.
 - **The question:** more data, without leaving the game running (it logs an idle player off).
 - **Prices are not what is missing.** They come every hour with the game closed, and the sell formula stops learning from them after about 3 days (error 0.551 after 3, 0.544 after 7). What really sells is missing: of 32 posts for 2 or 8 hours (without Blinding Powder) 24 sold out, where the formula expected about 14.
 - **0.15.0 records it** without any effort: `fates` in the game file, table `fates`, `ahs.py outcomes`. Every find of a scan is kept too.
-- **Bargains last minutes:** of 22 dumped stacks 1 was still there 15 minutes later, 6 of 41 showed up in an hourly price. Only a scan at the auctioneer finds them, about 1.5 in an hour.
+- **Counted a second way**, 40 posts since 12-21 with today's formula put on them: high 9 of 9 sold out (7 expected), medium 9 of 9 (5), low 11 of 22 (3), among them 6 of 12 low posts at or under the cheapest price. So "low" is too gloomy. Not corrected yet: few visits to the auctioneer, mixed durations, and some of these days made the formula.
+- **Bargains are short-lived, how short is open:** two counts disagree (1 of 22 dumped stacks still there 15 minutes later, or 19 of 60 by a wider rule; between 0.1 and 2.3 new ones in an hour). Stored scans hold too little to tell; the finds now kept will.
 - **Other auction houses** (US 113, 111, EU 110) move alike over a day (rank r 0.61 to 0.65 for the 100 most traded items), tell nothing in advance, and rebound differently, so they do not belong in the fit. They could serve as separate tests of the buy chance.
 - **Sources looked at, none added:** Blizzard's own web API (every listing, about hourly, free; needs the player's own login, an authenticator and accepted terms; data to be deleted after 30 days); Touchstone (a free daily file with estimated units sold per item, by one hobbyist); the public files of TradeSkillMaster (mostly what we have).
 - **Umbral Market's terms contradict each other:** the page for developers invites one request per house and hour, the general terms forbid automated bulk access without written permission. We stay at one house, one request an hour. Before any more: ask them.
