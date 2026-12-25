@@ -89,8 +89,8 @@
 -- whose auctions with a buyout all have quantity 1, number at most LISTING_MAX_AUCTIONS (6),
 -- and include at least one at LISTING_MIN_BUYOUT (50 silver) or more, so a key stays listed
 -- when a cheap auction appears next to dearer ones. Each auction is "buyout:band", buyout
--- in copper, cheapest first. band is the auction's time left (Enum.AuctionHouseTimeLeftBand):
--- 0 under 30 min, 1 30 min-2 h, 2 2-12 h, 3 over 12 h; empty when the client did not report
+-- in copper, cheapest first. band is the auction's time left as GetReplicateItemTimeLeft gives it:
+-- 1 under 30 min, 2 30 min-2 h, 3 2-12 h, 4 over 12 h (empty before 0.14.0); empty when the client did not report
 -- it. Bid-only auctions are left out, so a key's listing count equals the auctions field of
 -- its items entry. Example: listings = { ["13965"] = "1180000:2,1250000:3,1400000:" }
 --
@@ -134,7 +134,7 @@ local MAX_TRADES = 2000            -- own trades kept in the game file
 local KEEP_IMPORTED = 2            -- scans kept in the game file although the analyzer has them
 
 -- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
-local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3" }
+local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3", [4] = "4" }
 
 local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, prices = true, overview = true, welcome = true, maxSnapshots = 30 }
 local CRASH = 0.70               -- a market this far under a buy limit has broken: not called a buy

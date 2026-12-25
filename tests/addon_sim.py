@@ -279,12 +279,12 @@ def make_auctions(rng: random.Random, night: bool, gear_suffix_price: dict[int, 
                 buyout = 0  # bid-only auction (rare: live scans have a few dozen in 270,000)
             key = f"{item_id}:{suffixes[suffix]}" if suffixes else str(item_id)
             auctions.append(dict(itemID=item_id, name=name, quality=quality, count=count,
-                                 buyout=buyout, link=link, band=rng.randint(0, 3), key=key))
+                                 buyout=buyout, link=link, band=rng.randint(1, 4), key=key))
     for item_id, name, quality, sales in THIN_ITEMS:
         for count, buyout in sales:
             auctions.append(dict(itemID=item_id, name=name, quality=quality, count=count, buyout=buyout,
                                  link=f"|cffa335ee|Hitem:{item_id}::::::::60:::::::::|h[{name}]|h|r",
-                                 band=rng.randint(0, 3), key=str(item_id)))
+                                 band=rng.randint(1, 4), key=str(item_id)))
     # Blizzard glitch: an entry for an item that doesn't exist
     auctions.append(dict(itemID=999999, name="Ghost", quality=0, count=1, buyout=100, link=None,
                          band=3, key="999999"))
@@ -377,7 +377,7 @@ function SIM.buildAuctions(n, distinct, cachedFraction, seed)
     if math.random(2000) == 1 then unit = 99999990000 end            -- 9,999,999g troll listing
     local suffix = (id % 7 == 0) and (1000 + math.random(30)) or 0
     auctions[i] = { itemID = id, name = "Item " .. id, quality = 2, count = count,
-                    buyout = math.random(1000) == 1 and 0 or unit * count, band = math.random(0, 3),
+                    buyout = math.random(1000) == 1 and 0 or unit * count, band = math.random(1, 4),
                     link = "|cff1eff00|Hitem:" .. id .. "::::::" .. suffix .. ":0:60:::::::::|h[Item " .. id .. "]|h|r" }
     loaded[id] = (id % 100) < cachedFraction * 100
     SIM.baseNames[id] = "Item " .. id
@@ -1428,7 +1428,7 @@ def main() -> None:
     checks.append(("thin item listed with each buyout and time-left band, bid-only left out",
                    listings.get("13965", "").count(",") == 2
                    and [p.split(":")[0] for p in listings.get("13965", "").split(",")] == ["1180000", "1250000", "1400000"]
-                   and all(p.split(":")[1] in "0123" and p.split(":")[1] for p in listings.get("13965", ":").split(","))))
+                   and all(p.split(":")[1] in "1234" and p.split(":")[1] for p in listings.get("13965", ":").split(","))))
     checks.append(("item with exactly 6 auctions listed", listings.get("12793", "").count(",") == 5))
     checks.append(("item over the 6-auction limit not listed", "13340" not in listings))
     checks.append(("item with a stack among its auctions not listed", "14344" not in listings))
