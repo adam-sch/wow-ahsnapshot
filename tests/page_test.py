@@ -66,7 +66,7 @@ def main() -> int:
             if db is conn:
                 shown = re.sub(r"<script>.*?</script>", "", r.stdout, flags=re.S)
                 ok = (ok and "<path " in shown and "undefined" not in shown and "NaN" not in shown and 'data-l="Last 7 days"' in shown
-                      and 'data-l="Buy at"' in shown and ("Buy up to" in shown) == name.startswith("something"))
+                      and 'data-l="Often dips to"' in shown and ("Buy up to" in shown) == name.startswith("something"))
             print(f"  [{'ok' if ok else 'FAIL'}] page runs without errors: {name}" + ("" if ok else f" {errors[:2]}"))
             failures += not ok
     finally:

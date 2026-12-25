@@ -11,8 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import chance, guide, hotfixes, ledger, periods, rhythm, umbral
-from .market import CUT, HOUSE
-from .opps import MIN_GAIN, Board, Holding, Opp
+from .market import CUT, HOUSE, coin
+from .opps import MIN_GAIN, Board, Holding, Opp, worth
 
 HOURLY_DAYS = 8                    # a full week of hourly prices, however late in the day it is
 DAILY_DAYS = 45
@@ -67,11 +67,11 @@ def _stock(h: Holding, buying: bool) -> dict:
     own = {"held": h.held, "listed": h.listed, "cost": h.cost, "even": h.even}
     if buying:
         return own
-    small = h.action == "LIST" and h.units * h.price < MIN_GAIN          # not worth a card of its own
+    small = h.action == "LIST" and not worth(h)          # not worth a card of its own
     lists = h.action == "LIST" and not small
     gain = h.units * (h.price * (1 - CUT) - h.cost - h.lost) if lists and h.cost else None
     return own | {"action": "LIST" if lists else "HOLD", "now": h.now, "limit": None, "list": h.price if lists else h.target,
-                  "units": h.units, "hours": h.hours, "deposit": h.deposit, "gain": gain, "reason": h.why, "kind": "own", "listFrom": h.list_from}
+                  "units": h.units, "hours": h.hours, "deposit": h.deposit, "gain": gain, "reason": f"the price is up: {h.units} at {coin(h.price)} would sell, for little profit" if small else h.why, "kind": "own", "listFrom": h.list_from}
 
 
 def _rated(g: guide.Guide) -> list:
@@ -105,7 +105,7 @@ def _holdings(board: Board) -> list[dict]:
     for h in board.stock:
         out.append({"key": h.key, "units": h.held, "listed": h.listed, "cost": h.cost, "even": h.even, "low": h.now,
                     "days": h.held / (guide.OWN_SHARE[72] * flows[h.key] / 3) if flows.get(h.key) else None,
-                    "gain": (h.now * (1 - CUT) - h.cost - h.lost) * h.held if h.now and h.cost else None})
+                    "gain": (h.now * (1 - CUT) - h.cost) * h.held if h.now and h.cost else None})
     return out
 
 

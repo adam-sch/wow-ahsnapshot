@@ -53,6 +53,7 @@ def main() -> int:
     w.add("103", jump, name="Dear Listing", vendor=20000, qty=20000, n=200)
     w.add("104", jump, name="Thin Thing", qty=40, n=20)
     w.add("105", lambda t: 5000 if t >= at(22, 6) else jump(t), name="Broken", qty=20000, n=200)
+    w.add("107", lambda t: 13000 if t >= at(22, 11, 30) else 8500 if t >= at(22, 6) else 10000, name="Freak Hour", qty=20000, n=200)
     w.add("106", lambda t: 1600 if t.hour % 2 else 1700, name="Dense Grinding Stone", vendor=0, qty=90000, n=300,
           days=lambda d: 2400 if date(2026, 12, 7) <= d <= date(2026, 12, 12) else 1700)
 
@@ -100,7 +101,7 @@ def main() -> int:
     print("your stock")
     noon = int(at(22, 12).timestamp())
     store.import_trades(conn, [f"1|{int(at(22, 10, 30).timestamp())}|B|100|20|200000|", f"2|{noon - 90000}|B|101|30|240000|",
-                               f"3|{noon - 90000}|B|105|10|100000|"])
+                               f"3|{noon - 90000}|B|105|10|100000|", f"4|{noon - 90000}|B|107|10|80000|"])
 
     def stock(t: datetime) -> dict[str, opps.Holding]:
         return {h.key: h for h in opps.build(conn, t).stock}
@@ -108,13 +109,20 @@ def main() -> int:
     check(h["100"].action == "WAIT" and h["100"].target == 15000 and "list it from Tue" in h["100"].why, "bought for the evening: wait for 14:30")
     check(h["101"].action == "LIST" and h["101"].price == 9999 and h["101"].hours == 2, "at its usual selling price: list it, for 2 hours")
     check(h["105"].action == "WAIT" and h["105"].target == 14300 or h["105"].target >= int(10000 * 1.05 / 0.95), "under what it cost: wait")
+    check(h["107"].action == "WAIT" and "last hour only" in h["107"].why and "Freak Hour" not in str(opps.alerts(opps.build(conn, at(22, 12, 10)))),
+          "a price that is up for one hour only is no reason to list")
+    check(not opps.worth(opps.Holding("1", "x", 100, 0, 9400, price=10000, units=100)) and opps.worth(opps.Holding("1", "x", 100, 0, 9000, price=10000, units=100)),
+          "100 g of goods for 1 g of profit are not worth an alert")
     e14 = stock(at(22, 14, 40))["100"]
     check(e14.action == "LIST" and e14.price == 15000 and e14.hours == 8, "14:30: listed at the evening's price, for 8 hours")
     night = stock(at(22, 22, 10))
     check(night["101"].hours == 8, "late in the evening: 8 hours")
     check(night["100"].target < 15000, "the evening is over: its usual selling price counts again")
-    store.import_trades(conn, [f"4|{noon}|P|101|30|9999|1"])
-    check(stock(at(22, 12, 10))["101"].action == "UP", "all listed")
+    store.import_trades(conn, [f"5|{noon}|P|101|30|9999|1"])
+    up = stock(at(22, 12, 10))["101"]
+    check(up.action == "UP" and up.why == "all listed, at 99s 99c; the cheapest is 1g", f"all listed, with your price and the cheapest: {up.why}")
+    check(opps._up(conn, "101", noon + 60, 8000).endswith("; the cheapest is 80s, so it will hardly sell"), "far over the market: said")
+    check([market.coin(c) for c in (993, 24480, 123456, 1500099, -347200, 0, None)] == ["9s 93c", "2g 44s 80c", "12g 34s", "150g", "-34g 72s", "0c", "-"], "prices as the game writes them")
     check("101" in stock(at(22, 15)) and stock(at(22, 15))["101"].action == "LIST", "and to be listed again once that has run out")
     conn.execute("DELETE FROM trades")
     store.import_trades(conn, [f"1|{int(at(22, 10, 30).timestamp())}|B|100|{o.units}|{o.units * 10000}|"])
@@ -148,7 +156,7 @@ def main() -> int:
     old = opps.build(conn, at(23, 9, 40))
     check(old.stale and not old.buys() and "too old" in opps.render(old), "prices of last night: no buying")
     first = opps.new_alerts(conn, board)
-    check("BUY" in first and "Moonberry at 1.00g or less" in first and opps.new_alerts(conn, board) == "", "each thing is told once a day")
+    check("BUY" in first and "Moonberry at 1g or less" in first and opps.new_alerts(conn, board) == "", "each thing is told once a day")
     share = tmp / "pcs"
     (share / "dist").mkdir(parents=True)
     (share / "status").mkdir()

@@ -12,13 +12,21 @@ work can resume from any machine.
 - [x] Opportunities and obvious things we miss (results in the entry below)
 - [x] Time left of an auction: read correctly (1 to 4: under 30 min, 2 h, 12 h, longer); the addon keeps 4 from 0.14.0 on
 - [x] Phone alert: a message over 200 characters no longer loses its end, the rest comes an hour later
-- [ ] Remaining audits: dashboard and alerts as the player; dead code and game facts
+- [x] Remaining audits: dashboard and alerts as the player; dead code and game facts
+- [ ] More data: record what happens to the player's own posts (entry below)
 - [ ] After 12-26: three-day results of the high buys since 12-22
 - [ ] Waiting for the player, in the game: one Darkmoon deck from single cards (buy one Portals set, combine it, read the deposit, list the deck); what Smelt Dark Iron requires; "still up" against the Auctions tab, and the deposit against the Sell view; the date of January's Faire in the calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
 - [ ] Waiting for the player: a phone alert that fails to send counts as told; the cure is in the service that sends it
 - [ ] Waiting for the player: whether to drop random-suffix and neutral-house rows of the price feed (the database grows by over 100 MB a day; this cannot be undone)
 - [ ] When the deck trade is proven: show it in the overview, up to about January 9 (from the last two days of December's Faire to the week after, decks fell 33 to 41%; one Faire only, and hotfixes fell in those days too)
 - [ ] Mid-January, after two ordinary weeks: compare the holidays with the days around them, fit the ratings again, repeat the test of the seven days, try the evening trades again
+
+## 2026-12-25 (early morning): dashboard and alerts read as the player
+
+- **LIST alerts** need the target price in the last two hourly prices and use the lower one: the Illusion Dust alert of 12-24 would have said 38s 69c, not 45s. They need 5 g of goods and, when the cost is known, 2 g of profit.
+- **Prices** are written as in the game ("2g 44s 80c"). "Up" lines give the asked price next to the cheapest one now.
+- **Guide columns** are now "Often dips to" and "Usually sells at". "Best times" and the usual week are hidden until the January test.
+- **Ideas not built:** an alert when a listing ran out; a second LIST alert on the same day when the price is 20% higher; folding Watch, PCs, commands and hotfixes on a phone.
 
 ## 2026-12-25 (later that night): 0.14.1
 

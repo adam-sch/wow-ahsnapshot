@@ -28,11 +28,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from . import guide, hotfixes, ledger, umbral
-from .market import CUT, DAY_START_HOUR, HOUSE, PLAN_TZ, PLAYER_HOURS, STALE_AFTER, g
+from .market import CUT, DAY_START_HOUR, HOUSE, PLAN_TZ, PLAYER_HOURS, STALE_AFTER, coin
 
 TRADE_MAX = 150_0000               # copper in one trade
 MIN_UNIT = 300                     # copper: cheaper goods come by the thousand and block the bags and the mailbox
 MIN_GAIN = 5_0000                  # least gain of a trade worth the effort, after fees
+LIST_GAIN = 20000                  # 2 g: less profit from your stock is no reason to walk to the auction house
 EVENING_GAIN = 8_0000              # of an evening trade: in a replay they brought a third of what they promised
 LEAVING_HOUR = 22                  # from then on, a listing should last the night
 
@@ -249,7 +250,7 @@ def event(conn: sqlite3.Connection, ev: Event, name: str, at: datetime, held: bo
         return None
     return Opp("event", key, name, units, limit, int(level), gain, 8, _at(first, 9, 30), _at(last, 23, 59),
                _at(ev.opens - timedelta(days=2), 9, 30), _at(ev.closes - timedelta(days=1), 22),
-               f"for the {ev.name}, {ev.opens:%b} {ev.opens.day} to {ev.closes.day}, at December's prices", int(pts[-1].mkt) if pts else None)
+               f"for the {ev.name}, {ev.opens:%b} {ev.opens.day} to {ev.closes.day}, at December's prices; check its date in the game's calendar first", int(pts[-1].mkt) if pts else None)
 
 
 def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> Holding | None:
@@ -285,22 +286,40 @@ def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> H
     fee = ledger.deposit(vendor, h.hours)
     h.units = min(free, guide.list_units(guide.item_flow(conn, key, pts, at_ts), h.hours, fee, h.price * (1 - CUT) - (h.cost or 0) - h.lost))
     h.deposit = h.units * fee
+    before = pts[-2].minp if len(pts) > 1 and pts[-1].ts - pts[-2].ts < 3 * 3600 else 0     # one hour alone can be a freak
     if free <= 0:
-        h.action, h.why = "UP", "all listed"
+        h.action, h.why = "UP", _up(conn, key, at_ts, h.now)
     elif dear and h.now >= NEAR * h.target:
         h.why = "the deposit is too dear for this price"
     elif at.hour not in PLAYER_HOURS or at_ts - pts[-1].ts > STALE_AFTER + 1800:
         h.why = "no fresh price"
+    elif not slot and h.now >= NEAR * h.target > before:
+        h.why = "the price is up in the last hour only: look at it in the game"
     elif slot or h.now >= NEAR * h.target and h.now > (h.even or 0):
         h.action = "LIST"
+        if not slot:
+            h.price = min(h.price, before - 1)
         h.why = "in time for its event" if slot else "the price is up"
     elif h.list_from and at_ts < h.list_from:
         h.why = f"list it from {_local(h.list_from):%a %b} {_local(h.list_from).day} {_local(h.list_from):%H:%M}"
     else:
-        h.why = f"wait until the cheapest is {g(h.target)}"
+        h.why = f"wait until the cheapest is {coin(h.target)}"
         if h.slow:
-            h.why += f", or sell: it has been under that for days, and brings {g(free * h.now * (1 - CUT))} now"
+            h.why += f", or sell: it has been under that for days, and brings {coin(free * h.now * (1 - CUT))} now"
     return h
+
+
+def _up(conn: sqlite3.Connection, key: str, at_ts: int, now: int) -> str:
+    """What to say of goods that are all listed: the price asked last, and the cheapest one now."""
+    ask = conn.execute("SELECT amount FROM trades WHERE key = ? AND kind = 'P' AND ts <= ? ORDER BY ts DESC LIMIT 1", (key, at_ts)).fetchone()
+    if not ask or not ask[0]:
+        return "all listed"
+    return f"all listed, at {coin(ask[0])}; the cheapest is {coin(now)}" + (", so it will hardly sell" if ask[0] >= 1.2 * now else "")
+
+
+def worth(h: Holding) -> bool:
+    """Whether listing it is worth a card or an alert: 5 g of goods, and 2 g of profit where the cost is known."""
+    return h.units * h.price >= MIN_GAIN and (not h.cost or h.units * (h.price * (1 - CUT) - h.cost - h.lost) >= LIST_GAIN)
 
 
 def build(conn: sqlite3.Connection, at: datetime | None = None, remember: bool = False) -> Board:
@@ -358,24 +377,24 @@ def render(board: Board) -> str:
     buys = board.buys()
     out += ["", "BUY NOW (each is a test)" if buys else "Nothing to buy right now."]
     for o in buys:
-        out.append(f"  {o.want} {o.name}  at {g(o.limit)} or less, now {g(o.now)}  ({g(o.want * o.limit)} in all)")
-        out.append(f"       list {_when(o.list_from, at_ts)} at {g(o.sell)} for {o.hours} h, up to {g(o.brings)} to gain; {o.why}")
+        out.append(f"  {o.want} {o.name}  at {coin(o.limit)} or less, now {coin(o.now)}  ({coin(o.want * o.limit)} in all)")
+        out.append(f"       list {_when(o.list_from, at_ts)} at {coin(o.sell)} for {o.hours} h, up to {coin(o.brings)} to gain; {o.why}")
     later = [o for o in board.opps if o not in buys and o.brings >= MIN_GAIN]
     if later:
         out += ["", "WATCH"]
         for o in later:
-            out.append(f"  {o.want} {o.name}  at {g(o.limit)} or less, now {g(o.now)}; buy {_when(o.buy_from, at_ts)}, "
-                       f"sell {_when(o.list_from, at_ts)} at {g(o.sell)}, up to {g(o.brings)}; {o.why}")
+            out.append(f"  {o.want} {o.name}  at {coin(o.limit)} or less, now {coin(o.now)}; buy {_when(o.buy_from, at_ts)}, "
+                       f"sell {_when(o.list_from, at_ts)} at {coin(o.sell)}, up to {coin(o.brings)}; {o.why}")
     if board.stock:
         known = [h for h in board.stock if h.cost and h.now]
         out += ["", "YOUR STOCK"]
         if known:
             tied = sum(h.held * h.cost for h in known)
-            out[-1] += f": {g(tied)} tied up, {g(sum(h.held * (h.now * (1 - CUT) - h.cost) for h in known))} if all sold at the cheapest price now"
+            out[-1] += f": {coin(tied)} tied up, {coin(sum(h.held * (h.now * (1 - CUT) - h.cost) for h in known))} if all sold at the cheapest price now"
         for h in board.stock:
-            paid = f", paid {g(h.cost)}" if h.cost else ""
-            out.append(f"  {h.held} {h.name}{f' ({h.listed} listed)' if h.listed else ''}{paid}, now {g(h.now)}: "
-                       + (f"LIST {h.units} at {g(h.price)} for {h.hours} h, deposit {g(h.deposit)}" if h.action == "LIST" else h.why))
+            paid = f", paid {coin(h.cost)}" if h.cost else ""
+            out.append(f"  {h.held} {h.name}{f' ({h.listed} listed)' if h.listed else ''}{paid}, now {coin(h.now)}: "
+                       + (f"LIST {h.units} at {coin(h.price)} for {h.hours} h, deposit {coin(h.deposit)}" if h.action == "LIST" else h.why))
     out += ["", "Stacks dumped far under the market show up only in the game, after a scan."]
     if board.notes_old:
         out.append("The hotfix notes have not been read for over a day: look at them before buying (ahs.py hotfixes).")
@@ -393,11 +412,11 @@ def _when(ts: int, now: int) -> str:
 def alerts(board: Board) -> list[tuple[str, str]]:
     """(id, text) of what is worth a phone notice now."""
     at_ts = int(board.at.timestamp())
-    out = [(f"buy|{o.key}", f"BUY {o.want} {o.name} at {g(o.limit)} or less (now {g(o.now)}), list {_when(o.list_from, at_ts)} "
-            f"at {g(o.sell)} {o.hours}h, up to +{g(o.brings)}") for o in board.buys()]
+    out = [(f"buy|{o.key}", f"BUY {o.want} {o.name} at {coin(o.limit)} or less (now {coin(o.now)}), list {_when(o.list_from, at_ts)} "
+            f"at {coin(o.sell)} {o.hours}h, up to +{coin(o.brings)}") for o in board.buys()]
     if not board.stale:
-        out += [(f"list|{h.key}", f"LIST {h.units} {h.name} at {g(h.price)} {h.hours}h") for h in board.stock
-                if h.action == "LIST" and h.units * h.price >= MIN_GAIN]
+        out += [(f"list|{h.key}", f"LIST {h.units} {h.name} at {coin(h.price)} {h.hours}h") for h in board.stock
+                if h.action == "LIST" and worth(h)]
     return out
 
 
