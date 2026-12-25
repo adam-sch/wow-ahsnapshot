@@ -623,7 +623,7 @@ def outdated(conn: sqlite3.Connection, folder: Path, now: int | None = None) -> 
         return []
     row = conn.execute("SELECT value FROM meta WHERE key = 'addon_out'").fetchone()
     version, _, since = (row[0] if row else "").partition("|")
-    if version != newest:                          # seen for the first time
+    if version != newest or not since.isdigit():   # seen for the first time; the manifest's own time changes every hour
         since = now
         with conn:
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('addon_out', ?)", (f"{newest}|{now}",))
@@ -633,12 +633,13 @@ def outdated(conn: sqlite3.Connection, folder: Path, now: int | None = None) -> 
             last[pc.computer] = pc
     out = []
     for name, pc in sorted(last.items()):
-        has = pc.addon_version or "none"
-        if has == newest:
+        old = [v for v in (pc.addon_version or "").split(", ") if v != newest]        # one PC can have several game folders
+        if not old:
             continue
+        has = f"has addon {old[0]}, newest is {newest}" if old[0] else f"has no addon, newest is {newest}"
         if pc.last_run.timestamp() > since:
-            why = "updates are turned off" if "updates turned off" in pc.behind else "its update failed"
-            out.append((f"old|{name}", f"{name} still has addon {has}, newest is {newest}: {why}", True))
+            why = "updates are turned off" if "updates turned off" in pc.behind else "it did not install the update"
+            out.append((f"old|{name}", f"{name} {has}: {why}", True))
         elif now - since > SILENT_AFTER:
-            out.append((f"silent|{name}|{newest}", f"{name} still has addon {has}, newest is {newest}: type /reload there twice", False))
+            out.append((f"silent|{name}|{newest}", f"{name} {has}: type /reload there twice", False))
     return out

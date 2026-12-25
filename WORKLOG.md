@@ -12,8 +12,9 @@ work can resume from any machine.
 - [ ] In work: opportunities and obvious things we miss, with the newer data and the player's own trades
 - [ ] Build the first two, try them with real prices, have them reviewed, release
 - [ ] Build what the search finds, only if it holds on days it was not chosen on and passes the checklist in `docs/GAME-FACTS.md`
-- [ ] Time-left bands are stored one too high (1 to 4 instead of 0 to 3): correct in the addon and in old rows; only `deals.py` reads them
-- [ ] Phone alert: a message over 200 characters is cut, and one that fails to send counts as told
+- [ ] Time left of an auction: read correctly now (1 to 4: under 30 min, 2 h, 12 h, longer); the addon keeps 4 from 0.14.0 on
+- [x] Phone alert: a message over 200 characters no longer loses its end, the rest comes an hour later
+- [ ] Waiting for the player: a phone alert that fails to send counts as told; the cure is in the service that sends it
 - [ ] Remaining audits: dashboard and alerts as the player; dead code and game facts
 - [ ] After 12-26: three-day results of the high buys since 12-22
 - [ ] Waiting for the player: in the game, compare the overview's "still up" with the Auctions tab, and its deposit with the Sell view; the date of January's Faire in the game's calendar; whether they have Cooking; what one artisan Craftsman's Writ pays

@@ -322,8 +322,8 @@ def part3(tmp: Path) -> None:
         add_snapshot(conn, DAY0 - days_before * DAY, {"110": one(price)})
     conn.execute("UPDATE items SET vendor = 50 * 100 WHERE key = '106'")
     conn.execute("UPDATE items SET vendor = 1 * 10000 WHERE key = '103'")
-    rows = [(sids[i], "107", c, 0) for i, c in enumerate(cheap)] + [(sids[i], "107", d, 3) for i, d in enumerate(dear)]
-    rows.append((sids[n], "107", 20 * G, 3))
+    rows = [(sids[i], "107", c, 1) for i, c in enumerate(cheap)] + [(sids[i], "107", d, 4) for i, d in enumerate(dear)]
+    rows.append((sids[n], "107", 20 * G, 4))
     conn.executemany("INSERT INTO listings(snapshot_id, key, price, band) VALUES (?, ?, ?, ?)", rows)
     conn.commit()
 

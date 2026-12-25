@@ -3,6 +3,9 @@
 A day is marked by its date alone, so prices recorded long ago are marked as soon as a period is listed here, and
 nothing has to be stored with them. `python ahs.py periods` shows how far prices in each stood from the weeks around it.
 
+Its days are days on the player's clock (Pacific). Hourly prices are matched exactly. Daily prices have only a UTC date, which
+runs from 16:00 to 16:00 here: they go by that date, so the evening before a period counts with its first day.
+
 Each period has a weight: how much its days count where days are weighed against each other. All are 1 for now, which
 changes nothing: one Christmas cannot tell its effect from the week's own trend. To let one count less, set its weight
 (0.5 = half), run the tests, and compare the advice with and without it on days it has not seen. Never 0: a look-back
@@ -30,6 +33,10 @@ class Period:
     note: str = ""
     weight: float = 1.0            # over 0, at most 1
 
+    def __post_init__(self):
+        if self.first > self.last or not 0 < self.weight <= 1:
+            raise ValueError(f"periods.py, {self.name}: its last day must not be before its first, and its weight must be over 0 and at most 1")
+
 
 PERIODS = (
     Period("Launch", date(2026, 11, 4), date(2026, 11, 30), "out on November 4, 15:00 Pacific (Blizzard); everyone levels. Its end is a guess."),
@@ -48,7 +55,7 @@ MIN_DAYS = 4                       # with a price, on each side
 
 
 def on(day: date) -> list[Period]:
-    """The periods a day belongs to. The feed's daily prices are named by the UTC day, two thirds of which is the same day here."""
+    """The periods a day belongs to."""
     return [p for p in PERIODS if p.first <= day <= p.last]
 
 

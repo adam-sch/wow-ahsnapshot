@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS listings (
     snapshot_id TEXT NOT NULL REFERENCES snapshots(id),
     key         TEXT NOT NULL,
     price       INTEGER NOT NULL,    -- buyout in copper of one single-unit auction
-    band        INTEGER              -- time left: 0 <30m, 1 30m-2h, 2 2-12h, 3 >12h; NULL = unknown
+    band        INTEGER              -- time left: 1 <30m, 2 30m-2h, 3 2-12h, 4 >12h; NULL = unknown, before addon 0.14.0 also 4
 );
 CREATE INDEX IF NOT EXISTS listings_key ON listings(key, snapshot_id);
 CREATE TABLE IF NOT EXISTS meta (
@@ -491,7 +491,7 @@ def parse_listings(encoded) -> list[tuple[int, int | None]] | None:
     out = []
     for part in encoded.split(","):
         price, sep, band = part.partition(":")
-        if not sep or not (price.isascii() and price.isdigit()) or band not in ("", "0", "1", "2", "3"):
+        if not sep or not (price.isascii() and price.isdigit()) or band not in ("", "0", "1", "2", "3", "4"):
             return None
         if not 0 < int(price) < 2 ** 62:  # SQLite integers are 64-bit
             return None

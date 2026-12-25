@@ -171,8 +171,8 @@ class Settings:
     listings: bool = True                       # R8
     min_sold_early: int = 2                     # R8
     # R8: (time-left band, seconds): a listing in that band can't expire sooner than this.
-    # Bands: 0 under 30 min, 1 30 min-2 h, 2 2-12 h, 3 over 12 h.
-    expiry_gaps: tuple = ((1, 30 * 60), (2, 2 * 3600), (3, 12 * 3600))
+    # Bands: 1 under 30 min, 2 30 min-2 h, 3 2-12 h, 4 over 12 h (see store.py).
+    expiry_gaps: tuple = ((2, 30 * 60), (3, 2 * 3600), (4, 12 * 3600))
     thin_stale_seconds: int | None = 48 * 3600  # R10: thin items cheap in a good scan this recently are stale
     next_max: bool = True                       # R11: with 2 or fewer units, the max price is the next listing up
     thin_resale: float = 0.85                   # thin items' relist price is multiplied by this; 1 = off

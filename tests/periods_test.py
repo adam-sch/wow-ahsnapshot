@@ -27,7 +27,13 @@ def check(cond: bool, label: str) -> None:
 def main() -> int:
     P = periods.Period
     print("the list")
-    check(all(p.first <= p.last and 0 < p.weight <= 1 for p in periods.PERIODS), "every period ends after it begins, every weight is over 0 and at most 1")
+    def refused(**bad) -> bool:
+        try:
+            P(**{"name": "x", "first": date(2026, 1, 1), "last": date(2026, 1, 2), **bad})
+        except ValueError as exc:
+            return "x" in str(exc)
+        return False
+    check(refused(last=date(2025, 1, 1)) and refused(weight=0) and refused(weight=1.5) and not refused(), "a period that ends before it begins, or a weight of 0 or over 1, is refused")
     check(all(p.weight == 1 for p in periods.PERIODS), "all weights are 1: change this check together with the first weight that is tested")
     check([p.name for p in periods.on(date(2026, 12, 25))] == ["Winter Veil", "Christmas week"] and not periods.on(date(2026, 12, 5)), "Christmas is marked, December 5 is not")
     late = datetime(2026, 12, 27, 23, 30, tzinfo=market.PLAN_TZ).timestamp()
@@ -36,6 +42,9 @@ def main() -> int:
         week = P("week", date(2026, 12, 21), date(2026, 12, 27), weight=0.25)
         periods.PERIODS = (week, P("month", date(2026, 12, 1), date(2026, 12, 31), weight=0.5))
         check(periods.weight_at(late) == 0.25 and periods.weight_at(late + 3600) == 0.5 and periods.weight(date(2027, 1, 1)) == 1, "days change at midnight on the player's clock; the least weight counts")
+
+        first = datetime(2026, 12, 21, tzinfo=market.PLAN_TZ).timestamp()
+        check(periods.weight_at(first) == 0.25 and periods.weight_at(first - 60) == 0.5, "its first day begins at midnight too")
 
         print("what a weight does")
         last = date(2026, 12, 30)
@@ -52,6 +61,8 @@ def main() -> int:
                 conn.close()
             return g.buy
         plain = sell()
+        old = [(p.mkt, 0.5 ** ((now.timestamp() - p.ts) / 3600 / guide.HALF_LIFE_H)) for p in pts]      # as it was before there were periods
+        check(plain == guide._floor3(guide.quantile(old, guide.BUY_Q)) and kept and all(p.weight == 1 for p in kept), "with every weight at 1 the prices are those of the plain half-life")
         check(sell(P("week", week.first, week.last, weight=1.0)) == plain == 2000 and sell(P("week", week.first, week.last, weight=0.01)) == 1000, "1 changes nothing; a small weight lets the days before it speak")
         check(sell(P("all", date(2026, 1, 1), date(2027, 1, 1), weight=0.1)) == plain, "a look-back wholly inside a period gives the same as without")
 

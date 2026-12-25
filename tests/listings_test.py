@@ -202,7 +202,7 @@ def main() -> None:
 
         print("Listing strings:")
         check(store.parse_listings("5000:,6000:3") == [(5000, None), (6000, 3)], "parses prices and bands")
-        bad = ["", "5000", "5000:4", "-1:2", "0:1", "abc:1", "5000:1,", "5000:1:2", "²:1", None, 5000]
+        bad = ["", "5000", "5000:5", "-1:2", "0:1", "abc:1", "5000:1,", "5000:1:2", "²:1", None, 5000]
         check(all(store.parse_listings(x) is None for x in bad), "rejects malformed text")
 
     print("\nAll checks passed." if not failures else f"\n{failures} check(s) FAILED.")

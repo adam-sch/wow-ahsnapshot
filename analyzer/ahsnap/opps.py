@@ -46,6 +46,7 @@ EVENING_FLOOR = 0.75               # of the 3-day price: under it something has 
 BUY_HOURS = range(9, 14)
 RUSH = range(15, 23)
 
+ALERT_CHARS = 200                  # a phone message is cut after that
 EVENT_RETURN = 1.25                # least return at the last event's prices
 EVENT_BUY = (14, 3)                # days before it opens: first and last day to buy
 EVENT_LISTINGS = 10                # more listings of 2 hours than that are too much work
@@ -404,18 +405,25 @@ def hotfix_alert(conn: sqlite3.Connection, board: Board) -> list[tuple[str, str]
     return [(f"hotfix|{notes[0]['day']}|{len(notes)}", f"HOTFIX {notes[0]['day'][5:]}: {notes[0]['line'][:180]}{more}")]
 
 
+def _short(text: str) -> str:
+    return text if len(text) <= ALERT_CHARS - 15 else text[:ALERT_CHARS - 16].rstrip() + "…"
+
+
 def new_alerts(conn: sqlite3.Connection, board: Board, pcs: list[tuple[str, str, bool]] = ()) -> str:
     """The alerts not given yet this playing day, as one message ("" when there are none), and remember
     them, so an hourly check speaks up once per item and day. `pcs`: see sync.outdated()."""
     day = f"{board.at - timedelta(hours=DAY_START_HOUR):%Y-%m-%d}"
     told = [(i, text, day if daily else "once") for i, text, daily in pcs]            # first: a long message is cut at its end
     told += [(i, text, day) for i, text in hotfix_alert(conn, board) + alerts(board)]
-    fresh = [(i, text, mark) for i, text, mark in told
+    fresh = [(i, _short(text), mark) for i, text, mark in told
              if not conn.execute("SELECT 1 FROM meta WHERE key = ? AND value = ?", (f"plan_alert|{i}", mark)).fetchone()]
+    head = f"AH {board.at:%a %H:%M}"
+    while len("\n".join([head] + [text for _, text, _ in fresh])) > ALERT_CHARS:      # the rest comes an hour later
+        fresh.pop()
     with conn:
         conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                          [(f"plan_alert|{i}", mark) for i, _, mark in fresh])
-    return "\n".join([f"AH {board.at:%a %H:%M}"] + [text for _, text, _ in fresh]) if fresh else ""
+    return "\n".join([head] + [text for _, text, _ in fresh]) if fresh else ""
 
 
 def _plain(text: str) -> str:
