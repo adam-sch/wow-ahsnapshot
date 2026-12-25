@@ -499,9 +499,9 @@ def cmd_outcomes(args, conn):
            [[f"{datetime.fromtimestamp(p.ts):%m-%d %H:%M}", p.name or p.key, p.units, format_money(p.price), f"{p.hours}h",
              f"{p.chance}%" if p.chance is not None else "-", p.result, "-" if p.sold is None else p.sold] for p in rows[-args.limit:]])
     print()
-    _table(["chance shown", "posts settled", "sold out", "in part", "ran out", "not known", "foretold"],
-           [[*row[:-1], f"{row[-1]}%" if row[1] else "-"] for row in outcomes.by_band(rows)])
-    print("\nPosts of 2 and 8 hours, each once; the chance shown is for selling within 8 hours, put up again when it runs out. "
+    _table(["posts for", "chance shown", "posts settled", "sold out", "in part", "ran out", "not known", "foretold"],
+           [[f"{hours}h", *row[:-1], f"{row[-1]}%" if row[1] else "-"] for hours in (8, 2) for row in outcomes.by_band(rows, hours)])
+    print("\nThe chance shown is for selling within 8 hours, put up again when it runs out: judge it by the posts for 8 hours. "
           "Sales are seen sooner than posts that ran out: with many not known, the share looks too good. Opening the mailbox settles them. "
           "About 60 settled posts tell a rating's share to within 15 points, about 180 to within 10.")
 

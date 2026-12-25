@@ -106,12 +106,12 @@ def posts(conn: sqlite3.Connection, now: int) -> list[Post]:
     return out
 
 
-def by_band(rows: list[Post]) -> list[tuple[str, int, int, int, int, int, int]]:
+def by_band(rows: list[Post], hours: int = 8) -> list[tuple[str, int, int, int, int, int, int]]:
     """(chance shown, posts settled, sold out, sold in part, ran out, not known, the share foretold in percent), for posts of
-    2 and 8 hours: the chance is one for 8 hours. Many not known make the share look too good, as sales are seen sooner."""
+    that many hours. The chance is one for 8 hours, so posts of 2 hours sell less often than it says. Many not known make the share look too good, as sales are seen sooner."""
     out = []
     for word, low, high in BANDS:
-        band = [p for p in rows if p.chance is not None and low <= p.chance < high and p.hours <= 8]
+        band = [p for p in rows if p.chance is not None and low <= p.chance < high and p.hours == hours]
         done = [p for p in band if p.result in ("sold", "part", "expired")]
         count = [sum(p.result == r for p in band) for r in ("sold", "part", "expired", "not known")]
         out.append((word, len(done), *count, round(sum(p.chance for p in done) / len(done)) if done else 0))

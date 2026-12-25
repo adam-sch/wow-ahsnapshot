@@ -74,7 +74,9 @@ def main() -> int:
 
     rows = result([post(T, "7", 20, 500, 1, 80), seen, (T + HOUR, "G", "7", "", ""), post(T, "8", 5, 900, 1, 20), mail("E", end, 5, T + 9 * HOUR),
                    post(T, "9", 3, 900, 1, "")])
-    check(outcomes.by_band(rows) == [("high", 1, 1, 0, 0, 0, 80), ("medium", 0, 0, 0, 0, 0, 0), ("low", 1, 0, 0, 1, 0, 20)], "counted by the chance shown; unrated posts are not")
+    two_hours = outcomes.by_band(rows, 2)
+    check(two_hours == [("high", 1, 1, 0, 0, 0, 80), ("medium", 0, 0, 0, 0, 0, 0), ("low", 1, 0, 0, 1, 0, 20)], "counted by the chance shown; unrated posts are not")
+    check(all(row[1] == 0 for row in outcomes.by_band(rows)), "posts for 2 hours are kept apart from those for 8")
     print("FAILED" if failures else "All passed")
     return 1 if failures else 0
 

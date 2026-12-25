@@ -51,6 +51,7 @@ BUY_HOURS = range(9, 14)
 RUSH = range(15, 23)
 
 ALERT_CHARS = 200                  # a phone message is cut after that
+NOTICE_HOURS = range(8, 23)     # only something to buy or list is worth a push at night
 EVENT_RETURN = 1.25                # least return at the last event's prices
 EVENT_BUY = (14, 3)                # days before it opens: first and last day to buy
 EVENT_LISTINGS = 10                # more listings of 2 hours than that are too much work
@@ -439,8 +440,9 @@ def new_alerts(conn: sqlite3.Connection, board: Board, pcs: list[tuple[str, str,
     """The alerts not given yet this playing day, as one message ("" when there are none), and remember
     them, so an hourly check speaks up once per item and day. `pcs`: see sync.outdated()."""
     day = f"{board.at - timedelta(hours=DAY_START_HOUR):%Y-%m-%d}"
-    told = [(i, text, day if daily else "once") for i, text, daily in pcs]            # first: a long message is cut at its end
-    told += [(i, text, day) for i, text in hotfix_alert(conn, board) + alerts(board)]
+    told = [(i, text, day) for i, text in alerts(board)]                               # first: a long message is cut at its end
+    if board.at.hour in NOTICE_HOURS:
+        told += [(i, text, day) for i, text in hotfix_alert(conn, board)] + [(i, text, day if daily else "once") for i, text, daily in pcs]
     fresh = [(i, _short(text), mark) for i, text, mark in told
              if not conn.execute("SELECT 1 FROM meta WHERE key = ? AND value = ?", (f"plan_alert|{i}", mark)).fetchone()]
     head = f"AH {board.at:%a %H:%M}"

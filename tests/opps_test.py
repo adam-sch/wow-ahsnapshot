@@ -180,6 +180,13 @@ def main() -> int:
     many = [(f"x{n}", "PC " + "y" * 90, True) for n in range(3)]
     texts = [opps.new_alerts(conn, board, many) for _ in range(4)]
     check(all(len(x) <= 200 for x in texts) and [x.count("PC y") for x in texts] == [2, 1, 0, 0], "a message never exceeds what the phone gets; the rest comes with the next check")
+    conn.execute("DELETE FROM meta WHERE key LIKE 'plan_alert|%'")
+    both = opps.new_alerts(conn, board, many)
+    check("Moonberry" in both.split("\n")[1] and both.count("PC y") < 3, "what to buy or list goes first, notices wait")
+    conn.execute("DELETE FROM meta WHERE key LIKE 'plan_alert|%'")
+    evening, board.at = board.at, at(22, 23, 5)
+    check("PC y" not in opps.new_alerts(conn, board, many), "no notices late in the evening")
+    board.at = evening
     pc("ONE", "b", "0.2", "26T12:00")
     check(out(26) == [], "updated by one Windows user: the PC is up to date")
     empty = store.connect(tmp / "empty.sqlite")
