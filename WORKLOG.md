@@ -3,23 +3,34 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
-## Task list, in the order of work (2026-12-25, 00:55)
+## Task list, in the order of work (2026-12-25, night)
 
 - [x] Phone alert when a PC has an outdated addon
 - [x] Mark Christmas and other unusual days, weights at 1
-- [ ] In work: what a week of prices can tell, to replace the Tuesday and Saturday peaks (they assume those are the highest)
-- [ ] In work: overview panel and tooltip restyled: more room, easy at a glance, one style, small pictures of the week
-- [ ] In work: opportunities and obvious things we miss, with the newer data and the player's own trades
-- [ ] Build the first two, try them with real prices, have them reviewed, release
-- [ ] Build what the search finds, only if it holds on days it was not chosen on and passes the checklist in `docs/GAME-FACTS.md`
-- [ ] Time left of an auction: read correctly now (1 to 4: under 30 min, 2 h, 12 h, longer); the addon keeps 4 from 0.14.0 on
+- [x] What a week of prices can tell, in place of the Tuesday and Saturday peaks
+- [x] Overview panel and tooltip restyled, with the last seven days as bars
+- [x] Opportunities and obvious things we miss (results in the entry below)
+- [x] Time left of an auction: read correctly (1 to 4: under 30 min, 2 h, 12 h, longer); the addon keeps 4 from 0.14.0 on
 - [x] Phone alert: a message over 200 characters no longer loses its end, the rest comes an hour later
-- [ ] Waiting for the player: a phone alert that fails to send counts as told; the cure is in the service that sends it
 - [ ] Remaining audits: dashboard and alerts as the player; dead code and game facts
 - [ ] After 12-26: three-day results of the high buys since 12-22
-- [ ] Waiting for the player: in the game, compare the overview's "still up" with the Auctions tab, and its deposit with the Sell view; the date of January's Faire in the game's calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
+- [ ] Waiting for the player, in the game: one Darkmoon deck from single cards (buy one Portals set, combine it, read the deposit, list the deck); what Smelt Dark Iron requires; "still up" against the Auctions tab, and the deposit against the Sell view; the date of January's Faire in the calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
+- [ ] Waiting for the player: a phone alert that fails to send counts as told; the cure is in the service that sends it
 - [ ] Waiting for the player: whether to drop random-suffix and neutral-house rows of the price feed (the database grows by over 100 MB a day; this cannot be undone)
-- [ ] Mid-January: compare the holidays with the days around them, fit the ratings again
+- [ ] When the deck trade is proven: show it in the overview, up to about January 9 (decks fell about 25% after December's Faire)
+- [ ] Mid-January, after two ordinary weeks: compare the holidays with the days around them, fit the ratings again, repeat the test of the seven days, try the evening trades again
+
+## 2026-12-25 (night): the last seven days, a calmer overview, 0.14.0
+
+- **Tuesday and Saturday are gone.** Those nights were no dearer than others: 3 to 5% of 710 items had their high of the week there, where an even spread gives 4.2%. No weekday and no hour held for a single item (12-14 to 12-24).
+- **What does tell something:** on how many of the last seven days the item was 10% dearer than now. After 5 to 7 such days the price rose 10% within a day in 62% of cases, after 2 to 4 in 38%, after 0 or 1 in 18% (6,828 cases, the same order at each of ten starting times). One pre-Christmas week, so it is shown as what happened, not as a forecast, and the ratings do not use it. Panel, tooltip, dashboard and `ahs.py guide` show the seven days as bars. (`guide.daily_highs`, `guide.dearer`, `Guide.week`)
+- **Overview and tooltip** redrawn in the style of the game's own tooltips: one card on top, one line per item, the rest when the mouse is on it. It drops lines rather than growing off the screen.
+- **Evening trades are off** (`opps.EVENINGS`): ten replayed, four won, 40 g lost. The code stays for a test in January.
+- **"Medium" buys are called a coin flip:** 44% of 199 won, 0.3 g lost on average. High ones: 72% of 32, 7.7 g won.
+- **The player's own trades, 12-21 to 12-25:** 21 g ahead, 75 g without the Blinding Powder; farmed goods 89 g; 352 g in stock, which would bring 35 g less than it cost if all sold now.
+- **Sales counted twice:** a sale mail that moved up in the mailbox was recorded again. Fixed in the addon; four old doubles (about 3 to 4 g) are left in the database.
+- **Trades found:** Darkmoon decks from single cards (Portals: about 23 g of cards, a deck at 33 g, 5 to 8 g after the cut in each of the last 8 scans; Beasts: 141 g against 160 g, between 12 g lost and 31 g won). Dark Iron bars, about 6 g a batch of 8 ore (8 of 9 won). Neither is in the overview: both rest on game facts nobody has tried yet (`docs/GAME-FACTS.md`).
+- **Looked at and dropped:** a phone alert for high buys (they are gone within an hour), gear outside the guide, underpriced greens, the neutral house in either direction, smelting Thorium, raid goods for January, holding cards for the Faire.
 
 ## 2026-12-25 (01:00): Christmas is marked, and outdated PCs are named
 

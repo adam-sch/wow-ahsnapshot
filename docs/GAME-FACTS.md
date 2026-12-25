@@ -24,6 +24,7 @@ proven facts only; for anything else, try one unit first.
 | The addon can read your own auctions, sold ones too, and what the Sell and Buy views show | In the game's own window code, not seen working yet | the public copy of the game's interface files for this version. To do: compare "still up" with the Auctions tab once, and the deposit in the overview with the Sell view | 2026-12-23 |
 | A listing's price in that list is for one unit | Assumed | the code does not say; the addon takes whichever fits the posted price. To do: the same look at the Auctions tab | 2026-12-23 |
 | The Darkmoon Faire runs from 4 to 11 January 2027 in Elwynn | Reported | [a calendar read from the game files](https://kami-labs.fr/en/wow-forever/calendrier-wow-forever-janvier/), not from Blizzard. To do: look at the calendar in the game | 2026-12-22 |
+| Ace to Eight of one Darkmoon suit combine into the deck, anywhere and without a skill, and the deck can be listed | Not tried yet | decks are on sale in our own scans. To do: buy one Portals set, combine it, read the deck's deposit, list it | |
 | An artisan Craftsman's Writ pays up to 6 g, once each | Reported | the hotfix note of 2026-12-08; no amount seen yet. To do: hand in one | 2026-12-22 |
 
 ## Hotfixes that moved our items
