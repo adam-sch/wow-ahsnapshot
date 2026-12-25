@@ -42,7 +42,7 @@
 --   quick     = { [itemID] = { t, sell } },               -- dumped stacks bought, to be sold the same day
 --   panel     = { x, y },                                 -- where the overview was dragged to
 --   greeted   = { t, lines, rich },                       -- the last greetings, not to be repeated; 1,000 gold was seen
---   seenVersion = "0.14.0",                               -- its news was said
+--   seenVersion = "0.14.1",                               -- its news was said
 -- }
 -- PACKED (since 0.7.0): the table is stored as a few long strings, { "key=value;key=value;...", ... },
 -- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
@@ -108,8 +108,8 @@
 local ADDON_NAME = ...
 
 -- Said at login. The .toc has it too, but the game may still hold the .toc from before the update after a /reload.
-local VERSION = "0.14.0"
-local NEWS = "a new overview with the item at hand on top, and the last seven days as bars, there and on item tooltips."   -- said once
+local VERSION = "0.14.1"
+local NEWS = "more room between the parts of item tooltips."   -- said once
 
 local DB_VERSION         = 3
 local REPLICATE_COOLDOWN = 15 * 60 -- server allows one full scan per account per 15 minutes
@@ -1406,7 +1406,7 @@ function Look.NewChart(parent, wide, gap, high)
   return chart
 end
 
--- The bars in an item tooltip: room for them is three empty lines, over which they are laid.
+-- The bars in an item tooltip: room for them is five empty lines, over the middle of which they are laid.
 function Look.TooltipChart(tooltip, week, now)
   local name = tooltip.GetName and tooltip:GetName()
   if not (name and tooltip.NumLines) then return end
@@ -1422,10 +1422,9 @@ function Look.TooltipChart(tooltip, week, now)
   tooltip:AddLine(" ")
   local first = _G[name .. "TextLeft" .. tooltip:NumLines()]
   if not first then return end
-  tooltip:AddLine(" ")
-  tooltip:AddLine(" ")
+  for _ = 1, 4 do tooltip:AddLine(" ") end
   chart:ClearAllPoints()
-  chart:SetPoint("TOPLEFT", first, "TOPLEFT", 4, -1)
+  chart:SetPoint("TOPLEFT", first, "TOPLEFT", 4, -14)
   chart:Draw(week, now)
 end
 
@@ -1442,8 +1441,14 @@ local function AddLines(tooltip, itemID)
   local live = type(db.live) == "table" and type(db.live.going) == "table" and now - (tonumber(db.live.t) or 0) < 24 * 3600 and db.live
   local seen = live and OwnPrices() and live.going[itemID]
   local GREY = { 0.65, 0.65, 0.65 }
+  local gap = true                                               -- an empty line before the next row, if one comes
+  local function Space()
+    if gap then tooltip:AddLine(" ") end
+    gap = false
+  end
   local function Row(left, right, color)
     local c = color or { 1, 1, 1 }
+    Space()
     tooltip:AddDoubleLine(left, right, 0.8, 0.8, 0.8, c[1], c[2], c[3])
   end
   local function Rate(left, right, word, share, color)
@@ -1452,6 +1457,7 @@ local function AddLines(tooltip, itemID)
 
   local function Now()
     local moved = seen and (seen > guide[2] * 1.5 or guide[1] > 0 and seen < guide[1] * 0.67)
+    Space()
     tooltip:AddDoubleLine(live and "AH at " .. When(live.t) or "AH", seen and Coin(seen) .. (moved and ", far from usual" or "") or live and "none on sale" or "no scan today",
       1, 0.82, 0, 1, moved and 0.5 or 1, moved and 0.25 or 1)
   end
@@ -1527,10 +1533,11 @@ local function AddLines(tooltip, itemID)
 
   if guide then pcall(Now) end                                   -- each on its own: one damaged number must not hide the rest
   pcall(Paid)
+  gap = true
   pcall(Buy)
   pcall(Sell)
+  gap = true
   if guide then
-    tooltip:AddLine(" ")
     pcall(Usual)
     pcall(Moves)
     pcall(Days)
@@ -2301,6 +2308,7 @@ do
     if not self.itemID then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     if not pcall(GameTooltip.SetItemByID, GameTooltip, self.itemID) then return end
+    if self.tips and next(self.tips) then GameTooltip:AddLine(" ") end
     for i = 1, 5 do
       if self.tips and self.tips[i] then GameTooltip:AddLine(self.tips[i], 1, 0.82, 0) end
     end

@@ -754,6 +754,8 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     checks.append(("tooltip: the price now, what yours cost, the usual prices, the trade of a day and the last seven days",
                    re.fullmatch(r"AH at \S+ \| (\S+)", lines[0]) is not None and lines[1:] == ["Yours cost | 9s", "Sell from | 12s", "Usual | 10s to 12s",
                        "Moves a day | about 22,000", "Last 7 days | 2 of 6 days were 10% higher"]))
+    parts = ["" if x == " " else x.split(" | ")[0] for x in lua.globals().GameTooltip.lines.values()]
+    checks.append(("an empty line before each part, and room for the bars", parts[0] == "" and parts[2:] == ["Yours cost", "", "Sell from", "", "Usual", "Moves a day", "Last 7 days"] + [""] * 5))
     chart = lua.eval("(function() for _, f in ipairs(SIM.frames) do if f.bars and f.parent == GameTooltip then return f end end end)()")
     bars = [(b.h if b.visible else None) for b in chart.bars.values()]
     checks.append(("with a bar for each day, the highest full, a day without prices left out", chart.visible and bars == [23, 17, None, 19, 21, 26, 17]))

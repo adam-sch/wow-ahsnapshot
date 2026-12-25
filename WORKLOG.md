@@ -20,6 +20,10 @@ work can resume from any machine.
 - [ ] When the deck trade is proven: show it in the overview, up to about January 9 (from the last two days of December's Faire to the week after, decks fell 33 to 41%; one Faire only, and hotfixes fell in those days too)
 - [ ] Mid-January, after two ordinary weeks: compare the holidays with the days around them, fit the ratings again, repeat the test of the seven days, try the evening trades again
 
+## 2026-12-25 (later that night): 0.14.1
+
+- The player has 0.14.0 running: tooltip and bars look right in the real client. They asked for more room, so an empty line now stands before each part of the item tooltip, around the bars and before the overview's own advice at the end.
+
 ## 2026-12-25 (night): the last seven days, a calmer overview, 0.14.0
 
 - **Tuesday and Saturday are gone.** Those nights were no dearer than others: 3 to 5% of 710 items had their high of the week there, where an even spread gives 4.2%. No weekday and no hour held for a single item (12-14 to 12-24).
