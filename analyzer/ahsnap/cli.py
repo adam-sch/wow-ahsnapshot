@@ -148,6 +148,8 @@ def _import(args, conn):
     _import_hotfixes(conn)
     if folder:
         _export_plan(conn, folder)
+        with contextlib.suppress(OSError, ValueError):
+            sync.outdated(conn, folder)            # notes when a new version came out
         try:
             if saved := store.backup(conn, folder / "backup"):
                 print(f"Database saved to {saved}")
@@ -422,7 +424,12 @@ def cmd_opps(args, conn):
                  "and then python ahs.py fetch --history")
     board = opps.build(conn, at)
     if args.alert:
-        text = opps.new_alerts(conn, board)
+        folder = sync.sync_dir()
+        try:
+            pcs = sync.outdated(conn, folder) if folder and not sync.folder_problem(folder) else []
+        except (OSError, ValueError):              # the prices are still worth telling
+            pcs = []
+        text = opps.new_alerts(conn, board, pcs)
         if text:
             print(text)
         return

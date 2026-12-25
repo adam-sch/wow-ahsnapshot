@@ -608,3 +608,37 @@ def read_pc_status(folder: Path) -> StatusReport:
         uploading = {p.stem.partition("_")[0].upper() for p in raw.glob("*.lua")}
         report.no_status = sorted(uploading - reporting)
     return report
+
+
+SILENT_AFTER = 2 * 86400    # a PC not heard from for so long after a new version is named once
+
+
+def outdated(conn: sqlite3.Connection, folder: Path, now: int | None = None) -> list[tuple[str, str, bool]]:
+    """(id, text, repeat daily) of each PC with an old addon. One whose uploader ran after the new version came
+    out should have it: that is a failure. One that did not run since is only named after two days, once. What
+    counts is the PC's last run by any of its Windows users: they share the addon folder."""
+    now, report = now or int(time.time()), read_pc_status(folder)
+    newest = report.dist_version
+    if not newest:
+        return []
+    row = conn.execute("SELECT value FROM meta WHERE key = 'addon_out'").fetchone()
+    version, _, since = (row[0] if row else "").partition("|")
+    if version != newest:                          # seen for the first time
+        since = now
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('addon_out', ?)", (f"{newest}|{now}",))
+    since, last = int(since), {}
+    for pc in report.pcs:
+        if pc.last_run and (pc.computer not in last or pc.last_run > last[pc.computer].last_run):
+            last[pc.computer] = pc
+    out = []
+    for name, pc in sorted(last.items()):
+        has = pc.addon_version or "none"
+        if has == newest:
+            continue
+        if pc.last_run.timestamp() > since:
+            why = "updates are turned off" if "updates turned off" in pc.behind else "its update failed"
+            out.append((f"old|{name}", f"{name} still has addon {has}, newest is {newest}: {why}", True))
+        elif now - since > SILENT_AFTER:
+            out.append((f"silent|{name}|{newest}", f"{name} still has addon {has}, newest is {newest}: type /reload there twice", False))
+    return out

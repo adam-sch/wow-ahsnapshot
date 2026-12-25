@@ -404,16 +404,18 @@ def hotfix_alert(conn: sqlite3.Connection, board: Board) -> list[tuple[str, str]
     return [(f"hotfix|{notes[0]['day']}|{len(notes)}", f"HOTFIX {notes[0]['day'][5:]}: {notes[0]['line'][:180]}{more}")]
 
 
-def new_alerts(conn: sqlite3.Connection, board: Board) -> str:
+def new_alerts(conn: sqlite3.Connection, board: Board, pcs: list[tuple[str, str, bool]] = ()) -> str:
     """The alerts not given yet this playing day, as one message ("" when there are none), and remember
-    them, so an hourly check speaks up once per item and day."""
+    them, so an hourly check speaks up once per item and day. `pcs`: see sync.outdated()."""
     day = f"{board.at - timedelta(hours=DAY_START_HOUR):%Y-%m-%d}"
-    fresh = [(i, text) for i, text in hotfix_alert(conn, board) + alerts(board)
-             if not conn.execute("SELECT 1 FROM meta WHERE key = ? AND value = ?", (f"plan_alert|{i}", day)).fetchone()]
+    told = [(i, text, day if daily else "once") for i, text, daily in pcs]            # first: a long message is cut at its end
+    told += [(i, text, day) for i, text in hotfix_alert(conn, board) + alerts(board)]
+    fresh = [(i, text, mark) for i, text, mark in told
+             if not conn.execute("SELECT 1 FROM meta WHERE key = ? AND value = ?", (f"plan_alert|{i}", mark)).fetchone()]
     with conn:
         conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
-                         [(f"plan_alert|{i}", day) for i, _ in fresh])
-    return "\n".join([f"AH {board.at:%a %H:%M}"] + [text for _, text in fresh]) if fresh else ""
+                         [(f"plan_alert|{i}", mark) for i, _, mark in fresh])
+    return "\n".join([f"AH {board.at:%a %H:%M}"] + [text for _, text, _ in fresh]) if fresh else ""
 
 
 def _plain(text: str) -> str:

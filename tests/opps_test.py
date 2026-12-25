@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -147,6 +147,24 @@ def main() -> int:
     check(old.stale and not old.buys() and "too old" in opps.render(old), "prices of last night: no buying")
     first = opps.new_alerts(conn, board)
     check("BUY" in first and "Moonberry at 1.00g or less" in first and opps.new_alerts(conn, board) == "", "each thing is told once a day")
+    share = tmp / "pcs"
+    (share / "dist").mkdir(parents=True)
+    (share / "status").mkdir()
+    def pc(name, user, version, run):
+        (share / "status" / f"{name}_{user}.json").write_text(json.dumps({"computer": name, "user": user, "last_run": f"2026-12-{run}:00Z",
+                                                                          "addon": [{"version": version, "matches_dist": version == "0.2"}]}))
+    out = lambda day: sync.outdated(conn, share, int(datetime(2026, 12, day, 12, tzinfo=timezone.utc).timestamp()))  # noqa: E731
+    (share / "dist" / sync.MANIFEST).write_text(json.dumps({"addon": {"version": "0.2"}, "published": "2026-12-20T00:00:00Z"}))
+    pc("ONE", "a", "0.1", "20T10:00"), pc("ONE", "b", "0.1", "19T10:00"), pc("TWO", "a", "0.2", "20T10:00")
+    check(out(20) == [] and out(21) == [], "a PC that has not run since a new version is not outdated yet")
+    late = out(23)
+    check([(i, daily) for i, _, daily in late] == [("silent|ONE|0.2", False)] and "ONE still has addon 0.1, newest is 0.2" in opps.new_alerts(conn, board, late)
+          and opps.new_alerts(conn, board, late) == "", "after two days it is told, once")
+    pc("ONE", "b", "0.1", "23T10:00")
+    failed = out(23)
+    check([(i, daily) for i, _, daily in failed] == [("old|ONE", True)] and "its update failed" in failed[0][1], "one that ran and did not update is told every day")
+    pc("ONE", "b", "0.2", "23T11:00")
+    check(out(23) == [], "updated by one Windows user: the PC is up to date")
     empty = store.connect(tmp / "empty.sqlite")
     none = opps.build(empty, at(22, 12))
     check(not none.opps and none.stale and "Nothing to buy" in opps.render(none), "no data: says so")
