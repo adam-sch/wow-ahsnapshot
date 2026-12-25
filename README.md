@@ -179,6 +179,7 @@ python ahs.py opps --alert      # for an hourly check: only what became worth do
 python ahs.py opps --at "2026-12-22 10:00"
 python ahs.py guide [item]      # buy at, sell at, the 7-day high, Tuesday and Saturday night peaks, and how sure they are
 python ahs.py trades            # what you bought, posted and sold, the profit, and what you hold
+python ahs.py periods           # holidays and events, how far prices in them stood from the days around, and their weights
 python ahs.py gone "Blinding Powder"      # given away or used up: off your stock, its cost counts as a loss
 python ahs.py config --plan-export on   # every 'import' also writes <shared folder>/exports/plan.txt and plan.html
 ```
@@ -199,6 +200,8 @@ In a replay of four days (12-19 to 12-22) with 600 gold, the quick trades and ad
 - **Sell:** high (70% and up) sold 81% of the time, medium (40% and up) 53%, low 20%; without relisting, one 2-hour listing rated high sold 55%. On the unseen day it was 3 to 6 points too high, which has been corrected. Of 28 own posts, high sold out in 7 of 11, medium in 5 of 7 and low in 5 of 10: low is too gloomy for a listing at the front. It looks at the peaks and the sales of the last three days, the price against the market, the stock and the hour.
 
 **Outdated PCs:** `plan --alert` also names a PC whose uploader ran but did not install the newest addon, once a day while it lasts, and once a PC that has not run since a new version came out two days ago. `ahs.py status` shows all of them at any time.
+
+**Unusual days:** `analyzer/ahsnap/periods.py` lists holidays, launches and events with a weight each: how much their days count in "buy at", "sell at", best hours and weekdays. All weights are 1, so they change nothing yet. A period is found by its dates, so older prices are marked too. `ahs.py periods` compares each with the days around it; it is a fair comparison once there are days on both sides.
 
 **Backup:** with a shared folder set, the first `import` of each day saves the database there as `backup/ahsnapshot-<weekday>.sqlite.gz`, so there are seven. To restore one, stop whatever uses the database and unpack it over `analyzer/ahsnapshot.sqlite`.
 
@@ -333,6 +336,8 @@ Use `--sync-only` or `--local-only` to limit it to one source, and `--from <fold
 `tests/opps_test.py` builds hourly and daily prices with a known evening jump, a past Faire and items that only look good, and checks what is offered, when and how much, the advice on stock, recorded trades, alerts, the file for the addon, the dashboard and the commands.
 
 `tests/guide_test.py` checks the usual prices, the 7-day high and the night peaks, how price confidence is set and kept, what is left out, and the file the addon reads.
+
+`tests/periods_test.py` checks the unusual days: what they mark, that a weight of 1 changes nothing, and the comparison with the days around.
 
 `tests/chance_test.py` checks the buy and sell confidences, and that the addon works out the same numbers as the analyzer.
 

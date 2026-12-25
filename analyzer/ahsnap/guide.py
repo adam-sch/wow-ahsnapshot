@@ -24,7 +24,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from . import chance, hotfixes, ledger, umbral
+from . import chance, hotfixes, ledger, periods, umbral
 from .market import CUT, HOUSE, PLAN_TZ
 
 LOOK_H = 168                       # hours of prices behind buy and sell, the later ones counting more
@@ -312,7 +312,7 @@ def prices(conn: sqlite3.Connection, key: str, at: datetime, all_pts: list[Point
     pts = [p for p in all_pts if p.ts > at_ts - LOOK_H * 3600]
     if len(pts) < MIN_HOURS:
         return None
-    weight = {p.ts: 0.5 ** ((at_ts - p.ts) / 3600 / HALF_LIFE_H) for p in pts}
+    weight = {p.ts: 0.5 ** ((at_ts - p.ts) / 3600 / HALF_LIFE_H) * periods.weight_at(p.ts) for p in pts}
     g = Guide(key, _floor3(quantile([(p.mkt, weight[p.ts]) for p in pts], BUY_Q)),
               _floor3(quantile([(p.minp, weight[p.ts]) for p in pts], SELL_Q)), now=int(pts[-1].minp), pts=pts)
     today = at.astimezone(timezone.utc).date()

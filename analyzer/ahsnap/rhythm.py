@@ -20,7 +20,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from . import guide, ledger, umbral
+from . import guide, ledger, periods, umbral
 from .market import CUT, HOUSE, PLAN_TZ
 
 HOURS = range(9, 24)               # labels of the feed's scans the player can act on: 09:30 to 23:30
@@ -61,7 +61,7 @@ def _weighted_median(pairs) -> float | None:
 
 
 def _weight(day: date, last: date) -> float:
-    return 0.5 ** ((last - day).days / HALF_LIFE_DAYS)
+    return 0.5 ** ((last - day).days / HALF_LIFE_DAYS) * periods.weight(day)
 
 
 def day_table(conn: sqlite3.Connection, key: str, at: datetime) -> dict[date, dict[int, tuple[float, float]]]:

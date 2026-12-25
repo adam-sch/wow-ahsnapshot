@@ -3,6 +3,13 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## 2026-12-25 (01:00): Christmas is marked, and outdated PCs are named
+
+- **Unusual days** (`periods.py`, `ahs.py periods`): launch, Thanksgiving, first raids, Winter Veil, Christmas week, New Year week, the Hardcore launch of February 4. Marked by date, so all recorded prices are covered. Every weight is 1: the file for the addon and the page came out identical on a fixed moment. So far Christmas week stands 1% over the days before it (4 days, 949 items, no days after it yet).
+- **To do from mid-January:** run `ahs.py periods` again; then test weights on days they were not chosen on. Weekdays (45 days back) feel Christmas until mid-February, best hours until the end of January, buy and sell prices only for days. The ratings in `chance.py` were fitted on 12-15 to 12-23, Winter Veil throughout: no weight cures that, fit them again on January. A February Darkmoon Faire entry taking January's prices would inherit the holidays.
+- **No gaps to mistake for Christmas:** the server had no outage over two minutes since 12-15.
+- **Phone alert:** `plan --alert` names a PC whose addon is outdated: daily when its update failed, once when it has not run for two days after a new version. The hourly check and its hours are unchanged. On 12-25 both PCs run 0.13.1, also by what the game itself saved.
+
 ## 2026-12-23 (night): the data is safe, 0.13.1
 
 - **Backup:** the first import of each day saves the whole database, checked and compressed, as `backup/ahsnapshot-<weekday>.sqlite.gz` on the share (`store.backup`): seven copies. To restore: stop `ahs-import.timer`, `ahs-plan-push.timer` and `ah-dashboard.service`, unpack one over `analyzer/ahsnapshot.sqlite`, start them again. It does not help when the whole PC is lost.

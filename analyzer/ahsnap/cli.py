@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, market, opps, plan_html, rhythm, serve, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, market, opps, periods, plan_html, rhythm, serve, store, sync, umbral
 from .analysis import format_money
 
 
@@ -453,6 +453,21 @@ def cmd_hotfixes(args, conn):
     when = hotfixes.checked(conn)
     print(("" if notes else "No notes that touch your items or the market. ") + "* names something you hold or could buy. "
           f"Checked {when.astimezone(market.PLAN_TZ):%a %H:%M} Pacific. All notes: {hotfixes.THREAD}" if when else "Never checked.")
+
+
+def cmd_periods(args, conn):
+    today = datetime.now(market.PLAN_TZ).date()
+    keys = [i.key for i in guide.build(conn, datetime.now(market.PLAN_TZ))] if umbral.counts(conn).get("ext_scans") else []
+    rows = []
+    for p in periods.PERIODS:
+        found = periods.skew(conn, p, keys, today)
+        rows.append([p.name, f"{p.first}", f"{p.last}", f"{p.weight:g}", *((found[0], found[1], f"{found[2] - 1:+.0%}", f"{found[3] - 1:+.0%}") if found else ("-",) * 4),
+                     "to come" if p.first >= today else "yes" if found and found[4] else "not yet" if p.last + timedelta(days=periods.AROUND_D) >= today else "no"])
+    _table(["period", "first", "last", "weight", "days", "items", "price", "on sale", "both sides"], rows)
+    print("\nPrice and amount on sale: against the ordinary days up to two weeks before and after, the median of the price guide's items. "
+          "Without days on both sides the market's own trend is in it. Weights: analyzer/ahsnap/periods.py; at 1 a period counts like any other day.")
+    for p in periods.PERIODS:
+        print(f"  {p.name}: {p.note}")
 
 
 def cmd_trades(args, conn):
@@ -1065,6 +1080,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("hotfixes", parents=[common],
                        help="Blizzard's hotfix notes of the last days that touch the plan's items or the market")
     s.set_defaults(func=cmd_hotfixes)
+
+    s = sub.add_parser("periods", parents=[common], help="holidays and events that may have moved prices, by how much, and their weights")
+    s.set_defaults(func=cmd_periods)
 
     s = sub.add_parser("trades", parents=[common],
                        help="your own auction house trades: bought, posted, sold, profit and what you hold")
