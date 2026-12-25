@@ -3,9 +3,9 @@
 again at every import from the feed's hours and the player's own scans.
 
 The seven days replace the peaks of Tuesday and Saturday nights: over 12-14 to 12-24, only 3 to 5% of 710 items had
-the high of their week on such a night, no more than on any other. What did hold on later days (7,902 cases, 708 items,
+the high of their week on such a night, no more than on any other. What did hold on later days (6,828 cases,
 12-21 to 12-23) is how many of the seven days were at least 10% dearer than now: with 5 to 7 of them the price rose
-10% within a day in 63% of cases, with 2 to 4 in 39%, with 0 or 1 in 18%.
+10% within a day in 62% of cases, with 2 to 4 in 38%, with 0 or 1 in 18%.
 
 The settings of buy and sell were chosen on 2026-12-14 to 12-21, judged only on later days than the ones a
 price was made from. In that test a dip to "buy at" came within 48 hours for 79% of items, and a listing at

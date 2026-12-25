@@ -40,6 +40,7 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="ahs-page-"))
     try:
         guide_test.AT = opps_test.at(22, 23, 40)
+        opps.EVENINGS = True                                  # off for the player, but it makes a purchase to draw
         w = guide_test.World(tmp, hours=216)
         conn = w.conn
         w.add("100", opps_test.jump, name="Moonberry", qty=20000, n=200)

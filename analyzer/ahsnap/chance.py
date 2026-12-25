@@ -161,9 +161,10 @@ def buy_word(chance: float) -> str:
 
 
 def high_under(usual: float, start: float, low: float = math.inf) -> int:
-    """Up to this price a buy is rated high; 0 when there is no such price."""
+    """Up to this price a buy is rated high; 0 when there is no such price, also when one freak listing was the lowest."""
     gap = _logit(BUY_HIGH) - start / 100
-    return 0 if gap > BUY_UNDER * 0.2 else int(min(low, usual * min(BUY_DIP, math.exp(-gap / BUY_UNDER))))
+    limit = 0 if gap > BUY_UNDER * 0.2 else int(min(low, usual * min(BUY_DIP, math.exp(-gap / BUY_UNDER))))
+    return limit if limit >= BUY_FLOOR * usual else 0
 
 
 def shown(chance: float) -> int:

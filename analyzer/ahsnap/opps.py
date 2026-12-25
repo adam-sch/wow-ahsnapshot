@@ -9,7 +9,7 @@ Three kinds survived tests on days, and on seven other auction houses, that had 
            how many units one seller can get rid of.
 - evening: items whose cheapest price between 15:30 and 22:30 beat the morning's by more than the fees on most
            of the last five days. Buy between 09:30 and 13:30 at or under the usual price, list from 14:30.
-           In a replay of 12-19 to 12-22 only half of these reached their price.
+           Off since 2026-12-25 (EVENINGS): of ten replayed four won, and they lost gold.
 - event:   goods handed in at the Darkmoon Faire, bought well before it opens and sold while it runs.
 
 What did not work, so that nobody tries it again: ordinary dips and overreactions, buying out the cheap end
@@ -293,7 +293,7 @@ def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> H
         h.why = "no fresh price"
     elif slot or h.now >= NEAR * h.target and h.now > (h.even or 0):
         h.action = "LIST"
-        h.why = "in time for the evening" if slot else "the price is up"
+        h.why = "in time for its event" if slot else "the price is up"
     elif h.list_from and at_ts < h.list_from:
         h.why = f"list it from {_local(h.list_from):%a %b} {_local(h.list_from).day} {_local(h.list_from):%H:%M}"
     else:

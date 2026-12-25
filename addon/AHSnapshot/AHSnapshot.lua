@@ -137,7 +137,7 @@ local PACK_CHUNK = 50000           -- characters per string of a packed table, s
 local MAX_TRADES = 2000            -- own trades kept in the game file
 local KEEP_IMPORTED = 2            -- scans kept in the game file although the analyzer has them
 
--- Enum.AuctionHouseTimeLeftBand values as stored in a listing; anything else is recorded as unknown.
+-- What GetReplicateItemTimeLeft gives, 1 to 4, as stored in a listing; anything else is recorded as unknown.
 local BAND_TEXT = { [0] = "0", [1] = "1", [2] = "2", [3] = "3", [4] = "4" }
 
 local DEFAULTS = { autoScan = true, repeatScan = true, trackTrades = true, buyList = true, prices = true, overview = true, welcome = true, maxSnapshots = 30 }
@@ -625,13 +625,15 @@ do
   end
 
   -- Chance and word, or nil and why there is none. Then the cost of the purchase in all, its units and unit price.
-  function Chance.Buy(itemID)
+  -- `at` = the average price of the units somebody is about to buy, when it is not the usual amount.
+  function Chance.Buy(itemID, at)
     local guide = Known(itemID)
     local usual, start = tonumber(guide[11]) or 0, tonumber(guide[12]) or 0
     if usual <= 0 then return nil end
     local _, _, _, price, units, cheapest = Seen(itemID)
     if not price then return nil end
     if price * units < Chance.BUY_MIN then return nil, "trade under 5 g" end
+    price = at or price
     if price < 0.65 * usual then return nil, "none, the price has just broken" end
     local d = ln(price / usual)
     local p = 1 / (1 + math.exp(-(start / 100 - (d < 0 and 3.0 * max(d, -0.2) or 6.8 * min(d, 0.25)))))
@@ -639,15 +641,20 @@ do
     return max(20, min(75, 5 * floor(p * 20 + 1e-9))), p >= 0.65 and "high" or p >= 0.60 and "medium" or "low", price * units, units, price
   end
 
-  -- Up to this price a purchase is rated high, or nil.
-  function Chance.HighUnder(itemID)
+  -- Up to this price a purchase is rated high, or nil. A lowest price that far under the usual one was one freak listing.
+  function Chance.Limit(itemID)
     local guide = Known(itemID)
     local usual = tonumber(guide[11]) or 0
-    if usual <= 0 or usual * (tonumber(guide[5]) or 0) * 0.5 < Chance.BUY_MIN or Chance.Glut(itemID) then return nil end
+    if usual <= 0 or usual * (tonumber(guide[5]) or 0) * 0.5 < Chance.BUY_MIN then return nil end
     local gap = Logit(0.65) - (tonumber(guide[12]) or 0) / 100
     if gap > 0.6 then return nil end
     local low = tonumber(guide[20]) or 0                      -- of the last 24 hours
-    return low > 0 and floor(min(low, usual * min(Chance.DIP, math.exp(-gap / 3.0)))) or nil
+    local limit = low > 0 and floor(min(low, usual * min(Chance.DIP, math.exp(-gap / 3.0)))) or 0
+    return limit >= 0.65 * usual and limit or nil
+  end
+
+  function Chance.HighUnder(itemID)
+    return not Chance.Glut(itemID) and Chance.Limit(itemID) or nil
   end
 
   function Chance.Sell(itemID, price)
@@ -684,12 +691,14 @@ local function Take(offers, price, most)
   return units, cost
 end
 
--- What the chances need to know of an item's offers: { market value, units, average cost of the units to buy, how many, cheapest }.
+-- What the chances need to know of an item's offers: { market value, units, average cost of the units to buy, how many, cheapest,
+-- how many of those are there for `limit` or less, and what they cost }.
 -- Those are what changes hands in half an hour, at most Chance.BUY_BOOK of what is on sale and TRADE_MAX copper.
-function Chance.Book(bucket, flow)
+function Chance.Book(bucket, flow, limit)
   local offers, market, total = Book(bucket)
   local units, cost = Take(offers, math.huge, max(1, floor(min((tonumber(flow) or 0) * 0.5, total * Chance.BUY_BOOK))))
-  return { market, total, units > 0 and cost / units or 0, units, offers[1] and offers[1][1] }
+  local good, sum = Take(offers, limit or 0, units)
+  return { market, total, units > 0 and cost / units or 0, units, offers[1] and offers[1][1], good, sum }
 end
 
 -- What is worth buying of one item right now, or nil: { kind, units, cost, limit, sell, gain, hours, list }.
@@ -836,7 +845,7 @@ local function Finalize(state)
       local guide = itemID and GuideFor(itemID)
       if guide then
         going[itemID], thin[itemID] = Going(bucket, guide[5])
-        local fine, one = pcall(Chance.Book, bucket, guide[5])
+        local fine, one = pcall(Chance.Book, bucket, guide[5], Chance.Limit(itemID))
         if fine then book[itemID] = one end
       end
       if itemID then
@@ -1153,10 +1162,10 @@ local function OnPost(location, duration, quantity, price)
   pendingPost = { item = LinkKey(itemID, link), quantity = quantity or 1, price = price, duration = duration }
 end
 
-local function EqualSales(sig)
+local function EqualSales(sig, upTo)                            -- how many, and with an index which of them that one is
   local n = 0
-  for _, sale in pairs(inbox) do
-    if sale.sig == sig then n = n + 1 end
+  for index, sale in pairs(inbox) do
+    if sale.sig == sig and index <= (upTo or index) then n = n + 1 end
   end
   return n
 end
@@ -1186,7 +1195,12 @@ local function ReadInbox()
   end
   for sig, take in pairs(taken) do                              -- those that are gone need no watching any more
     local equal = EqualSales(sig)
-    if equal < take.equal then taken[sig] = take.n > take.equal - equal and { n = take.n - (take.equal - equal), equal = equal } or nil end
+    local gone = take.equal - equal
+    if gone > 0 then
+      local left = take.n > gone and { n = take.n - gone, equal = equal } or nil
+      for place = gone + 1, left and take.equal or 0 do left[place - gone] = take[place] end      -- the rest moved up
+      taken[sig] = left
+    end
   end
 end
 
@@ -1196,9 +1210,9 @@ local function OnTakeMoney(index)
   local sale = inbox[index]
   if not sale then return end
   local equal = EqualSales(sale.sig)
-  local take = taken[sale.sig] or { n = 0 }
-  if take[index] or take.n >= equal then return end
-  take.n, take.equal, take[index] = take.n + 1, equal, true
+  local take, place = taken[sale.sig] or { n = 0 }, EqualSales(sale.sig, index)
+  if take[place] or take.n >= equal then return end
+  take.n, take.equal, take[place] = take.n + 1, equal, true
   taken[sale.sig] = take
   AddTrade("S", sale.item, sale.quantity, sale.gross, sale.cut)
 end
@@ -1337,7 +1351,13 @@ function Look.Week(guide, now)
 end
 
 function Look.WeekText(over, known)
-  return format("10%% dearer on %d of %d days", over, known)
+  return format("%d of %d days were 10%% higher", over, known)
+end
+
+-- A price per unit: from a gold on without the copper. Rounded down, as a limit or a price to ask; `up` for what you pay.
+function Look.Each(copper, up)
+  if copper < 10000 then return Coin(copper) end
+  return Coin((up and ceil or floor)(copper / 100) * 100)
 end
 
 -- A round number of units: 1,200.
@@ -1441,23 +1461,25 @@ local function AddLines(tooltip, itemID)
         return Row("Buy", "no, the price has just broken", GREY)
       end
       local dear = now < buy.from or seen and seen > buy.limit
-      Row("Buy" .. (now < buy.from and " from " .. When(buy.from) or ""), (dear and "wait for " or "up to ") .. Coin(buy.limit), dear and GREY or Look.high)
-      Row("  to sell from " .. When(buy.list), Coin(buy.sell), dear and GREY or Look.high)
+      Row("Buy" .. (now < buy.from and " from " .. When(buy.from) or ""), (dear and "wait for " or "up to ") .. Look.Each(buy.limit), dear and GREY or Look.high)
+      Row("  to sell from " .. When(buy.list), Look.Each(buy.sell), dear and GREY or Look.high)
     elseif guide then
       local percent, word, cost = Chance.Buy(itemID)
       local under = word ~= "high" and Chance.HighUnder(itemID)
       if word == "high" and cost < Chance.STAKE then
         Rate("Buy", format("high, but only a %d g trade", floor(cost / 10000)), word, 1, GREY)
       elseif percent then
-        Rate("Buy", (word == "medium" and "coin flip" or word) .. (word == "high" and own and own.n and own.n > 0 and ", but you hold some" or Chance.Glut(itemID) and ", twice the usual on sale" or under and ", high if under " .. Coin(under) or ""), word, Look.STEP[word])
-      elseif word or under then
-        Row("Buy", word or "high if under " .. Coin(under), GREY)
+        Rate("Buy", (word == "medium" and "coin flip" or word == "low" and under and "not now" or word) .. (word == "high" and own and own.n and own.n > 0 and ", but you hold some" or Chance.Glut(itemID) and ", twice the usual on sale" or under and ", good under " .. Look.Each(under) or ""), word, Look.STEP[word])
+      elseif word and word ~= "trade under 5 g" then
+        Row("Buy", word, GREY)
+      elseif under and not (word and seen and seen <= under) then      -- too small a trade is no buy at any price
+        Row("Buy", "good under " .. Look.Each(under), GREY)
       end
     end
   end
 
   local function Paid()
-    if own and tonumber(own.cost) then Row("Yours cost", Coin(own.cost)) end
+    if own and tonumber(own.cost) then Row("Yours cost", Look.Each(own.cost, true)) end
   end
 
   local function Sell()
@@ -1467,14 +1489,14 @@ local function AddLines(tooltip, itemID)
     if guide then percent, word = Chance.Sell(itemID, ask) end
     if percent then
       local loss = paid and ask * SALE_CUT < paid + (tonumber(own.lost) or 0)
-      Rate("Sell now", format("%d%% at %s", percent, Coin(ask)) .. (loss and ", a loss" or ""), word, percent / 100, (loss or later) and GREY)
+      Rate("Sell now", format("%d%% at %s", percent, Look.Each(ask)) .. (loss and ", a loss" or ""), word, percent / 100, (loss or later) and GREY)
     end
-    local aim = own and own.target or guide and guide[2]
-    if percent and not later and aim > ask * 1.02 then
+    local aim = own and own.target
+    if own and percent and not later and aim > ask * 1.02 then
       percent, word = Chance.Sell(itemID, aim)
-      Rate(own and "Or wait for" or "Sell for more", format("%d%% at %s", percent, Coin(aim)), word, percent / 100)
+      Rate("Or wait for", format("%d%% at %s", percent, Look.Each(aim)), word, percent / 100)
     elseif own and (later or not percent) then
-      Row(later and "Sell from " .. When(own.from) or "Sell from", Coin(aim), Look.high)
+      Row(later and "Sell from " .. When(own.from) or "Sell from", Look.Each(aim), Look.high)
     end
     if guide and not percent and ((tonumber(guide[11]) or 0) > 0 or guide[18]) and (seen or not live) then
       Row("Ratings", age > Chance.FILE_AGE and format("off, the prices are %d h old", floor(age / 3600)) or
@@ -1485,7 +1507,7 @@ local function AddLines(tooltip, itemID)
   local function Usual()
     local low = guide[1] > 0 and guide[1] < guide[2] and guide[1]
     Row("Usual" .. (age > 12 * 3600 and format(" (%d h old)", floor(age / 3600)) or ""),
-      (low and Coin(low) .. " to " or "about ") .. Coin(guide[2]) .. (guide[4] == 1 and ", uncertain" or ""))
+      (low and Look.Each(low) .. " to " or "about ") .. Look.Each(guide[2]) .. (guide[4] == 1 and ", uncertain" or ""))
   end
 
   local function Days()
@@ -1539,7 +1561,6 @@ do
   local DEAD, DEAD_LEFT = 1.2, 7.5 * 3600        -- a listing so far over the market, with so long to go, hardly sells
   local ALMOST = 0.95             -- of today's price: so little cheaper, and a purchase would be rated high
   local NEAR = 0.97               -- of the price to wait for: close enough
-  local TOO_MANY_H = 5            -- hours of the whole trade in one purchase: hard to resell
   local NIGHT = 22                -- from this hour on, a listing should last the night
   local panel, waiting, complained
 
@@ -1550,10 +1571,7 @@ do
     return Coin(floor(copper / step + 0.5) * step)
   end
 
-  -- A price per unit: from a gold on without the copper, rounded down. The tooltip has it to the copper.
-  local function Each(copper)
-    return Coin(copper >= 10000 and floor(copper / 100) * 100 or copper)
-  end
+  local Each = Look.Each
 
   -- Units in the bags that can be sold, by item ID. Plain items only: random-suffix gear has no usual price.
   local function Bags()
@@ -1706,7 +1724,7 @@ do
   -- Items rated high to buy, the furthest under their last day's price in all first: { id, units, cost, sell, gain }. None you hold already, none that
   -- is among the opportunities or too small to bring a few gold, none whose usual selling price is no gain, none under 3 s a unit
   -- (thousands of them block the bags and the mailbox); and for
-  -- at most Chance.SHARE of your gold in all. Then those that would be, a little cheaper: { id, word, under }.
+  -- at most Chance.SHARE of your gold in all. Then those that would be, a little cheaper: { id, now, under }.
   function Overview.Sure(bags, posts, finds)
     local out, near, own, bought, taken, purse = {}, {}, PlanPart("own"), UnseenBuys(), {}, GetMoney and GetMoney() or math.huge
     if not db.settings.buyList then return out, near end
@@ -1716,14 +1734,15 @@ do
       local percent, word, cost, units, price = Chance.Buy(itemID)
       if percent and cost >= Chance.STAKE and price >= Chance.UNIT and not taken[itemID] and not own[itemID] and not bought[tostring(itemID)]
         and not bags[itemID] and not posts.units[itemID] then
-        local under = word ~= "high" and Chance.HighUnder(itemID)
-        local sell, guide = ceil((under or price) * Chance.GAIN / SALE_CUT), GuideFor(itemID)
-        if guide[2] >= sell then
-          if word == "high" then
-            out[#out + 1] = { id = itemID, cost = cost, units = units, sell = guide[2],
-              gain = units * ((tonumber(guide[11]) or 0) - price) }
-          elseif under and under >= price * ALMOST then
-            near[#near + 1] = { id = itemID, word = word, under = under, gap = under / price }
+        local under, guide, book = Chance.HighUnder(itemID), GuideFor(itemID), db.live.book[itemID]
+        if under and guide[2] * SALE_CUT > under then
+          local good, sum = tonumber(book[6]) or units, tonumber(book[7]) or cost      -- those at the limit or less
+          local function Pays(price) return guide[2] >= ceil(price * Chance.GAIN / SALE_CUT) end
+          if word == "high" and sum >= Chance.STAKE and Pays(sum / good) then
+            out[#out + 1] = { id = itemID, cost = sum, units = good, limit = under, sell = guide[2],
+              gain = good * (tonumber(guide[11]) or 0) - sum }
+          elseif under >= price * ALMOST and under < price and Pays(under) then
+            near[#near + 1] = { id = itemID, now = price, under = under, gap = under / price }
           end
         end
       end
@@ -1850,32 +1869,43 @@ do
   end
 
   local GOLD, GREEN, GREY, WHITE = { 1, 0.82, 0 }, { 0.4, 0.87, 0.4 }, { 0.65, 0.65, 0.65 }, { 1, 1, 1 }
-  local ORANGE = { 1, 0.5, 0.25 }
+  local ORANGE, RED = { 1, 0.5, 0.25 }, { 1, 0.35, 0.30 }
 
   ---- What the panel says: { head, notices, card, sections, foot }, without a word on how it looks ----
-  -- A section is { title, note, rows }. A row is { id, count, price, word, rate, tips, lead }: `word` colors its strip and
-  -- `rate`, the text before the price; `tips` are lines for its tooltip.
+  -- A section is { title, note, rows }. A row is { id, count, price, word, rate, tips, keep }: `word` colors its strip and
+  -- `rate`, the text before the price; `tips` are lines for its tooltip; `keep` it when the card shows the item too.
   -- The card is one item in full: { id, verb, price, each, word, share, rate, chance, lines = { { text, color }, ... } }.
 
   local function Trades(row)                    -- "79 of 228"
     return row.units < row.count and row.units .. " of " .. row.count or tostring(row.count)
   end
 
+  local function Lines(...)                     -- of a card, without those there is nothing to say on
+    local out = {}
+    for i = 1, select("#", ...) do
+      local line = select(i, ...)
+      if line then out[#out + 1] = line end
+    end
+    return out
+  end
+
   local function FindRow(row)
-    local find = row.find
+    local find, plan = row.find, PlanPart("buys")[row.id]
+    local later, hours = find.list and find.list > GetServerTime() and When(find.list), find.hours or 2
+    local why = find.kind == "event" and type(plan) == "table" and type(plan.why) == "string" and "Hold it until " .. When(find.list) .. ", " .. plan.why
     return { id = row.id, count = tostring(row.units), price = Each(find.limit), word = "high", rate = "+" .. Rough(row.gain),
-      tips = { "Up to " .. Each(find.limit) .. " each, " .. Rough(row.cost) .. " in all", "Then " .. Overview.SellText(find), "Up to +" .. Rough(row.gain) .. " after fees (a test)" },
-      card = { verb = "Buy " .. row.units, price = Each(find.limit), each = "each, at most", word = "high", chance = find.kind == "layer" and "dumped cheap" or find.kind == "event" and "for its event" or "for its evening",
-        lines = { { Rough(row.cost) .. " in all" }, { "sell at " .. Rough(find.sell) }, { not (find.list and find.list > GetServerTime()) and "at once, for " .. (find.hours or 2) .. " h" or "from " .. When(find.list) .. ", for " .. (find.hours or 2) .. " h", GREY },
+      tips = { "Up to " .. Each(find.limit) .. " each, about " .. Rough(row.cost) .. " now", why or "Then " .. Overview.SellText(find), "Up to +" .. Rough(row.gain) .. " after fees (a test)" },
+      card = { verb = "Buy " .. row.units, price = Each(find.limit), each = "each, at most", word = "high",
+        chance = find.kind == "layer" and "dumped cheap" or find.kind == "event" and later and "hold until " .. later or find.kind == "event" and "for its event" or "for its evening",
+        lines = { { "about " .. Rough(row.cost) .. " now" }, { "sell at " .. Rough(find.sell) }, { (later and "from " .. later or "at once") .. ", for " .. hours .. " h", GREY },
           { "up to +" .. Rough(row.gain), GREEN } } } }
   end
 
   local function SureRow(row)
-    local each = Each(row.cost / row.units)
-    return { id = row.id, count = tostring(row.units), price = each, word = "high", rate = "high",
-      tips = { Rough(row.cost) .. " in all", "Sell from " .. Each(row.sell) .. ", within 3 days", "High: made gold about 2 times in 3 (a test)" },
-      card = { verb = "Buy " .. row.units, price = each, each = "each", word = "high", share = 1, rate = "high", chance = "chance of a gain",
-        lines = { { Rough(row.cost) .. " in all" }, { "sell from " .. Each(row.sell) }, { "a test: within 3 days", GREY } } } }
+    return { id = row.id, count = tostring(row.units), price = Each(row.limit), word = "high", rate = "high",
+      tips = { "Up to " .. Each(row.limit) .. " each, about " .. Rough(row.cost) .. " now", "Sell from " .. Each(row.sell) .. ", within 3 days", "High: made gold about 2 times in 3 (a test)" },
+      card = { verb = "Buy " .. row.units, price = Each(row.limit), each = "each, at most", word = "high", share = 1, rate = "high", chance = "chance of a gain",
+        lines = { { "about " .. Rough(row.cost) .. " now" }, { "sell from " .. Each(row.sell) }, { "a test: within 3 days", GREY } } } }
   end
 
   local function ListRow(row, fresh)
@@ -1883,32 +1913,28 @@ do
     local percent, word = Chance.Sell(row.id, row.price)
     local note = row.quick and "what it cost before" or not row.now and "none on sale now"
       or row.capped and "usually sells at " .. Each(row.capped)
-      or row.evening and row.now < row.price and "for the evening rise" or row.high and "its 7-day high" or nil
+      or row.evening and row.now < row.price and "in time for its event" or row.high and "its 7-day high" or nil
     local profit = (row.known and (row.profit >= 0 and "+" or "") or "get ") .. Rough(row.profit)
     return { id = row.id, count = Trades(row), price = Each(row.price), word = word, rate = percent and percent .. "%", hours = row.hours,
-      tips = { format("List %d for %d h: %s after the cut", row.units, row.hours, profit), percent and percent .. "% to sell in 8 h, listed again when it runs out" or "No rating: too few sales to tell", note },
-      card = { verb = "List " .. Trades(row), price = Each(row.price), each = format("each, for %d h", row.hours), word = word, share = percent and percent / 100,
-        rate = percent and percent .. "%", chance = percent and "to sell in 8 h" or "too few sales to rate",
-        lines = { { (row.known and row.profit >= 0 and "you make " or row.known and "" or "you get ") .. Rough(row.profit), row.known and row.profit < 0 and GOLD or WHITE },
-          { row.units < row.count and "the rest may not sell" or "if all sell", GREY }, { note or "", GREY } } } }
+      tips = { format("List %d for %d h: up to %s after the cut", row.units, row.hours, profit), percent and percent .. "% to sell in 8 h, listed again when it runs out" or "No rating: too few sales to tell", note },
+      card = { verb = "List " .. Trades(row), price = Each(row.price), each = format("%sfor %d h", row.units > 1 and "each, " or "", row.hours), word = word, share = percent and percent / 100,
+        rate = percent and percent .. "%", chance = percent and (row.hours < 8 and "to sell in 8 h, relisted" or "to sell in 8 h") or "too few sales to rate",
+        lines = Lines({ (row.known and "you make up to " or "you get up to ") .. Rough(row.profit) }, row.units < row.count and { "the rest may not sell", GREY }, note and { note, GREY }) } }
   end
 
+  -- No card for these: a big price reads like something to do.
   local function WaitRow(row, fresh)
     local aim = row.why == "enough listed for now" and row.price or row.target
-    local percent, word = Chance.Sell(row.id, fresh and aim)
-    if row.from then percent, word = nil, nil end
+    local percent = fresh and not row.from and Chance.Sell(row.id, aim)
     local now = row.now and (fresh and "now " or "was ") .. Each(row.now)
     local why = row.why and row.why:gsub("^now [^;]+; ", "") or row.slow and "low for days: selling now gets " .. Rough(row.count * (row.now or 0) * SALE_CUT)
-    return { id = row.id, count = tostring(row.count), price = row.from and When(row.from) or Each(aim), word = word, rate = percent and percent .. "%",
-      tips = { row.from and "List it from " .. When(row.from) .. ", its day" or "List it at " .. Each(aim) .. " or more", now or "none on sale", why, percent and format("%d%% to sell at %s in 8 h", percent, Each(aim)) },
-      card = { verb = "Wait with " .. row.count, price = row.from and When(row.from) or Each(aim), each = row.from and "its day" or now or "", word = word, share = percent and percent / 100,
-        rate = percent and percent .. "%", chance = percent and "to sell at " .. Each(aim) or "",
-        lines = { { Rough(row.stake) .. " tied up" }, { row.slow and "low for days" or why or "", GREY }, { row.slow and "now it gets " .. Rough(row.count * (row.now or 0) * SALE_CUT) or "", GREY } } } }
+    return { id = row.id, count = tostring(row.count), price = row.from and When(row.from) or Each(aim), rate = now or "none on sale",
+      tips = { row.from and "List it from " .. When(row.from) .. ", its day" or "List it at " .. Each(aim) .. " or more", percent and format("%d%% to sell at that price in 8 h", percent) or why, percent and why } }
   end
 
   -- What to buy, as sections, and whether anything is.
   local function BuySections(bags, posts)
-    local today, later, almost = { title = "Buy now", note = "a test", rows = {} }, { title = "Buy now, sell later", note = "a test", rows = {} }, { title = "Almost a buy", note = "high if under", rows = {}, first = 1, least = 0 }
+    local today, later, almost = { title = "Buy now", rows = {} }, { title = "Buy now, sell later", rows = {} }, { key = "almost", title = "Buy if it drops to", rows = {}, first = 1, least = 0 }
     local finds = Overview.Opportunities(bags, posts)
     for i = 1, min(#finds, 4) do
       local rows = finds[i].find.kind == "event" and later.rows or today.rows
@@ -1917,15 +1943,15 @@ do
     local sure, near = Overview.Sure(bags, posts, finds)
     for i = 1, min(#sure, 3) do today.rows[#today.rows + 1] = SureRow(sure[i]) end
     for i = 1, min(#near, 3) do
-      almost.rows[i] = { id = near[i].id, price = Each(near[i].under), word = near[i].word, rate = near[i].word,
-        tips = { (near[i].word == "medium" and "A coin flip" or "Rated low") .. " at the price now, high at " .. Each(near[i].under) .. " or less" } }
+      almost.rows[i] = { id = near[i].id, price = Each(near[i].under), rate = "now " .. Each(near[i].now, true),
+        tips = { "A good buy at " .. Each(near[i].under) .. " or less, not at the price now" } }
     end
     return today, later, almost, #finds + #sure > 0
   end
 
   -- What you hold: to list, to wait with, and what is not in your bags.
   local function OwnSections(live, fresh, bags, posts, data)
-    local now, list, hold, away, worth, stake, small = GetServerTime(), {}, {}, {}, 0, 0, 0
+    local now, list, hold, away, small = GetServerTime(), {}, {}, {}, 0
     local held, posted = Held(), {}                            -- posted since the file was made: no longer in the bank or the mail
     for i = #db.trades, 1, -1 do
       local t, kind, item, quantity = db.trades[i]:match("^%d+|(%d+)|(%a)|([^|]*)|(%d+)")
@@ -1956,13 +1982,10 @@ do
       return a.units * a.price > b.units * b.price
     end)
     table.sort(hold, function(a, b) return a.stake > b.stake end)
-    local selling = { title = fresh and "List now" or "List after a new scan", rows = {}, first = 3, least = 1, more = small }
-    for i, row in ipairs(list) do
-      worth = worth + row.units * row.price * SALE_CUT
-      selling.rows[i] = ListRow(row, fresh)
-    end
+    local selling = { key = "list", title = fresh and "List now" or "List after a new scan", rows = {}, first = 3, least = 1, more = small }
+    for i, row in ipairs(list) do selling.rows[i] = ListRow(row, fresh) end
     local hours = list[1] and list[1].hours
-    selling.note = fresh and #list > 0 and format("%d h, up to %s", hours, Rough(worth)) or ""
+    selling.note = fresh and hours and format("for %d h", hours)
     for _, row in ipairs(selling.rows) do
       if row.hours and row.hours ~= hours then row.count = row.count .. format(" (%d h)", row.hours) end
     end
@@ -1972,12 +1995,8 @@ do
       gone.rows[i] = { id = away[i].id, count = tostring(bank > 0 and bank or away[i].count), price = Each(away[i].price), rate = bank > 0 and "bank" or "mail?",
         tips = { bank > 0 and bank .. " in the bank" or "In the bank or the mail?", "To list at " .. Each(away[i].price) .. " each" } }
     end
-    local waiting = { title = "Wait", rows = {}, first = 2, least = 0 }
-    for i, row in ipairs(hold) do
-      stake = stake + row.stake
-      waiting.rows[i] = WaitRow(row, fresh)
-    end
-    waiting.note = Rough(stake) .. " tied up"
+    local waiting = { key = "wait", title = "Wait for a better price", rows = {}, first = 2, least = 0 }
+    for i, row in ipairs(hold) do waiting.rows[i] = WaitRow(row, fresh) end
     return selling, gone, waiting
   end
 
@@ -1999,14 +2018,12 @@ do
     end
     table.sort(dead, function(a, b) return a.units * a.price > b.units * b.price end)
     table.sort(under, function(a, b) return a.price > b.price end)
-    local section = { title = "Your listings", note = "the market is cheaper", rows = {}, first = 2, least = 1 }
-    for i = 1, min(#dead, 2) do
-      section.rows[i] = { id = dead[i].id, lead = "Too dear", count = tostring(dead[i].units), price = format("%s, now %s", Each(dead[i].price), Each(live.going[dead[i].id])), wide = true, word = "low",
-        tips = { "It hardly sells at this price; list it again for less" } }
+    local section = { key = "mine", title = "Others are cheaper than you", rows = {}, first = 2, least = 1 }
+    local function Add(auction, word, tip)
+      section.rows[#section.rows + 1] = { id = auction.id, count = tostring(auction.units), price = Each(live.going[auction.id]), rate = "yours " .. Each(auction.price), word = word, keep = true, tips = { tip } }
     end
-    for i = 1, min(#under, 2) do
-      section.rows[#section.rows + 1] = { id = under[i].id, lead = "Undercut", price = format("%s, now %s", Each(under[i].price), Each(live.going[under[i].id])), wide = true }
-    end
+    for i = 1, min(#dead, 2) do Add(dead[i], "low", "It hardly sells at your price; list it again for less") end
+    for i = 1, min(#under, 2) do Add(under[i], nil, "Somebody asks less than you") end
     return section
   end
 
@@ -2026,12 +2043,16 @@ do
 
     local data, bags, posts = AHSnapshotPlanData, Bags(), Posts(now)
     local old = type(data) ~= "table" or type(data.guide) ~= "table" or PriceAge() > PLAN_MAX_AGE
-    local here = live and age <= LIVE and live.house == ahLocation.house
+    local here = live and age <= LIVE and ahLocation and live.house == ahLocation.house
     if old then
       Say("No advice: " .. (type(data) == "table" and data.made and format("the prices are %d h old.", floor(PriceAge() / 3600))
         or "no prices on this PC yet."), GOLD)
       Say("Run the uploader, then type /reload.", WHITE)
     else
+      if live and not here then
+        local old = age < 7200 and format("%d min", floor(age / 60)) or format("%d h", floor(age / 3600))
+        Say("Prices are " .. old .. " old: " .. ((scan or requestedAt) and "new ones are coming" or wait > 0 and "scan again at " .. When(now + wait) or "scan again"), GOLD)
+      end
       local selling, gone, waiting = OwnSections(live, here, bags, posts, data)
       if here then
         local today, later, almost, any = BuySections(bags, posts)
@@ -2043,7 +2064,7 @@ do
         model.sections = { today, later, almost, selling, gone, waiting }
       else
         model.sections = { selling, gone, waiting }
-        if #selling.rows == 0 then Say(live and "Scan first: the prices here are too old." or "Prices to act on come with the scan.", GREEN) end
+        if not live then Say("Prices to act on come with the scan.", GREEN) end
       end
     end
     if here then model.sections[#model.sections + 1] = Trouble(live, posts, now) end
@@ -2089,11 +2110,6 @@ do
     return bucket, C_AuctionHouse.HasFullCommoditySearchResults(itemID)
   end
 
-  local function Hours(units, flow)
-    local hours = units / flow
-    return hours < 1 and "under 1 h of trade" or hours < 48 and format("%d h of trade", Round(hours)) or format("%d days of trade", Round(hours / 24))
-  end
-
   local function SellDesk(view, bucket, full, flow)
     if view.price <= 0 or view.units <= 0 then return end
     local own, now = Held()[view.id], GetServerTime()
@@ -2104,9 +2120,9 @@ do
     end
     local percent, word = Chance.Sell(view.id, view.price)
     local card = { id = view.id, verb = "Selling " .. view.units, price = Coin(view.price), word = word, share = percent and percent / 100, rate = percent and percent .. "%",
-      chance = percent and "to sell in 8 h" or "no rating", each = "each", lines = {}, now = view.price }
+      chance = percent and (view.code == 1 and "to sell in 8 h, relisted" or "to sell in 8 h") or "no rating", each = view.units > 1 and "each" or "", lines = {}, now = view.price, partial = view.item and true }
     if ahead > 0 then
-      card.each = format("%s%d cheaper", full and "" or "at least ", ahead) .. (flow > 0 and ", " .. Hours(ahead, flow) or "")
+      card.each = format("%s%d cheaper than yours", full and "" or "at least ", ahead)
     elseif #bucket > 0 then
       card.each, card.eachColor = "cheapest; the next asks " .. Each(bucket[1]), view.price < 0.95 * bucket[1] and GOLD or GREY
     end
@@ -2120,15 +2136,18 @@ do
     local net = view.units * view.price * SALE_CUT
     local gain = paid and net - view.units * paid
     local dear = gain and gain >= 0 and fee > DEPOSIT_SHARE * gain
-    card.lines[1] = gain and gain < 0 and { "A LOSS of " .. Rough(-gain), GOLD } or gain and { "you make " .. Rough(gain) } or { "you get " .. Rough(net) }
-    card.lines[2] = { "if all sell", GREY }
-    card.lines[3] = { "deposit " .. Coin(fee) .. (dear and ", too dear" or ""), dear and GOLD or GREY }
-    if #bucket > 0 and not view.item then                       -- the amount "List now" would say
-      local row = Advise(view.id, view.units, Going(bucket, flow), now, own, GuideFor(view.id), Posts(now))
-      if row and row.kind == "list" and row.units < view.units then
-        card.lines[4] = { format("%d is enough for %d h", row.units, row.hours), GOLD }
-      end
-    end
+    local row = #bucket > 0 and not view.item and Advise(view.id, view.units, Going(bucket, flow), now, own, GuideFor(view.id), Posts(now))
+    local kind = row and row.kind                               -- what "List now" and "Wait" would say
+    local advice = kind == "list" and row.price < view.price and percent and percent <= 20 and { "too high: list at " .. Each(row.price), GOLD }
+      or kind == "wait" and row.from and { "better wait for " .. When(row.from), GOLD }
+      or kind == "wait" and not (row.why or row.slow) and row.target > view.price and { "better wait for " .. Each(row.target), GOLD }
+    if gain and gain < 0 then card.word, card.dull = nil, true end                 -- likely to sell is no good news then
+    card.lines = Lines(
+      gain and gain < 0 and { "A LOSS of " .. Rough(-gain), RED }
+        or not (kind == "list" and advice) and { (gain and "you make up to " or "you get up to ") .. Rough(gain or net) },
+      advice,
+      (dear or fee >= 0.01 * net) and { "deposit " .. Rough(fee) .. (dear and ", too dear" or ""), dear and GOLD or GREY },
+      kind == "list" and row.units < view.units and { format("%d is enough for %d h", row.units, row.hours), GOLD })
     return card
   end
 
@@ -2140,39 +2159,33 @@ do
     local find = db.settings.buyList and now - (tonumber(live.t) or 0) <= LIVE and type(live.finds) == "table" and live.finds[view.id]
     local timed = type(plan) == "table" and now >= plan.from and now < plan.to and plan
     local limit = find and find.limit or timed and timed.limit or Chance.HighUnder(view.id)
-    local percent, word = Chance.Buy(view.id)
-    local card = { id = view.id, verb = "Buying", price = Each(offers[1][1]), each = "the cheapest", word = percent and word, share = percent and Look.STEP[word], rate = percent and (word == "medium" and "coin flip" or word),
-      chance = percent and "chance of a gain" or word or "no rating", lines = {}, now = offers[1][1] }
-    if find or timed then card.word, card.share, card.rate, card.chance = "high", nil, nil, "one of today's buys" end
-    local units = 0
-    if limit then
-      local book = type(live.book) == "table" and live.book[view.id]
-      for _, offer in ipairs(offers) do
-        if offer[1] > limit then break end
-        units = units + offer[2]
-      end
-      local enough = find and find.units or timed and timed.units or type(book) == "table" and book[4] or flow * 0.5
-      card.lines[1] = { "worth up to " .. Each(limit) }
-      card.lines[2] = units == 0 and { "none at that price now", GOLD } or { format("%d there%s", units, enough >= 1 and units > enough and format(", %d is enough", enough) or ""), GREY }
-    else
-      card.lines[1] = { "no good price known", GREY }
-    end
-    if view.units <= 0 then return card end
-    card.verb = "Buying " .. view.units
-    local left, cost = view.units, 0
+    local left, cost, there = view.units, 0, 0
     for _, offer in ipairs(offers) do
       local take = min(left, offer[2])
       left, cost = left - take, cost + take * offer[1]
-      if left <= 0 then break end
+      if offer[1] <= (limit or 0) then there = there + offer[2] end
     end
-    if left <= 0 then
-      local even = ceil((cost / view.units + Deposit(view.id, 1, 1)) / SALE_CUT)
-      card.price, card.each, card.now = Each(cost / view.units), "each, " .. Rough(cost) .. " in all", cost / view.units
-      card.lines[#card.lines + 1] = { "no loss above " .. Coin(even), guide and guide[2] > 0 and even > guide[2] and GOLD or GREY }
+    local each = view.units > 0 and left <= 0 and cost / view.units                -- of the units chosen
+    local book = type(live.book) == "table" and live.book[view.id]
+    local enough = floor(find and find.units or timed and timed.units or type(book) == "table" and tonumber(book[4]) or flow * 0.5)
+    local much = enough >= 1 and view.units > 1.5 * enough      -- the rating is one for the usual amount
+    local percent, word = Chance.Buy(view.id, each or nil)
+    local card = { id = view.id, verb = view.units > 0 and "Buying " .. view.units or "Buying", price = Each(each or offers[1][1], true), each = not each and "the cheapest" or view.units > 1 and "each, " .. Rough(cost) .. " in all" or "",
+      word = percent and word, share = percent and Look.STEP[word], rate = percent and (word == "medium" and "coin flip" or word), chance = percent and "chance of a gain" or word or "no rating", now = each or offers[1][1] }
+    if find or timed then
+      local kind = find and find.kind or timed.kind
+      local list = find and find.list or timed and timed.list
+      card.word, card.share, card.rate, card.chance = "high", nil, nil, kind == "event" and list and list > now and "hold until " .. When(list) or "one of today's buys"
+      if each and each > limit then card.chance = "not at this price" end
     end
-    if flow > 0 and view.units >= TOO_MANY_H * flow then
-      card.lines[#card.lines + 1] = { "a lot: " .. Hours(view.units, flow), GOLD }
-    end
+    if much then card.word, card.share, card.rate, card.chance = nil, nil, nil, "too many to rate" end
+    local even = each and ceil((each + Deposit(view.id, 1, 1)) / SALE_CUT)
+    card.lines = Lines(
+      much and { format("too many: %d is enough", enough), ORANGE },
+      each and GetMoney and cost > GetMoney() and { "more than you have", ORANGE },
+      limit and { "worth up to " .. Each(limit), each and each > limit and ORANGE or WHITE } or { "no good price known", GREY },
+      limit and (there == 0 and { "none at that price now", GOLD } or { format("%d there", there) .. (not much and enough >= 1 and there > enough and format(", %d is enough", enough) or ""), GREY }),
+      even and { "no loss above " .. Each(even, true), guide and guide[2] > 0 and even > guide[2] and GOLD or GREY })
     return card
   end
 
@@ -2222,7 +2235,11 @@ do
       model.card = desk
       for _, section in ipairs(model.sections) do              -- said once
         for i = #section.rows, 1, -1 do
-          if section.rows[i].id == desk.id and not section.rows[i].lead then table.remove(section.rows, i) end
+          local row = section.rows[i]
+          if row.id == desk.id and not row.keep and not desk.partial then
+            desk.tips = desk.tips or row.tips
+            table.remove(section.rows, i)
+          end
         end
       end
       return
@@ -2255,9 +2272,9 @@ do
       while #section.rows > 4 do Cut(section) end
     end
     for _, spare in ipairs({ "first", "least" }) do
-      for _, title in ipairs({ "Almost a buy", "Wait", "List now", "List after a new scan", "Your listings" }) do
+      for _, key in ipairs({ "almost", "wait", "list", "mine" }) do
         for _, section in ipairs(model.sections) do
-          while section.title == title and #section.rows > section[spare] and Height() > MOST_H do Cut(section) end
+          while section.key == key and #section.rows > section[spare] and Height() > MOST_H do Cut(section) end
         end
       end
     end
@@ -2323,7 +2340,6 @@ do
   local function NewCard()
     local card = CreateFrame("Button", nil, panel)
     card:SetSize(WIDTH - 12, CARD_H)
-    card:SetPoint("TOPLEFT", panel, "TOPLEFT", 6, -HEAD_H)
     local back = card:CreateTexture(nil, "BACKGROUND")
     back:SetAllPoints()
     back:SetColorTexture(1, 1, 1, 0.05)
@@ -2370,6 +2386,7 @@ do
     Put(card.rate, item.rate, c)
     Put(card.chance, item.chance, GREY)
     if item.share then
+      if item.dull then c = GREY end
       card.fill:SetSize(max(2, Round(122 * item.share)), 8)
       card.fill:SetColorTexture(c[1], c[2], c[3])
       card.fill:Show()
@@ -2395,7 +2412,6 @@ do
     panel.model = model
     Put(panel.when, model.head, GREY)
     DrawCard(panel.card, model.card)
-    if model.card then y = y - CARD_H - 6 end
     local function Line(h)
       used = used + 1
       local line = panel.lines[used] or NewLine()
@@ -2409,13 +2425,19 @@ do
       line:Show()
       return line
     end
-    for _, notice in ipairs(model.notices) do Put(Line(ROW_H).title, notice[1], notice[2]) end
+    for _, notice in ipairs(model.notices) do Put(Line(ROW_H).title, notice[1], notice[2]) end      -- first of all
+    if model.card then
+      panel.card:ClearAllPoints()
+      panel.card:SetPoint("TOPLEFT", panel, "TOPLEFT", 6, y)
+      y = y - CARD_H - 6
+    end
     for _, section in ipairs(model.sections) do
       if #section.rows > 0 then
         y = y - GAP
         local line = Line(TITLE_H)
         Put(line.title, section.title, GOLD)
-        Put(line.note, ((section.more or 0) > 0 and format("+%d more, ", section.more) or "") .. (section.note or ""), GREY)
+        local more = (section.more or 0) > 0 and format("+%d more", section.more)
+        Put(line.note, more and section.note and more .. ", " .. section.note or more or section.note, GREY)
         for _, row in ipairs(section.rows) do
           line = Line(ROW_H)
           line.itemID, line.tips = row.id, row.tips
@@ -2428,8 +2450,8 @@ do
           Put(line.rate, row.rate, c or GREY)
           line.left:ClearAllPoints()                           -- a long name is cut, never the numbers
           line.left:SetPoint("LEFT", line, "LEFT", 29, 0)
-          line.left:SetPoint("RIGHT", row.wide and line.right or line.rate, "LEFT", -6, 0)
-          Put(line.left, (row.lead and "|cffff8040" .. row.lead .. "|r " or "") .. (row.count and "|cffa6a6a6" .. row.count .. "|r " or "") .. ItemName(row.id))
+          line.left:SetPoint("RIGHT", line.rate, "LEFT", -6, 0)
+          Put(line.left, (row.count and "|cffa6a6a6" .. row.count .. "|r " or "") .. ItemName(row.id))
         end
       end
     end

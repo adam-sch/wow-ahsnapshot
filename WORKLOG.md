@@ -17,7 +17,7 @@ work can resume from any machine.
 - [ ] Waiting for the player, in the game: one Darkmoon deck from single cards (buy one Portals set, combine it, read the deposit, list the deck); what Smelt Dark Iron requires; "still up" against the Auctions tab, and the deposit against the Sell view; the date of January's Faire in the calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
 - [ ] Waiting for the player: a phone alert that fails to send counts as told; the cure is in the service that sends it
 - [ ] Waiting for the player: whether to drop random-suffix and neutral-house rows of the price feed (the database grows by over 100 MB a day; this cannot be undone)
-- [ ] When the deck trade is proven: show it in the overview, up to about January 9 (decks fell about 25% after December's Faire)
+- [ ] When the deck trade is proven: show it in the overview, up to about January 9 (from the last two days of December's Faire to the week after, decks fell 33 to 41%; one Faire only, and hotfixes fell in those days too)
 - [ ] Mid-January, after two ordinary weeks: compare the holidays with the days around them, fit the ratings again, repeat the test of the seven days, try the evening trades again
 
 ## 2026-12-25 (night): the last seven days, a calmer overview, 0.14.0
@@ -28,8 +28,8 @@ work can resume from any machine.
 - **Evening trades are off** (`opps.EVENINGS`): ten replayed, four won, 40 g lost. The code stays for a test in January.
 - **"Medium" buys are called a coin flip:** 44% of 199 won, 0.3 g lost on average. High ones: 72% of 32, 7.7 g won.
 - **The player's own trades, 12-21 to 12-25:** 21 g ahead, 75 g without the Blinding Powder; farmed goods 89 g; 352 g in stock, which would bring 35 g less than it cost if all sold now.
-- **Sales counted twice:** a sale mail that moved up in the mailbox was recorded again. Fixed in the addon; four old doubles (about 3 to 4 g) are left in the database.
-- **Trades found:** Darkmoon decks from single cards (Portals: about 23 g of cards, a deck at 33 g, 5 to 8 g after the cut in each of the last 8 scans; Beasts: 141 g against 160 g, between 12 g lost and 31 g won). Dark Iron bars, about 6 g a batch of 8 ore (8 of 9 won). Neither is in the overview: both rest on game facts nobody has tried yet (`docs/GAME-FACTS.md`).
+- **Sales counted twice:** a sale mail that moved up in the mailbox was recorded again. Fixed in the addon; three old doubles, perhaps a fourth (Dense Stone), about 3 to 4 g in all, are left in the database.
+- **Trades found:** Darkmoon decks from single cards (Portals: about 23 g of cards, a deck at 33 g, 5 to 8 g after the cut in each of the last 8 scans, before deposits; Beasts: 141 g against 160 g, between 12 g lost and 31 g won). By our rates a deck costs 50 s, 2 g or 6 g to list for 2, 8 or 24 hours, and in the regional figures only about one listing in five sells: at that rate the lost deposits of 8-hour listings eat the whole gain of a Portals deck, so only a deck that sells at once pays. Dark Iron bars, about 6 g a batch of 8 ore (8 of 9 won). Neither is in the overview: both rest on game facts nobody has tried yet (`docs/GAME-FACTS.md`).
 - **Looked at and dropped:** a phone alert for high buys (they are gone within an hour), gear outside the guide, underpriced greens, the neutral house in either direction, smelting Thorium, raid goods for January, holding cards for the Faire.
 
 ## 2026-12-25 (01:00): Christmas is marked, and outdated PCs are named
@@ -445,7 +445,7 @@ Merged to `main` on 2026-12-15 (commit 69fdea9).
 
 | Place | What | Notes |
 |---|---|---|
-| Shared folder `G:\#storage\#data\wow-ah-tracker` on PLEXBOX (`/mnt/g/#storage/#data/wow-ah-tracker` from WSL) | 34 per-snapshot files, 2026-11-16 to 2026-12-15 | 24 pushed by `hambox` up to 2026-11-19, 10 by `plexbox`. From other PCs: `\\PLEXBOX\#storage\#data\wow-ah-tracker` (Windows share `#storage` = `G:\#storage`). |
+| Shared folder `G:\#storage\#data\wow-ah-tracker` on HAMHUB, then named PLEXBOX (`/mnt/g/#storage/#data/wow-ah-tracker` from WSL) | 34 per-snapshot files, 2026-11-16 to 2026-12-15 | 24 pushed by `hambox` up to 2026-11-19, 10 by `plexbox`. From other PCs: `\\HAMHUB\#storage\#data\wow-ah-tracker` (Windows share `#storage` = `G:\#storage`). |
 | hambox, Windows user `Work` | Most snapshots: game file (newest 30) and the analysis database (`analyzer/ahsnapshot.sqlite`) | Nothing pushed from hambox since 2026-11-19. Not reachable from PLEXBOX. |
 | PLEXBOX game file | `_forever_\WTF\Account\PDXBAGEL\SavedVariables\AHSnapshot.lua`, 10 snapshots | All pushed to the share on 2026-12-15. |
 | PLEXBOX analysis database | `~/code/personal/wow-ahsnapshot/analyzer/ahsnapshot.sqlite` (WSL) | Built 2026-12-15 from the share; realm alias `?` -> `CAMWOW US1 Realm 4 PvP`. Gitignored, rebuildable from the share. |
@@ -489,8 +489,8 @@ The databases are gitignored, so earlier analysis results were never in git.
    (`addon/AHSnapshot` into `_forever_\Interface\AddOns`).
 2. On hambox as `Work`: `git pull`, then `python analyzer/ahs.py push` and
    `python analyzer/ahs.py push --from-db` to get all of hambox's history into the share.
-3. On each PC and Windows user that plays: `tools\windows\ahs-upload.ps1 -ShareDir "\\PLEXBOX\#storage\#data\wow-ah-tracker" -Install`.
-4. On PLEXBOX nothing is manual: the user units `ahs-import.service` and `ahs-import.timer`
+3. On each PC and Windows user that plays: `tools\windows\ahs-upload.ps1 -ShareDir "\\HAMHUB\#storage\#data\wow-ah-tracker" -Install`.
+4. On HAMHUB (then PLEXBOX) nothing is manual: the user units `ahs-import.service` and `ahs-import.timer`
    (in `~/.config/systemd/user/`, added 2026-12-15) run `push` and then `import` hourly in this
    working copy, so keep whatever branch is checked out runnable. Logs:
    `journalctl --user -u ahs-import -n 30`; run now: `systemctl --user start ahs-import.service`.

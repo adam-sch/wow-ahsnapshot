@@ -6,11 +6,11 @@ proven facts only; for anything else, try one unit first.
 
 | Fact | Status | How we know | Checked |
 |---|---|---|---|
-| The auction house takes 5% of a sale | Proven | 7 of our own sales: 4.99% to 5.00% | 2026-12-21 |
+| The auction house takes 5% of a sale | Proven | 54 of our own sales; all 38 over 1 g were 4.99% to 5.00% | 2026-12-25 |
 | A 24 hour deposit is 60% of the vendor price in the item's data | Proven for one item | 269 Dark Iron Ore (5s each) showed 8g 7s | 2026-12-21 |
 | Listing times are 2, 8 and 24 hours, for 5%, 20% and 60% | Reported | [Umbral Market's table](https://umbralmarket.com/forever/auction-houses); the 24 hour rate matches ours. To do: read the 8 hour deposit in the Sell tab | 2026-12-21 |
 | The deposit comes back with a sale, unit by unit, and is lost on expiry or cancelling | Reported | [wowfah](https://wowfah.com/guides/wow-forever-auction-house-cut-and-deposit), 87,000 postings | 2026-12-21 |
-| The addon's duration codes 1, 2, 3 mean 2, 8, 24 hours | Assumed | the order of the menu. To do: compare one recorded listing with its real end | |
+| The addon's duration codes 1, 2, 3 mean 2, 8, 24 hours | Assumed | the order of the menu, which the game's own window code has too. To do: compare one recorded listing with its real end | |
 | Items without a vendor price cost next to nothing to list | Reported | same sources. To do: read it for Firewater in the Sell tab | 2026-12-21 |
 | **A vendor price in the item's data means a vendor buys it** | **False** | Blinding Powder has 1s 25c in its data and [no vendor takes it](https://us.forums.blizzard.com/en/wow/t/blinding-powder-has-sellprice-but-unable-to-sell-it-to-a-vendor/2427463) | 2026-12-21 |
 | 8 Dark Iron Ore make 1 bar, at the Black Forge | Reported | recipe data; the forge from a wiki. To do: read "Requires" in the Mining window | 2026-12-21 |
@@ -24,7 +24,13 @@ proven facts only; for anything else, try one unit first.
 | The addon can read your own auctions, sold ones too, and what the Sell and Buy views show | In the game's own window code, not seen working yet | the public copy of the game's interface files for this version. To do: compare "still up" with the Auctions tab once, and the deposit in the overview with the Sell view | 2026-12-23 |
 | A listing's price in that list is for one unit | Assumed | the code does not say; the addon takes whichever fits the posted price. To do: the same look at the Auctions tab | 2026-12-23 |
 | The Darkmoon Faire runs from 4 to 11 January 2027 in Elwynn | Reported | [a calendar read from the game files](https://kami-labs.fr/en/wow-forever/calendrier-wow-forever-janvier/), not from Blizzard. To do: look at the calendar in the game | 2026-12-22 |
-| Ace to Eight of one Darkmoon suit combine into the deck, anywhere and without a skill, and the deck can be listed | Not tried yet | decks are on sale in our own scans. To do: buy one Portals set, combine it, read the deck's deposit, list it | |
+| A Darkmoon deck can be listed, and costs 50 s, 2 g or 6 g for 2, 8 or 24 hours | Listing proven, deposit worked out | decks are on sale in our own scans; vendor price 10 g and our rates. To do: read the deposit in the Sell tab | 2026-12-25 |
+| Ace to Eight of one suit combine into the deck by using one of them, without a profession | Reported | [a guide of 2026-12-09](https://wow.gg/guides/wow-forever-darkmoon-decks). To do: buy one Portals set and combine it | 2026-12-25 |
+| Combining decks has no cooldown | Unknown | the guide does not say. To do: read the card's tooltip after the first deck | |
+| One full scan per account every 15 minutes | Proven | the addon's own scans since November | 2026-12-25 |
+| Prices work to the copper, so 1 copper under the cheapest is cheaper | Proven | our posts at 3999, 1655, 5876 and 2326 copper sold at exactly that | 2026-12-25 |
+| A listing of trade goods can sell in parts | Proven | 144 of 200 Bear Bruscitti sold | 2026-12-25 |
+| The goblin auction houses are a market of their own | Proven | 0 to 2% of prices the same as ours, see the row on the price feed | 2026-12-21 |
 | An artisan Craftsman's Writ pays up to 6 g, once each | Reported | the hotfix note of 2026-12-08; no amount seen yet. To do: hand in one | 2026-12-22 |
 
 ## Hotfixes that moved our items

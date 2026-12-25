@@ -17,8 +17,7 @@ from .opps import MIN_GAIN, Board, Holding, Opp
 HOURLY_DAYS = 8                    # a full week of hourly prices, however late in the day it is
 DAILY_DAYS = 45
 RECENT_TRADES = 12
-NOTE = ("Every opportunity is a test, from one or two weeks of prices. Gains are the most it can bring: in a replay of four days, evening "
-        "trades brought about a third of that, and half never reached their price.")
+NOTE = ("Every opportunity is a test, from one or two weeks of prices. Gains are the most it can bring.")
 
 
 def page_data(conn: sqlite3.Connection, board: Board, extras: dict | None = None) -> dict:
