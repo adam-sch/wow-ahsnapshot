@@ -3,6 +3,23 @@
 Newest entry first. Each entry says where the data is, what changed, and what is next, so
 work can resume from any machine.
 
+## Task list, in the order of work (2026-12-25, 00:55)
+
+- [x] Phone alert when a PC has an outdated addon
+- [x] Mark Christmas and other unusual days, weights at 1
+- [ ] In work: what a week of prices can tell, to replace the Tuesday and Saturday peaks (they assume those are the highest)
+- [ ] In work: overview panel and tooltip restyled: more room, easy at a glance, one style, small pictures of the week
+- [ ] In work: opportunities and obvious things we miss, with the newer data and the player's own trades
+- [ ] Build the first two, try them with real prices, have them reviewed, release
+- [ ] Build what the search finds, only if it holds on days it was not chosen on and passes the checklist in `docs/GAME-FACTS.md`
+- [ ] Time-left bands are stored one too high (1 to 4 instead of 0 to 3): correct in the addon and in old rows; only `deals.py` reads them
+- [ ] Phone alert: a message over 200 characters is cut, and one that fails to send counts as told
+- [ ] Remaining audits: dashboard and alerts as the player; dead code and game facts
+- [ ] After 12-26: three-day results of the high buys since 12-22
+- [ ] Waiting for the player: in the game, compare the overview's "still up" with the Auctions tab, and its deposit with the Sell view; the date of January's Faire in the game's calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
+- [ ] Waiting for the player: whether to drop random-suffix and neutral-house rows of the price feed (the database grows by over 100 MB a day; this cannot be undone)
+- [ ] Mid-January: compare the holidays with the days around them, fit the ratings again
+
 ## 2026-12-25 (01:00): Christmas is marked, and outdated PCs are named
 
 - **Unusual days** (`periods.py`, `ahs.py periods`): launch, Thanksgiving, first raids, Winter Veil, Christmas week, New Year week, the Hardcore launch of February 4. Marked by date, so all recorded prices are covered. Every weight is 1: the file for the addon and the page came out identical on a fixed moment. So far Christmas week stands 1% over the days before it (4 days, 949 items, no days after it yet).
