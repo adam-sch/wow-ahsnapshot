@@ -1197,8 +1197,10 @@ local function ReadInbox()
     local equal = EqualSales(sig)
     local gone = take.equal - equal
     if gone > 0 then
-      local left = take.n > gone and { n = take.n - gone, equal = equal } or nil
-      for place = gone + 1, left and take.equal or 0 do left[place - gone] = take[place] end      -- the rest moved up
+      local left, kept = take.n > gone and { n = take.n - gone, equal = equal } or nil, 0
+      for place = 1, left and take.equal or 0 do               -- of mails taken one after another, whichever went: the rest moved up
+        if take[place] and kept < left.n then left[place], kept = true, kept + 1 end
+      end
       taken[sig] = left
     end
   end
@@ -1465,15 +1467,15 @@ local function AddLines(tooltip, itemID)
       Row("  to sell from " .. When(buy.list), Look.Each(buy.sell), dear and GREY or Look.high)
     elseif guide then
       local percent, word, cost = Chance.Buy(itemID)
-      local under = word ~= "high" and Chance.HighUnder(itemID)
+      local limit = Chance.HighUnder(itemID)
       if word == "high" and cost < Chance.STAKE then
         Rate("Buy", format("high, but only a %d g trade", floor(cost / 10000)), word, 1, GREY)
       elseif percent then
-        Rate("Buy", (word == "medium" and "coin flip" or word == "low" and under and "not now" or word) .. (word == "high" and own and own.n and own.n > 0 and ", but you hold some" or Chance.Glut(itemID) and ", twice the usual on sale" or under and ", good under " .. Look.Each(under) or ""), word, Look.STEP[word])
+        Rate("Buy", (word == "medium" and "coin flip" or word == "low" and limit and "not now" or word) .. (word == "high" and own and own.n and own.n > 0 and ", but you hold some" or Chance.Glut(itemID) and ", twice the usual on sale" or limit and (word == "high" and ", up to " or ", good under ") .. Look.Each(limit) or ""), word, Look.STEP[word])
       elseif word and word ~= "trade under 5 g" then
         Row("Buy", word, GREY)
-      elseif under and not (word and seen and seen <= under) then      -- too small a trade is no buy at any price
-        Row("Buy", "good under " .. Look.Each(under), GREY)
+      elseif limit and not (word and seen and seen <= limit) then      -- too small a trade is no buy at any price
+        Row("Buy", "good under " .. Look.Each(limit), GREY)
       end
     end
   end
@@ -1731,12 +1733,12 @@ do
     for _, row in ipairs(finds) do taken[row.id], purse = true, purse - row.cost end
     purse = purse * Chance.SHARE
     for itemID in pairs(type(db.live.book) == "table" and db.live.book or {}) do
-      local percent, word, cost, units, price = Chance.Buy(itemID)
+      local percent, word, cost, _, price = Chance.Buy(itemID)
       if percent and cost >= Chance.STAKE and price >= Chance.UNIT and not taken[itemID] and not own[itemID] and not bought[tostring(itemID)]
         and not bags[itemID] and not posts.units[itemID] then
         local under, guide, book = Chance.HighUnder(itemID), GuideFor(itemID), db.live.book[itemID]
         if under and guide[2] * SALE_CUT > under then
-          local good, sum = tonumber(book[6]) or units, tonumber(book[7]) or cost      -- those at the limit or less
+          local good, sum = tonumber(book[6]) or 0, tonumber(book[7]) or 0      -- those at the limit or less
           local function Pays(price) return guide[2] >= ceil(price * Chance.GAIN / SALE_CUT) end
           if word == "high" and sum >= Chance.STAKE and Pays(sum / good) then
             out[#out + 1] = { id = itemID, cost = sum, units = good, limit = under, sell = guide[2],
@@ -1944,7 +1946,7 @@ do
     for i = 1, min(#sure, 3) do today.rows[#today.rows + 1] = SureRow(sure[i]) end
     for i = 1, min(#near, 3) do
       almost.rows[i] = { id = near[i].id, price = Each(near[i].under), rate = "now " .. Each(near[i].now, true),
-        tips = { "A good buy at " .. Each(near[i].under) .. " or less, not at the price now" } }
+        tips = { "A good buy at " .. Each(near[i].under) .. " or less; too few are there for that now" } }
     end
     return today, later, almost, #finds + #sure > 0
   end

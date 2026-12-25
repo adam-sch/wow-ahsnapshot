@@ -774,7 +774,7 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
              "1100, 1150, 1200, 1250, 1300, 0, 1200 } } }")
     _, frame, lua, sim = run(rated, dumped)
     lines = lua.eval("SIM.hover")(LEATHER).split("\n")
-    checks.append(("tooltip: how sure a purchase and a listing are", len(sim.errors) == 0 and "Buy | high" in lines
+    checks.append(("tooltip: how sure a purchase and a listing are", len(sim.errors) == 0 and "Buy | high, up to 11s 25c" in lines
                    and any(re.fullmatch(r"Sell now \| \d+% at 10s 99c", x) for x in lines) and not any("at 14s" in x for x in lines)))
     checks.append(("overview: what is rated high to buy, what it costs and brings", "[Buy 650] Rugged Leather | 11s 25c\n  each, at most\n  high chance of a gain | meter 122\n  about 60g now\n  sell from 14s\n"
                    "  a test: within 3 days" in frame))
@@ -1227,6 +1227,18 @@ def trade_checks(epoch: int) -> list[tuple[str, bool]]:
                 "C_AuctionHouse.ConfirmCommoditiesPurchase(1, 1); SIM.fire('COMMODITY_PURCHASE_SUCCEEDED') end")
     checks.append(("only the newest 2000 trades are kept; an unreported price stays empty",
                    len(trades()) == 2000 and trades()[-1] == ["2112", str(epoch), "B", "1", "1", "", ""]))
+    g.AHSnapshotDB.trades = lua.table()
+    for label, first, second in (("from the bottom up", 3, 2), ("from the top down", 2, 3)):
+        mails()
+        mails(sale, sale, sale)
+        before = len(trades())
+        g.TakeInboxMoney(first)
+        g.TakeInboxMoney(second)
+        mails(sale, sale)          # one of the two is gone, the other still on its way
+        g.TakeInboxMoney(2)
+        asked = len(trades())
+        g.TakeInboxMoney(1)
+        checks.append((f"three equal mails, two taken {label}: asked again it is no new sale, the untouched one is", asked == before + 2 and len(trades()) == before + 3))
     lua.execute("function GetInboxInvoiceInfo() error('boom') end")
     sim.fire("MAIL_INBOX_UPDATE")
     sim.fire("MAIL_INBOX_UPDATE")
