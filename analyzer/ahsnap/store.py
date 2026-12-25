@@ -87,6 +87,15 @@ CREATE TABLE IF NOT EXISTS trades (  -- your own auction house trades (addon 0.7
     extra  INTEGER,                  -- P duration (1-3), S the cut in copper
     PRIMARY KEY (ts, seq, kind, qty)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS fates (   -- what became of your auctions (addon 0.15.0 and later); see outcomes.py
+    ts     INTEGER NOT NULL,
+    seq    INTEGER NOT NULL,
+    kind   TEXT NOT NULL,            -- P post, A auction in your list, G gone from it, C cancelled, M mail, F find of a scan
+    ref    TEXT NOT NULL,            -- auction ID; M: S sold, E expired, R cancelled; F: its kind
+    key    TEXT NOT NULL,            -- item key, or "n:Name" of a mail
+    info   TEXT NOT NULL,            -- the other fields as the addon wrote them, see AHSnapshot.lua
+    PRIMARY KEY (ts, seq, kind, ref)
+) WITHOUT ROWID;
 """
 
 EXT_SCHEMA = """
@@ -382,6 +391,7 @@ class GameFile:
     snapshots: list[dict]
     names: dict
     trades: list[str]       # the addon's trade records, see parse_trade
+    fates: list[str]        # its records of what became of your auctions, see import_fates
 
 
 def read_game_file(path: Path | str) -> GameFile:
@@ -398,10 +408,8 @@ def read_game_file(path: Path | str) -> GameFile:
                 snap[name] = _unpack(snap[name])
     # v1 files cached names under merged keys, so don't trust them
     names = (data.get("items") or {}) if (data.get("version") or 1) >= MIN_KEY_VERSION else {}
-    trades = data.get("trades") or []
-    if isinstance(trades, dict):
-        trades = [trades[k] for k in sorted(trades)]
-    return GameFile(snapshots, names, trades)
+    trades, fates = ([x[k] for k in sorted(x)] if isinstance(x, dict) else x for x in (data.get("trades") or [], data.get("fates") or []))
+    return GameFile(snapshots, names, trades, fates)
 
 
 def parse_trade(text) -> tuple | None:
@@ -435,6 +443,19 @@ def import_trades(conn: sqlite3.Connection, trades: list[str]) -> int:
             if row:
                 conn.execute("UPDATE trades SET key = ? WHERE key = ?", (row[0], name))
     return new
+
+
+def import_fates(conn: sqlite3.Connection, fates: list[str]) -> int:
+    """Store the records "seq|epoch|kind|id|item|the rest"; returns how many were new. Others are left out."""
+    rows = []
+    for text in fates:
+        parts = str(text).split("|", 5)
+        if len(parts) >= 4 and parts[0].isdigit() and parts[1].isdigit() and parts[2] in ("P", "A", "G", "C", "M", "F"):
+            rows.append((int(parts[1]), int(parts[0]), *parts[2:4], *(parts[4:] + ["", ""])[:2]))
+    if not rows:
+        return 0
+    with conn:
+        return conn.executemany("INSERT OR IGNORE INTO fates VALUES (?, ?, ?, ?, ?, ?)", rows).rowcount
 
 
 def snapshot_id(snap: dict) -> str:
@@ -571,5 +592,6 @@ def import_file(conn: sqlite3.Connection, path: Path | str) -> ImportResult:
             price_rows += n
     if counts["imported"]:
         infer_houses(conn)
+    import_fates(conn, game.fates)
     return ImportResult(path, len(snapshots), counts["imported"], counts["skipped"], counts["outdated"],
                         price_rows, import_trades(conn, game.trades))

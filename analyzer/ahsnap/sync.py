@@ -92,12 +92,13 @@ class PushResult:
     outdated: int = 0
     newest: int | None = None   # epoch of the newest snapshot in the game file
     trades: list[str] = field(default_factory=list)   # the file's trade records; the raw import stores them
+    fates: list[str] = field(default_factory=list)    # likewise, what became of your auctions
 
 
 def push_file(saved_vars: Path, dest: Path, machine: str | None = None,
               account: str | None = None) -> PushResult:
     game = store.read_game_file(saved_vars)
-    return _push(game.snapshots, game.names, dest, PushResult(saved_vars, trades=game.trades),
+    return _push(game.snapshots, game.names, dest, PushResult(saved_vars, trades=game.trades, fates=game.fates),
                  machine or socket.gethostname(), account or saved_vars.parent.parent.name)
 
 
@@ -216,6 +217,7 @@ def split_raw_files(conn: sqlite3.Connection, folder: Path) -> RawResult:
             continue
         result.written += r.written
         result.trades += store.import_trades(conn, r.trades)
+        store.import_fates(conn, r.fates)
         with conn:
             conn.execute("INSERT OR REPLACE INTO synced_files(name, status) VALUES (?, ?)", (name, stamp))
     return result

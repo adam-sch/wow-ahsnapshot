@@ -38,11 +38,15 @@
 --   },
 --   tradeSeq  = N,                                                         -- since 0.7.0
 --   trades    = { "seq|epoch|kind|item|quantity|amount|extra", ... },      -- since 0.7.0, oldest first
+--   fates     = { "seq|epoch|kind|id|item|units|price|a|b|c|d|e", ... },  -- since 0.15.0, oldest first
+--   fateSeq   = N,
+--   mine      = { [character GUID] = { [auction ID] = "units/status" } },  -- your auctions as last seen
+--   mails     = { { subject and money, epoch it runs out }, ... },         -- the auction house's mails already in fates
 --   live      = { t, house, going, thin, book, finds },   -- the last Alliance scan, by itemID: see Going, Chance.Book, Find
 --   quick     = { [itemID] = { t, sell } },               -- dumped stacks bought, to be sold the same day
 --   panel     = { x, y },                                 -- where the overview was dragged to
 --   greeted   = { t, lines, rich },                       -- the last greetings, not to be repeated; 1,000 gold was seen
---   seenVersion = "0.14.1",                               -- its news was said
+--   seenVersion = "0.15.0",                               -- its news was said
 -- }
 -- PACKED (since 0.7.0): the table is stored as a few long strings, { "key=value;key=value;...", ... },
 -- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
@@ -104,12 +108,24 @@
 --               invoice, amount is the money in the mail (after the cut) and extra is empty.
 -- item is an itemKey, or "n:Name" where the game gives only a name (sale mails). seq counts up, so
 -- two equal trades in the same second stay apart. The newest MAX_TRADES are kept.
+--
+-- fates (since 0.15.0) tells what becomes of your auctions, so that the chances shown can be checked against what
+-- really sold. Copper per unit; empty where not known. The newest Fate.MAX are kept.
+--   P  a post:      id, item, units, price, duration, the chance shown (percent), cheapest on sale, units on sale for
+--                   that price or less, market value and units on sale in the last scan
+--   A  an auction in your list, when it is first seen there and when it changed: id, item, units, price, status
+--                   (the client's 0 = active, 1 = sold), epoch it ends
+--   G  an auction that is no longer in your list: id
+--   C  you cancelled: id
+--   M  a mail of the auction house, once: id = "S" sold, "E" expired or "R" cancelled, item "n:Name", units, money in
+--                   the mail (in all), seconds until the mail runs out
+--   F  a find of a scan: id = its kind, item, units, limit, the price to sell at
 
 local ADDON_NAME = ...
 
 -- Said at login. The .toc has it too, but the game may still hold the .toc from before the update after a /reload.
-local VERSION = "0.14.1"
-local NEWS = "more room between the parts of item tooltips."   -- said once
+local VERSION = "0.15.0"
+local NEWS = "it now notes what becomes of your auctions, to check its chances against real sales."   -- said once
 
 local DB_VERSION         = 3
 local REPLICATE_COOLDOWN = 15 * 60 -- server allows one full scan per account per 15 minutes
@@ -135,6 +151,7 @@ local LISTING_MIN_BUYOUT   = 5000  -- 50 silver
 
 local PACK_CHUNK = 50000           -- characters per string of a packed table, see PACKED above
 local MAX_TRADES = 2000            -- own trades kept in the game file
+local Fate = { MAX = 3000, SAME_MAIL = 900 }    -- what becomes of your auctions, see db.fates; seconds two sights of one mail may differ
 local KEEP_IMPORTED = 2            -- scans kept in the game file although the analyzer has them
 
 -- What GetReplicateItemTimeLeft gives, 1 to 4, as stored in a listing; anything else is recorded as unknown.
@@ -279,6 +296,8 @@ local function InitDB()
   end
   db.trades = db.trades or {}
   db.tradeSeq = db.tradeSeq or 0
+  for _, name in ipairs({ "fates", "mine", "mails" }) do db[name] = type(db[name]) == "table" and db[name] or {} end
+  db.fateSeq = db.fateSeq or 0
 end
 
 -- The cooldown is per account and shared by every addon, so also honour
@@ -888,6 +907,7 @@ local function Finalize(state)
     if loc.house == "Alliance" then
       db.live = { t = state.serverTime, house = loc.house, going = going, thin = thin, book = book, finds = finds }
     end
+    pcall(Fate.Finds, finds)
     local shown, problem = pcall(ShowFinds)   -- the scan is saved already; never undo that
     if not shown then Print("Could not show the opportunities: " .. tostring(problem)) end
   end
@@ -1138,6 +1158,96 @@ local function AddTrade(kind, item, quantity, amount, extra)
   end
 end
 
+function Fate.Log(kind, id, ...)
+  local parts = { ... }
+  for i = 1, select("#", ...) do
+    local x = parts[i]
+    parts[i] = type(x) == "number" and format("%.0f", x) or type(x) == "string" and x:gsub("|", "") or ""
+  end
+  db.fateSeq = db.fateSeq + 1
+  db.fates[#db.fates + 1] = format("%d|%d|%s|%s|%s", db.fateSeq, GetServerTime(), kind,
+    type(id) == "number" and format("%.0f", id) or id or "", table.concat(parts, "|"))
+  while #db.fates > Fate.MAX do                                  -- finds go first: the rest settles your posts
+    local oldest = 1
+    for i, fate in ipairs(db.fates) do
+      if fate:match("^%d+|%d+|F|") then oldest = i break end
+    end
+    table.remove(db.fates, oldest)
+  end
+end
+
+function Fate.Finds(finds)
+  if not db.settings.trackTrades then return end
+  for itemID, find in pairs(finds) do Fate.Log("F", find.kind, itemID, find.units, find.limit, find.sell) end
+end
+
+-- What was shown and on sale at the moment of a post. Read before the auction appears among the offers.
+function Fate.Moment(itemID, price)
+  local cheapest, ahead
+  if C_AuctionHouse.GetNumCommoditySearchResults then
+    for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0 do
+      local offer = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+      if offer and offer.unitPrice then
+        cheapest, ahead = min(cheapest or offer.unitPrice, offer.unitPrice), ahead or 0
+        if offer.unitPrice <= price then ahead = ahead + (offer.quantity or 0) end
+      end
+    end
+  end
+  local live = type(db.live) == "table" and db.live or {}
+  local book = GetServerTime() - (tonumber(live.t) or 0) <= Chance.SCAN_AGE and type(live.book) == "table" and live.book[itemID] or {}
+  return { (Chance.Sell(itemID, price)), cheapest, ahead, book[1], book[2] }
+end
+
+-- Your list as the game has just sent it, whole: what is new in it, what changed, and what is gone.
+function Fate.List(auctions)
+  local who = UnitGUID and UnitGUID("player") or "?"
+  local before, now = type(db.mine[who]) == "table" and db.mine[who] or {}, {}
+  for _, a in ipairs(auctions) do
+    now[a.id] = format("%d/%d", a.units, a.status)
+    if before[a.id] ~= now[a.id] then Fate.Log("A", a.id, a.key, a.units, a.price, a.status, a.ends) end
+  end
+  for id in pairs(before) do
+    if not now[id] then Fate.Log("G", id) end
+  end
+  db.mine[who] = now
+end
+
+-- The mails of auctions that sold, ran out or were cancelled, each once. A mail has no number: it is known by its subject,
+-- its money and the moment it runs out, which is worked out anew at each look and may come out a little later.
+function Fate.Mail()
+  local now, known, left = GetServerTime(), {}, {}
+  for _, mail in ipairs(db.mails) do
+    if mail[2] > now then known[#known + 1] = mail end
+  end
+  for i = 1, #known do left[i] = known[i] end
+  local kinds = { S = AUCTION_SOLD_MAIL_SUBJECT, E = AUCTION_EXPIRED_MAIL_SUBJECT, R = AUCTION_REMOVED_MAIL_SUBJECT }
+  for index = 1, GetInboxNumItems and GetInboxNumItems() or 0 do
+    local _, _, _, subject, money, _, days = GetInboxHeaderInfo(index)
+    for kind, text in pairs(type(subject) == "string" and type(days) == "number" and kinds or {}) do
+      local prefix = type(text) == "string" and text:match("^(.-)%%s$")
+      if prefix and prefix ~= "" and subject:sub(1, #prefix) == prefix and (kind ~= "S" or (money or 0) > 0) then
+        local sig, ends, old = subject .. "/" .. format("%.0f", kind == "S" and money or 0), now + floor(days * 86400), nil
+        for i, mail in ipairs(left) do
+          if mail[1] == sig and math.abs(mail[2] - ends) <= Fate.SAME_MAIL then old = i break end
+        end
+        if old then
+          local mail = table.remove(left, old)
+          mail[2] = min(mail[2], ends)
+        else
+          known[#known + 1] = { sig, ends }
+          local name = subject:sub(#prefix + 1)
+          local plain, stack = name:match("^(.-)%s*%((%d+)%)$")
+          local units = tonumber(stack) or kind == "S" and inbox[index] and inbox[index].quantity
+          if not units and GetInboxItem then units = select(4, GetInboxItem(index, 1)) end
+          Fate.Log("M", kind, "n:" .. (plain or name), tonumber(units) or 1, money, ends - now)
+        end
+        break
+      end
+    end
+  end
+  db.mails = known
+end
+
 -- A problem here must never reach the game's own buying, posting or mail code, or stop a scan.
 local tradeErrorShown
 local function Guard(fn)
@@ -1159,7 +1269,8 @@ local function OnPost(location, duration, quantity, price)
   local itemID = location and C_Item.GetItemID(location)
   if not itemID or not price or price <= 0 then return end
   local link = C_Item.GetItemLink and C_Item.GetItemLink(location)
-  pendingPost = { item = LinkKey(itemID, link), quantity = quantity or 1, price = price, duration = duration }
+  local told, moment = pcall(Fate.Moment, itemID, price)
+  pendingPost = { item = LinkKey(itemID, link), quantity = quantity or 1, price = price, duration = duration, moment = told and moment or {} }
 end
 
 local function EqualSales(sig, upTo)                            -- how many, and with an index which of them that one is
@@ -1235,6 +1346,7 @@ local function HookTrades()
       pendingBids[auctionID] = { item = LinkKey(itemID, info.itemLink), quantity = info.quantity or 1, total = amount }
     end
   end)
+  Hook("CancelAuction", function(auctionID) Fate.Log("C", auctionID) end)
   Hook("PostCommodity", OnPost)
   Hook("ConfirmPostCommodity", OnPost)
   local function OnPostItem(location, duration, quantity, _, buyout) OnPost(location, duration, quantity, buyout) end
@@ -1258,12 +1370,17 @@ local TradeEvents = {
     pendingBids[auctionID] = nil
     if p then AddTrade("B", p.item, p.quantity, p.total) end
   end,
-  AUCTION_HOUSE_AUCTION_CREATED = function()
+  AUCTION_HOUSE_AUCTION_CREATED = function(auctionID)
     local p = pendingPost
     pendingPost = nil
-    if p then AddTrade("P", p.item, p.quantity, p.price, p.duration) end
+    if not p then return end
+    AddTrade("P", p.item, p.quantity, p.price, p.duration)
+    Fate.Log("P", tonumber(auctionID), p.item, p.quantity, p.price, p.duration, unpack(p.moment, 1, 5))
   end,
-  MAIL_INBOX_UPDATE = ReadInbox,
+  MAIL_INBOX_UPDATE = function()
+    ReadInbox()
+    Fate.Mail()
+  end,
 }
 for event, fn in pairs(TradeEvents) do TradeEvents[event] = Guard(fn) end
 
@@ -1638,7 +1755,7 @@ do
   function Overview.ReadOwn()
     if not (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo) then return end
     if C_AuctionHouse.HasFullOwnedAuctionResults and not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
-    local now, seen = GetServerTime(), { up = {}, sold = 0, sales = 0 }
+    local now, seen, list = GetServerTime(), { up = {}, sold = 0, sales = 0 }, {}
     seen.t = now
     for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
       local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
@@ -1646,6 +1763,10 @@ do
       if info and info.itemKey and units > 0 then
         local key = LinkKey(info.itemKey.itemID, info.itemLink)
         local price = buyout and UnitPrice(key, buyout, units)
+        if info.auctionID then
+          list[#list + 1] = { id = info.auctionID, key = key, units = units, price = price, status = tonumber(info.status) or 0,
+                              ends = info.timeLeftSeconds and now + info.timeLeftSeconds }
+        end
         if info.status == 1 then
           seen.sold, seen.sales = seen.sold + 1, seen.sales + (price or 0) * units * SALE_CUT
         else
@@ -1655,6 +1776,7 @@ do
     end
     mine = seen
     Overview.Later()
+    Guard(Fate.List)(list)
   end
 
   -- Your auctions that still run: units and prices by item ID, the auctions, how many, the first to end. From the game's

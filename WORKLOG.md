@@ -13,13 +13,27 @@ work can resume from any machine.
 - [x] Time left of an auction: read correctly (1 to 4: under 30 min, 2 h, 12 h, longer); the addon keeps 4 from 0.14.0 on
 - [x] Phone alert: a message over 200 characters no longer loses its end, the rest comes an hour later
 - [x] Remaining audits: dashboard and alerts as the player; dead code and game facts
-- [ ] More data: record what happens to the player's own posts (entry below)
+- [x] More data: record what becomes of the player's own posts (0.15.0, entry below)
+- [ ] When about 60 posts are settled (`ahs.py outcomes`): compare the sell chances with what sold, correct the formula if it is as gloomy as 32 earlier posts suggest
+- [ ] Waiting for the player: which outside source of data to add, if any (entry below)
 - [ ] After 12-26: three-day results of the high buys since 12-22
 - [ ] Waiting for the player, in the game: one Darkmoon deck from single cards (buy one Portals set, combine it, read the deposit, list the deck); what Smelt Dark Iron requires; "still up" against the Auctions tab, and the deposit against the Sell view; the date of January's Faire in the calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
 - [ ] Waiting for the player: a phone alert that fails to send counts as told; the cure is in the service that sends it
 - [ ] Waiting for the player: whether to drop random-suffix and neutral-house rows of the price feed (the database grows by over 100 MB a day; this cannot be undone)
 - [ ] When the deck trade is proven: show it in the overview, up to about January 9 (from the last two days of December's Faire to the week after, decks fell 33 to 41%; one Faire only, and hotfixes fell in those days too)
 - [ ] Mid-January, after two ordinary weeks: compare the holidays with the days around them, fit the ratings again, repeat the test of the seven days, try the evening trades again
+
+## 2026-12-25 (morning): how to get more data, 0.15.0
+
+- **The question:** more data, without leaving the game running (it logs an idle player off).
+- **Prices are not what is missing.** They come every hour with the game closed, and the sell formula stops learning from them after about 3 days (error 0.551 after 3, 0.544 after 7). What really sells is missing: of 32 posts for 2 or 8 hours (without Blinding Powder) 24 sold out, where the formula expected about 14.
+- **0.15.0 records it** without any effort: `fates` in the game file, table `fates`, `ahs.py outcomes`. Every find of a scan is kept too.
+- **Bargains last minutes:** of 22 dumped stacks 1 was still there 15 minutes later, 6 of 41 showed up in an hourly price. Only a scan at the auctioneer finds them, about 1.5 in an hour.
+- **Other auction houses** (US 113, 111, EU 110) move alike over a day (rank r 0.61 to 0.65 for the 100 most traded items), tell nothing in advance, and rebound differently, so they do not belong in the fit. They could serve as separate tests of the buy chance.
+- **Sources looked at, none added:** Blizzard's own web API (every listing, about hourly, free; needs the player's own login, an authenticator and accepted terms; data to be deleted after 30 days); Touchstone (a free daily file with estimated units sold per item, by one hobbyist); the public files of TradeSkillMaster (mostly what we have).
+- **Umbral Market's terms contradict each other:** the page for developers invites one request per house and hour, the general terms forbid automated bulk access without written permission. We stay at one house, one request an hour. Before any more: ask them.
+- **The seven days hold in older weeks too:** in all six weeks since 11-17 the next day's average was 10% dearer after 5 to 7 dearer days in 38 to 55% of cases, after 0 or 1 in 14 to 18%. Part of that is a low price returning to normal.
+- **Raid supplies as a group** were about 10% cheaper from Thursday to Sunday afternoon in all four weeks; hotfixes and the raid opening fall in them. Test again with January's weeks.
 
 ## 2026-12-25 (early morning): dashboard and alerts read as the player
 

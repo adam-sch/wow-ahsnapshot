@@ -44,6 +44,8 @@ It targets the Forever client (`## Interface: 16001`, modern `C_AuctionHouse` AP
 
 **Your own trades** (0.7.0 and later): the addon notes what you buy and post at the auction house, and each sale when you take its money from the mail. It only watches: it never buys, posts or takes mail. `ahs.py trades` and `ahs.py opps` use the records. They are kept when you clear snapshots.
 
+**What becomes of your auctions** (0.15.0 and later): with each post the addon notes the chance it showed and what stood before it on sale; then your auctions as the game lists them, those you cancel, and the mails of auctions that sold or ran out. `ahs.py outcomes` lists each post with its result, and how often posts with a high, medium or low chance really sold.
+
 **Update to 0.7.0 before collecting many scans.** The game can't load an addon file with more than 262,144 different values. It then starts with an empty file and overwrites the full one. Versions before 0.7.0 reached that after about 13 to 15 scans. 0.7.0 stores each scan as a few long strings and repacks older scans at login.
 
 **What's stored per snapshot:** time, realm, your faction, which auction house it was (Alliance, Horde, or Neutral for the goblin houses in Booty Bay, Gadgetzan and Everlook), the zone and auctioneer, and for each item: number of auctions, total quantity, and unit buyout prices (min, 10th/25th/50th percentile weighted by quantity, max).
@@ -179,6 +181,7 @@ python ahs.py opps --alert      # for an hourly check: only what became worth do
 python ahs.py opps --at "2026-12-22 10:00"
 python ahs.py guide [item]      # buy at, sell at, the highest price of each of the last 7 days, and how sure they are
 python ahs.py trades            # what you bought, posted and sold, the profit, and what you hold
+python ahs.py outcomes          # what became of your auctions, against the chance the addon showed
 python ahs.py periods           # holidays and events, how far prices in them stood from the days around, and their weights
 python ahs.py gone "Blinding Powder"      # given away or used up: off your stock, its cost counts as a loss
 python ahs.py config --plan-export on   # every 'import' also writes <shared folder>/exports/plan.txt and plan.html

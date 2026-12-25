@@ -1111,6 +1111,68 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     return checks
 
 
+def fate_checks(lua, sim, potion, mails) -> list[tuple[str, bool]]:
+    """What becomes of the player's auctions: posts, the game's list, cancellations and mails."""
+    g = lua.globals()
+    checks = []
+    fates = lambda: [t.split("|")[2:] for t in g.AHSnapshotDB.fates.values()]  # noqa: E731
+    checks.append(("a post's fate starts with the auction's number", fates()[0][:6] == ["P", "5", "12820", "70", "17000", "1"] and len(fates()) == 2))
+    lua.execute("""
+      SIM.offers = { { unitPrice = 900, quantity = 30 }, { unitPrice = 1000, quantity = 12 }, { unitPrice = 1100, quantity = 99 } }
+      function C_AuctionHouse.GetNumCommoditySearchResults() return #SIM.offers end
+      function C_AuctionHouse.GetCommoditySearchResultInfo(_, i) return SIM.offers[i] end
+      function C_AuctionHouse.GetNumOwnedAuctions() return #SIM.owned end
+      function C_AuctionHouse.GetOwnedAuctionInfo(i) return SIM.owned[i] end
+      function C_AuctionHouse.HasFullOwnedAuctionResults() return not SIM.partial end
+      function UnitGUID() return SIM.who end
+      SIM.who = "Player-1"
+      function SIM.A(id, n, price, status) return { auctionID = id, itemKey = { itemID = 12820 }, quantity = n, buyoutAmount = price, status = status, timeLeftSeconds = 100 } end
+      AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = "Auction expired: %s", "Auction cancelled: %s"
+      """)
+    g.C_AuctionHouse.PostCommodity(potion, 1, 10, 1000)
+    sim.fire("AUCTION_HOUSE_AUCTION_CREATED", 9)
+    checks.append(("with a post: the cheapest on sale, and the units that stand before it", fates()[-1][7:9] == ["900", "42"]))
+
+    def own(rows, n):
+        before = len(fates())
+        lua.execute(f"SIM.owned = {{ {rows} }}")
+        sim.fire("OWNED_AUCTIONS_UPDATED")
+        return len(fates()) == before + n and [f[:2] + f[3:4] + f[5:6] for f in fates()[before:]]
+
+    checks.append(("your list: new auctions once", own("SIM.A(9, 10, 1000, 0), SIM.A(8, 5, 1000, 0)", 2) and own("SIM.A(9, 10, 1000, 0), SIM.A(8, 5, 1000, 0)", 0) == []))
+    checks.append(("some sold, one sold out: both changes", own("SIM.A(9, 4, 1000, 0), SIM.A(8, 5, 1000, 1)", 2) == [["A", "9", "4", "0"], ["A", "8", "5", "1"]]))
+    lua.execute("SIM.who = 'Player-2'")
+    checks.append(("another character's list does not end these", own("", 0) == []))
+    lua.execute("SIM.who = 'Player-1'; SIM.partial = true")
+    checks.append(("nor does a list that is not whole", own("", 0) == []))
+    lua.execute("SIM.partial = false")
+    checks.append(("gone from the list", own("SIM.A(9, 4, 1000, 0)", 1) == [["G", "8"]]))
+
+    old = dict(subject="Auction expired: Dark Rune (6)", money=0)
+    sold = dict(kind="seller", name="Dark Rune", gross=30000, deposit=0, cut=1500, count=1, money=28500, subject="Auction successful: Dark Rune")
+    n = len(fates())
+    mails(old, sold, old, dict(subject="Hello", money=5))
+    checks.append(("mails of auctions, equal ones too, each once", [f[:5] for f in fates()[n:]] == [["M", "E", "n:Dark Rune", "6", "0"], ["M", "S", "n:Dark Rune", "1", "28500"], ["M", "E", "n:Dark Rune", "6", "0"]]
+                   and fates()[-1][5] == str(int(29.9 * 86400))))
+    sim.epoch += 300                 # the game's figure for a mail is not renewed at every look
+    mails(old, old)
+    checks.append(("looked at again, one taken: nothing new", len(fates()) == n + 3))
+    sim.epoch += 7200
+    mails(old)
+    checks.append(("an equal one hours later is new", len(fates()) == n + 4))
+    sim.epoch -= 7500
+    mails()
+    lua.execute("""SIM.kept = {}
+      for i, fate in ipairs(AHSnapshotDB.fates) do SIM.kept[i] = fate end
+      for i = 1, 3100 do table.insert(AHSnapshotDB.fates, 1, i .. "|1|F|layer|1|1|1|1") end""")
+    n = len(fates()) - 3100
+    lua.execute("SIM.owned = { SIM.A(9, 3, 1000, 0) }")
+    sim.fire("OWNED_AUCTIONS_UPDATED")
+    checks.append(("a full list drops old finds, not your posts", len(fates()) == 3000 and sum(f[0] != "F" for f in fates()) == n + 1))
+    lua.execute("table.remove(AHSnapshotDB.trades); AHSnapshotDB.tradeSeq = AHSnapshotDB.tradeSeq - 1")      # the post made here
+    return checks
+
+
 def trade_checks(epoch: int) -> list[tuple[str, bool]]:
     """The addon records what the player buys, posts and sells, once each, from hooks and events."""
     lua, sim = new_runtime()
@@ -1171,6 +1233,7 @@ def trade_checks(epoch: int) -> list[tuple[str, bool]]:
     for m, stack in ((sale, " (10)"), (other, "")):
         m["subject"] = f"Auction successful: {m['name']}{stack}"
     won["subject"] = "Auction won: Dark Rune"
+    checks += fate_checks(lua, sim, potion, mails)
     n = len(trades())
     mails(sale, sale, won, other)
     g.TakeInboxMoney(1)

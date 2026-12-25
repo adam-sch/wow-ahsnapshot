@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, market, opps, periods, plan_html, rhythm, serve, store, sync, umbral
+from . import analysis, auctionator, daynight, deals, guide, hotfixes, ledger, market, opps, outcomes, periods, plan_html, rhythm, serve, store, sync, umbral
 from .analysis import format_money
 
 
@@ -487,6 +487,23 @@ def cmd_trades(args, conn):
     _table(["item", "bought", "paid", "posted", "sold", "received", "given away", "fees lost", "profit", "held", "cost each"], rows)
     print(f"\nProfit on sales with a recorded purchase, less deposits lost and what goods given away had cost: {total / 10000:+.2f}g. "
           f"A relisted unit counts as posted again. Purchases older than {ledger.MAX_AGE} days no longer count as held.")
+
+
+def cmd_outcomes(args, conn):
+    now = int(time.time())
+    rows = [p for p in outcomes.posts(conn, now) if p.ts >= (_since(args.days) or 0)]
+    if not rows:
+        print("No posts recorded yet. The addon (0.15.0 and later) records them as you post; they arrive with the next upload after a /reload.")
+        return
+    _table(["posted", "item", "units", "price", "for", "chance", "result", "units sold"],
+           [[f"{datetime.fromtimestamp(p.ts):%m-%d %H:%M}", p.name or p.key, p.units, format_money(p.price), f"{p.hours}h",
+             f"{p.chance}%" if p.chance is not None else "-", p.result, "-" if p.sold is None else p.sold] for p in rows[-args.limit:]])
+    print()
+    _table(["chance shown", "posts settled", "sold out", "in part", "ran out", "not known", "foretold"],
+           [[*row[:-1], f"{row[-1]}%" if row[1] else "-"] for row in outcomes.by_band(rows)])
+    print("\nPosts of 2 and 8 hours, each once; the chance shown is for selling within 8 hours, put up again when it runs out. "
+          "Sales are seen sooner than posts that ran out: with many not known, the share looks too good. Opening the mailbox settles them. "
+          "About 60 settled posts tell a rating's share to within 15 points, about 180 to within 10.")
 
 
 def cmd_gone(args, conn):
@@ -1085,6 +1102,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("trades", parents=[common],
                        help="your own auction house trades: bought, posted, sold, profit and what you hold")
     s.set_defaults(func=cmd_trades)
+
+    s = sub.add_parser("outcomes", parents=[common], help="what became of your auctions, against the chance the addon showed")
+    s.add_argument("--limit", type=int, default=30, help="posts to list (default 30)")
+    s.set_defaults(func=cmd_outcomes)
 
     s = sub.add_parser("gone", parents=[common], help="take what you gave away or used up off your stock")
     s.add_argument("item", help="its name, or a part of it")

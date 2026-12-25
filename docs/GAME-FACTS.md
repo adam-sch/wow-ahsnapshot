@@ -30,6 +30,8 @@ proven facts only; for anything else, try one unit first.
 | One full scan per account every 15 minutes | Proven | the addon's own scans since November | 2026-12-25 |
 | Prices work to the copper, so 1 copper under the cheapest is cheaper | Proven | our posts at 3999, 1655, 5876 and 2326 copper sold at exactly that | 2026-12-25 |
 | A listing of trade goods can sell in parts | Proven | 144 of 200 Bear Bruscitti sold | 2026-12-25 |
+| Standing still for 5 minutes marks you away, and 30 minutes log you off | Reported | the game's wiki. Tools that press keys or move the character break Blizzard's terms, so the addon has none | 2026-12-25 |
+| A mail of the auction house lasts 30 days, so its days left tell when it was sent | Assumed | other versions of the game. To do: compare a sale mail with the time the auction left the list, both are recorded from 0.15.0 on | |
 | The goblin auction houses are a market of their own | Proven | 0 to 2% of prices the same as ours, see the row on the price feed | 2026-12-21 |
 | An artisan Craftsman's Writ pays up to 6 g, once each | Reported | the hotfix note of 2026-12-08; no amount seen yet. To do: hand in one | 2026-12-22 |
 
