@@ -46,7 +46,7 @@
 --   quick     = { [itemID] = { t, sell } },               -- dumped stacks bought, to be sold the same day
 --   panel     = { x, y },                                 -- where the overview was dragged to
 --   greeted   = { t, lines, rich },                       -- the last greetings, not to be repeated; 1,000 gold was seen
---   seenVersion = "0.15.1",                               -- its news was said
+--   seenVersion = "0.15.2",                               -- its news was said
 -- }
 -- PACKED (since 0.7.0): the table is stored as a few long strings, { "key=value;key=value;...", ... },
 -- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
@@ -124,8 +124,8 @@
 local ADDON_NAME = ...
 
 -- Said at login. The .toc has it too, but the game may still hold the .toc from before the update after a /reload.
-local VERSION = "0.15.1"
-local NEWS = "your own auctions no longer count as somebody cheaper; it notes what becomes of them."   -- said once
+local VERSION = "0.15.2"
+local NEWS = "smaller buys rated high are shown too, from 10 gold, none for more than 5 bag slots."   -- said once
 
 local DB_VERSION         = 3
 local REPLICATE_COOLDOWN = 15 * 60 -- server allows one full scan per account per 15 minutes
@@ -365,20 +365,22 @@ local function RealmName()
 end
 
 local vendorPrices = {}
+Scanning.stacks = {}                -- [itemID] = how many fit in a bag slot
 
 local function BaseName(itemID)
   local base = baseNames[itemID]
   if base == nil then
-    local sellPrice, _
-    -- the vendor sell price is GetItemInfo's 11th value
+    local stack, sellPrice, _
+    -- the stack size is GetItemInfo's 8th value, the vendor sell price its 11th
     if C_Item and C_Item.GetItemInfo then
-      base, _, _, _, _, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(itemID)
+      base, _, _, _, _, _, _, stack, _, _, sellPrice = C_Item.GetItemInfo(itemID)
     elseif GetItemInfo then
-      base, _, _, _, _, _, _, _, _, _, sellPrice = GetItemInfo(itemID)
+      base, _, _, _, _, _, _, stack, _, _, sellPrice = GetItemInfo(itemID)
     end
     if base then
       baseNames[itemID] = base
       if type(sellPrice) == "number" and sellPrice >= 0 then vendorPrices[itemID] = sellPrice end
+      if type(stack) == "number" and stack >= 1 then Scanning.stacks[itemID] = stack end
     end
   end
   return base
@@ -612,7 +614,7 @@ end
 
 -- How likely a purchase makes gold within three days, and a listing sells within 8 hours when it is put up again
 -- whenever it runs out. Measured on one week; see analyzer/ahsnap/chance.py, which has the same formulas.
-local Chance = { FILE_AGE = 12 * 3600, SCAN_AGE = 3600, BUY_MIN = 50000, BUY_BOOK = 0.3, DIP = 0.90, STAKE = 300000, SHARE = 0.5, GAIN = 1.10, UNIT = 300, GLUT = 2.0, GLUT_CHANCE = 0.40 }
+local Chance = { FILE_AGE = 12 * 3600, SCAN_AGE = 3600, BUY_MIN = 50000, BUY_BOOK = 0.3, DIP = 0.90, STAKE = 100000, SLOTS = 5, SHARE = 0.5, GAIN = 1.10, UNIT = 300, GLUT = 2.0, GLUT_CHANCE = 0.40 }
 do
   local ln = math.log
   local function Logit(x)
@@ -712,10 +714,11 @@ end
 
 -- What the chances need to know of an item's offers: { market value, units, average cost of the units to buy, how many, cheapest,
 -- how many of those are there for `limit` or less, and what they cost }.
--- Those are what changes hands in half an hour, at most Chance.BUY_BOOK of what is on sale and TRADE_MAX copper.
-function Chance.Book(bucket, flow, limit)
+-- Those are what changes hands in half an hour, at most Chance.BUY_BOOK of what is on sale, TRADE_MAX copper and what fits in
+-- Chance.SLOTS bag slots: goods bought by the hundred fill the bags and the mailbox, and in the replay of 2026-12-26 earned nothing extra.
+function Chance.Book(bucket, flow, limit, stack)
   local offers, market, total = Book(bucket)
-  local units, cost = Take(offers, math.huge, max(1, floor(min((tonumber(flow) or 0) * 0.5, total * Chance.BUY_BOOK))))
+  local units, cost = Take(offers, math.huge, max(1, floor(min((tonumber(flow) or 0) * 0.5, total * Chance.BUY_BOOK, Chance.SLOTS * (stack or 20)))))
   local good, sum = Take(offers, limit or 0, units)
   return { market, total, units > 0 and cost / units or 0, units, offers[1] and offers[1][1], good, sum }
 end
@@ -864,7 +867,7 @@ local function Finalize(state)
       local guide = itemID and GuideFor(itemID)
       if guide then
         going[itemID], thin[itemID] = Going(bucket, guide[5])
-        local fine, one = pcall(Chance.Book, bucket, guide[5], Chance.Limit(itemID))
+        local fine, one = pcall(Chance.Book, bucket, guide[5], Chance.Limit(itemID), BaseName(itemID) and Scanning.stacks[itemID])
         if fine then book[itemID] = one end
       end
       if itemID then
@@ -2040,10 +2043,12 @@ do
   end
 
   local function SureRow(row)
+    local slots = ceil(row.units / (BaseName(row.id) and Scanning.stacks[row.id] or 20))
+    slots = slots == 1 and "1 slot" or slots .. " slots"
     return { id = row.id, count = tostring(row.units), price = Each(row.limit), word = "high", rate = "high",
-      tips = { "Up to " .. Each(row.limit) .. " each, about " .. Rough(row.cost) .. " now", "Sell from " .. Each(row.sell) .. ", within 3 days", "High: made gold about 2 times in 3 (a test)" },
+      tips = { "Up to " .. Each(row.limit) .. " each, about " .. Rough(row.cost) .. " now, " .. slots .. " in your bags", "Sell from " .. Each(row.sell) .. ", within 3 days", "High: made gold about 2 times in 3 (a test)" },
       card = { verb = "Buy " .. row.units, price = Each(row.limit), each = "each, at most", word = "high", share = 1, rate = "high", chance = "chance of a gain",
-        lines = { { "about " .. Rough(row.cost) .. " now" }, { "sell from " .. Each(row.sell) }, { "a test: within 3 days", GREY } } } }
+        lines = { { "about " .. Rough(row.cost) .. " now, " .. slots }, { "sell from " .. Each(row.sell) }, { "a test: within 3 days", GREY } } } }
   end
 
   local function ListRow(row, fresh)

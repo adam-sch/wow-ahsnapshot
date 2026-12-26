@@ -363,8 +363,8 @@ const near=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&paintRoo
 build();show();
 let rt,lastW=innerWidth;addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(innerWidth===lastW)return;lastW=innerWidth;const n=scaleOf();if(n!==s){location.reload();return}build();near.disconnect();pics.forEach(p=>near.observe(p))},180)});
 
-/* rated high in the hourly prices, for 30 g and more in half an hour's trade, as the addon's own list asks */
-const highs=(D.guide||[]).filter(r=>r[10]===3&&r[11]&&r[5]>=300&&r[5]<=r[11]&&r[6]*r[5]*.5>=3e5&&!D.holdings.some(h=>by[h.key]?.name===r[0])).sort((a,b)=>b[9]-a[9]||b[6]*b[5]-a[6]*a[5]).slice(0,3);
+/* rated high in the hourly prices, for 10 g and more in half an hour's trade and 5 bag slots of 20, as the addon's own list asks (it knows the real stack size) */
+const highs=(D.guide||[]).filter(r=>r[10]===3&&r[11]&&r[5]>=300&&r[5]<=r[11]&&Math.min(r[6]*.5,100)*r[5]>=1e5&&!D.holdings.some(h=>by[h.key]?.name===r[0])).sort((a,b)=>b[9]-a[9]||b[6]*b[5]-a[6]*a[5]).slice(0,3);
 
 /* ---------------- what they say ---------------- */
 let refresh=()=>{};

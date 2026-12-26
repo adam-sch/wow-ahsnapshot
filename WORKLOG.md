@@ -24,6 +24,14 @@ work can resume from any machine.
 - [ ] When the deck trade is proven: show it in the overview, up to about January 9 (from the last two days of December's Faire to the week after, decks fell 33 to 41%; one Faire only, and hotfixes fell in those days too)
 - [ ] Mid-January, after two ordinary weeks: compare the holidays with the days around them, fit the ratings again, repeat the test of the seven days, try the evening trades again
 
+## 2026-12-26 (night): smaller high buys, with a limit on bag slots, 0.15.2
+
+- **The player's choice:** high buys are shown from 10 g of goods (was 30 g), as long as they do not fill the bags the way Blinding Powder did (7,500 units, 375 slots of 20).
+- **The limit:** 5 bag slots for each purchase rated high. The number to buy is cut to that, by the stack size the game gives (20 while unknown). What is worth less than 10 g after the cut is not offered. The overview says how many slots a purchase takes.
+- **The limit costs nothing in the replay** (12-16 to 12-25, stacks of 20): 42 trades, +163 g, 74% won, against 48 trades, +151 g, 69% without it, and 11 trades, +70 g from 30 g up. The trades it drops are herbs and fish bought by the hundred, which lost a little. If everything came in stacks of 5, it would be 34 trades and +78 g; with 10 slots +165 g. Few trades, so a rule of comfort, not a proven gain.
+- **The dashboard** does not know stack sizes and counts 20 to a slot; the addon has the last word.
+- **Not limited:** stacks dumped far under the market and goods for an event keep their own sizes (150 g a trade, 3 s a unit at least).
+
 ## 2026-12-26 (later): the ratings and the advice checked once more, 0.15.1
 
 A replay of 12-16 to 12-25 with the live code. Nine days, one server, most of them the days the formulas were made from: good enough to reject an idea, not to prove one.
@@ -31,7 +39,6 @@ A replay of 12-16 to 12-25 with the live code. Nine days, one server, most of th
 - **The formulas stay.** Sell: 75 to 85% called, 80% sold; 45 to 55% called, 56% sold (until 12-23). A new fit, or adding pace, supply, momentum, the market's mood or the hour, changed nothing (error 0.5733 against 0.5736). Buy: no extra signal beat "high" on days left out of the fit, and its limits sit on a real slope: at the low of 24 hours 63% won, up to 1% over it 56%, 1 to 3% over it 50%.
 - **Waiting for the target pays most** of ten ways to sell; selling whatever is left after 48 or 72 hours cost 3 to 6 points of return. For goods under 90% of cost after two or three days, waiting brought about 10% of the cost more than selling (better in 58% of cases). With supply up by half or more it is a toss-up. So the text for such goods now says to sell only when the gold is needed.
 - **Size:** half an hour of an item's flow gives the best return, one hour still works, over two hours the gain shrinks. With about 400 g, bigger trades bring no more gold. Which of several buys comes first makes no difference.
-- **Open, the player's choice:** high buys from 10 g of goods instead of 30 g would have been 48 trades instead of 11 in ten days, +160 g against +70 g, so about 3 g each.
 - **Fixed, own auctions:** they counted as somebody cheaper. The dashboard now takes what is listed already off the units to list (unless that listing asks 20% or more over the cheapest), says "enough listed for now", and asks the same price when the cheapest is the player's own. The overview's "Others are cheaper than you" and the tooltip's "Sell now" do the same (0.15.1).
 - **Known limit:** the analyzer knows the price of the last post only, not which of several posts sold.
 - **Fixed:** with an unknown vendor price, so an unknown deposit, the number to list had no upper limit. It is now what surely sells.

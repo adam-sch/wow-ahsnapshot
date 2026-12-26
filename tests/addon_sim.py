@@ -149,7 +149,7 @@ function SIM.run(maxSeconds)
 end
 
 C_Item = {}
-SIM.baseNames, SIM.vendor = {}, {}
+SIM.baseNames, SIM.vendor, SIM.stack = {}, {}, {}
 function C_Item.DoesItemExistByID(id) return id ~= 999999 end
 -- Like the real client: the base item's info is cached separately from an auction's
 -- item; the first lookup returns nothing and starts loading it.
@@ -159,7 +159,7 @@ function C_Item.GetItemInfo(id)
     local name = SIM.baseNames[id]
     if name == nil then return end
     -- name, link, quality, itemLevel, minLevel, type, subType, stackCount, equipLoc, texture, sellPrice
-    return name, "|Hitem:" .. id .. "|h[" .. name .. "]|h", 2, 60, 55, "Armor", "Plate", 20, "INVTYPE_FEET",
+    return name, "|Hitem:" .. id .. "|h[" .. name .. "]|h", 2, 60, 55, "Armor", "Plate", SIM.stack[id] or 20, "INVTYPE_FEET",
            134400, SIM.vendor[id]
   end
   if not SIM.baseLoading[id] then
@@ -670,11 +670,12 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     """What a scan finds worth buying: dumped stacks and the analyzer's buys, and nothing that only looks cheap."""
     LEATHER = 8170
 
-    def run(plan: str, offers=((60, 700), (400, 1100), (900, 1300)), setup: str = "", item: int = LEATHER, vendor: int = 0):
+    def run(plan: str, offers=((60, 700), (400, 1100), (900, 1300)), setup: str = "", item: int = LEATHER, vendor: int = 0, stack: int = 200):
         lua, sim = new_runtime()
         sim.epoch, sim.faction = epoch, "Alliance"
         sim.baseNames = lua.table_from({**base_names, item: "Rugged Leather"})
         sim.vendor = lua.table_from({**VENDOR, item: vendor})
+        sim.stack = lua.table_from({item: stack})
         lua.execute(plan.replace("NOW", str(epoch)))
         lua.execute(setup)
         rows = make_auctions(random.Random(seed), False, gear_price)
@@ -781,7 +782,7 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     _, _, lua, sim = run(rated, dumped, setup="AHSnapshotDB.trades = AHSnapshotDB.trades or {}; table.insert(AHSnapshotDB.trades, (GetServerTime() - 600) .. '|' .. (GetServerTime() - 600) .. '|P|8170|5|1100|2')")
     checks.append(("tooltip: your own listing is the cheapest, the next one asks the same", len(sim.errors) == 0
                    and any(re.fullmatch(r"Sell now \| \d+% at 11s", x) for x in lua.eval("SIM.hover")(LEATHER).split("\n"))))
-    checks.append(("overview: what is rated high to buy, what it costs and brings", "[Buy 650] Rugged Leather | 11s 25c\n  each, at most\n  high chance of a gain | meter 122\n  about 60g now\n  sell from 14s\n"
+    checks.append(("overview: what is rated high to buy, what it costs and brings", "[Buy 650] Rugged Leather | 11s 25c\n  each, at most\n  high chance of a gain | meter 122\n  about 60g now, 4 slots\n  sell from 14s\n"
                    "  a test: within 3 days" in frame))
     sim.epoch = epoch + 7200
     old = lua.eval("SIM.hover")(LEATHER)
@@ -794,7 +795,7 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     _, frame, lua, _ = run(rated.replace("1300, 0, 0, 0, 0, 0, 1250", "10, 0, 0, 0, 0, 0, 1250"), dumped)
     checks.append(("one under 5 g gets no row", not buying(frame) and "\nBuy |" not in lua.eval("SIM.hover")(LEATHER)))
     _, frame, _, sim = run(rated.replace("0, 1200 }", "0, 1000 }"), ((400, 900), (250, 1100), (9000, 1100), (900, 1300)))
-    checks.append(("only the units at the limit or less are offered, at that limit", "[Buy 400] Rugged Leather | 10s\n  each, at most\n" in frame and "  about 36g now" in frame))
+    checks.append(("only the units at the limit or less are offered, at that limit", "[Buy 400] Rugged Leather | 10s\n  each, at most\n" in frame and "  about 36g now, 2 slots" in frame))
     _, frame, _, sim = run(rated.replace("0, 1200 }", "0, 1000 }"), ((100, 990), (9900, 1050), (900, 1300)))
     checks.append(("too few of them for a trade: only the price to wait for", not buying(frame) and "Buy if it drops to" in frame and "  Rugged Leather | now 10s 41c | 10s" in frame))
     _, _, lua, _ = run(rated.replace("0, 1200 }", "0, 300 }"), dumped)
@@ -811,6 +812,12 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
                    and "Buy | coin flip, good under 9s" in lua.eval("SIM.hover")(LEATHER)))
     _, frame, _, _ = run(rated.replace("guide = {", "own = { [8170] = { n = 5, cost = 900, lost = 0, target = 1400 } }, guide = {", 1), dumped)
     checks.append(("what you hold already is not offered again", not buying(frame)))
+    # the bags: 5 slots at most, whatever the stack size, and 10 g of goods in them at least
+    for stack, price, want in ((20, 1100, "[Buy 100]"), (10, 1100, None), (5, 1100, None), (20, 990, None), (10, 2100, "[Buy 50]")):
+        plan = rated if price < 2000 else rated.replace("1000, 1400, 1500", "2000, 2800, 3000").replace("1250, 40", "2500, 40").replace("1100, 1150, 1200, 1250, 1300, 0, 1200", "2200, 2300, 2400, 2500, 2600, 0, 2400")
+        _, frame, _, sim = run(plan, ((9000, price), (900, 3000)), stack=stack)
+        checks.append((f"stacks of {stack} at {price}c: {want and want + ', 5 slots' or 'too little fits in 5 bag slots'}", len(sim.errors) == 0 and buying(frame) == bool(want)
+                       and (not want or want in frame and "g now, 5 slots" in frame)))
     cheap = rated.replace("1000, 1400, 1500, 3, 1300", "200, 400, 400, 3, 13000").replace("1250, 40", "340, 40")
     for price, there in ((290, False), (300, True)):
         _, frame, _, _ = run(cheap, ((90000, price),))
@@ -934,9 +941,9 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
     _, text, _, sim = start(plan="AHSnapshotPlanData = { made = NOW, items = 3, guide = { [21151] = 'x', [11370] = { 'a' } }, own = { [21151] = { target = {} } }, sched = { 1, {} } }")
     checks.append(("a damaged file breaks neither the scan nor the window", len(sim.errors) == 0 and any("Saved snapshot" in x for x in sim.log.values())))
     _, text, _, _ = start(plan=base.replace("limit = 13800", "limit = 12000"))
-    checks.append(("too dear in its buying hours: nothing is said of it", "Firewater" not in text and "No good trade of 30 g or more right now." in text))
+    checks.append(("too dear in its buying hours: nothing is said of it", "Firewater" not in text and "No good trade of 10 g or more right now." in text))
     _, text, _, _ = start(bags=[], plan=base.replace("limit = 13800", "limit = 100"))
-    checks.append(("nothing to do says so", "No good trade of 30 g or more right now." in text))
+    checks.append(("nothing to do says so", "No good trade of 10 g or more right now." in text))
     _, text, lua, sim = start(setup="SIM.map, SIM.zone, SIM.subzone = 1446, 'Tanaris', 'Gadgetzan'")
     checks.append(("the neutral house: these are not its prices, in the panel, in chat or on tooltips", "for the Alliance house" in text and not listing(text)
                    and not any("BUY|r" in x for x in sim.log.values()) and "AH at" not in lua.eval("SIM.hover")(FIRE)))
