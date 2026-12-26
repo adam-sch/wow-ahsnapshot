@@ -84,6 +84,18 @@ def main() -> int:
     early = guide.prices(conn, "106", datetime(2026, 12, 19, 21, 40, tzinfo=TZ))
     check(early.buy == early.sell == 12300, "nothing later than the time asked for is used")
 
+    end = w.hours[-1]
+    w.add("990", lambda t: 10000)
+    for n, (late, price) in enumerate(((600, 14000), (2400, 20000))):
+        conn.execute("INSERT INTO snapshots(id, ts, realm, house, auctions, no_buyout) VALUES (?, ?, 'R', 'Alliance', 1000, 0)", (f"s{n}", end + late))
+        conn.execute("INSERT INTO prices(snapshot_id, key, auctions, quantity, min, p10, p25, p50, max) VALUES (?, '990', 9, 90, ?, ?, ?, ?, ?)", (f"s{n}", *[price] * 5))
+    check(guide.points(conn, "990", end + 1200, 5)[-1].minp == 14000 and guide.points(conn, "990", end + 3000, 5)[-1].minp == 20000,
+          "the price now is the newest scan's, not an average of the hour")
+    conn.execute("DELETE FROM prices"), conn.execute("DELETE FROM snapshots"), conn.execute("DELETE FROM ext_prices WHERE key = '990'")
+    for table in ("items", "ext_daily", "ext_sales"):
+        conn.execute(f"DELETE FROM {table} WHERE key = '990'")
+    conn.commit()
+
     print("the high and the last seven days")
     lag = guide.FEED_LAG_S
     ts = lambda d, h: int(datetime(2026, 12, d, h, tzinfo=TZ).timestamp())      # noqa: E731

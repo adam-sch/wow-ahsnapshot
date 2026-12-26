@@ -8,9 +8,9 @@ proven facts only; for anything else, try one unit first.
 |---|---|---|---|
 | The auction house takes 5% of a sale | Proven | 54 of our own sales; all 38 over 1 g were 4.99% to 5.00% | 2026-12-25 |
 | A 24 hour deposit is 60% of the vendor price in the item's data | Proven for one item | 269 Dark Iron Ore (5s each) showed 8g 7s | 2026-12-21 |
-| Listing times are 2, 8 and 24 hours, for 5%, 20% and 60% | Reported | [Umbral Market's table](https://umbralmarket.com/forever/auction-houses); the 24 hour rate matches ours. To do: read the 8 hour deposit in the Sell tab | 2026-12-21 |
-| The deposit comes back with a sale, unit by unit, and is lost on expiry or cancelling | Reported | [wowfah](https://wowfah.com/guides/wow-forever-auction-house-cut-and-deposit), 87,000 postings | 2026-12-21 |
-| The addon's duration codes 1, 2, 3 mean 2, 8, 24 hours | Assumed | the order of the menu, which the game's own window code has too. To do: compare one recorded listing with its real end | |
+| Listing times are 2, 8 and 24 hours, for 5%, 20% and 60% | 2 and 24 hours proven, 8 reported | 2 hours: 475 Plaguebloom (vendor price 2s 50c) gave back 12.5 copper each, exactly 5%; 24 hours: 269 Dark Iron Ore; 8 hours: [Umbral Market's table](https://umbralmarket.com/forever/auction-houses). To do: read the 8 hour deposit in the Sell tab | 2026-12-25 |
+| The deposit comes back with a sale, unit by unit, and is lost on expiry or cancelling | Proven for a sale and an expiry | 475 of 692 Plaguebloom sold: the mail held the sale, less 5%, and the deposit of those 475 | 2026-12-25 |
+| The addon's duration codes 1, 2, 3 mean 2, 8, 24 hours | Proven for 1 and 2 | the game gave the ends of two of our auctions: 7,200 and 28,798 seconds after the post | 2026-12-25 |
 | Items without a vendor price cost next to nothing to list | Reported | same sources. To do: read it for Firewater in the Sell tab | 2026-12-21 |
 | **A vendor price in the item's data means a vendor buys it** | **False** | Blinding Powder has 1s 25c in its data and [no vendor takes it](https://us.forums.blizzard.com/en/wow/t/blinding-powder-has-sellprice-but-unable-to-sell-it-to-a-vendor/2427463) | 2026-12-21 |
 | 8 Dark Iron Ore make 1 bar, at the Black Forge | Reported | recipe data; the forge from a wiki. To do: read "Requires" in the Mining window | 2026-12-21 |
@@ -21,7 +21,7 @@ proven facts only; for anything else, try one unit first.
 | The time left of an auction in a full scan is 1 to 4: under 30 min, to 2 h, to 12 h, longer | Measured | 3 million listings followed through 40 scans: of those marked 3, 85% are still there after 1 to 2 h and 16% after 8 to 12 h; of those not marked (4, not kept before 0.14.0), 52% | 2026-12-25 |
 | The addon can ask the game for the deposit of a listing (`CalculateCommodityDeposit`) | Documented, not seen yet | [API page](https://warcraft.wiki.gg/wiki/API_C_AuctionHouse.CalculateCommodityDeposit). The overview uses it when it answers, else our own rates. To do: compare the overview's deposit with the Sell tab once | 2026-12-21 |
 | About five times as many units change hands here in a day as TradeSkillMaster's regional figure says; one seller gets about a tenth of it | Measured, roughly | falls of the cheapest offers between hourly scans over a week, against 15-minute scans and 13 posts of our own. It includes resellers and cancellations, so it is not sales | 2026-12-22 |
-| The addon can read your own auctions, sold ones too, and what the Sell and Buy views show | In the game's own window code, not seen working yet | the public copy of the game's interface files for this version. To do: compare "still up" with the Auctions tab once, and the deposit in the overview with the Sell view | 2026-12-23 |
+| The addon can read your own auctions, and what the Sell and Buy views show | Proven for running auctions; sold ones and the views not seen yet | three auctions were read with units, price and end. To do: the deposit in the overview against the Sell view | 2026-12-25 |
 | A listing's price in that list is for one unit | Assumed | the code does not say; the addon takes whichever fits the posted price. To do: the same look at the Auctions tab | 2026-12-23 |
 | The Darkmoon Faire runs from 4 to 11 January 2027 in Elwynn | Reported | [a calendar read from the game files](https://kami-labs.fr/en/wow-forever/calendrier-wow-forever-janvier/), not from Blizzard. To do: look at the calendar in the game | 2026-12-22 |
 | A Darkmoon deck can be listed, and costs 50 s, 2 g or 6 g for 2, 8 or 24 hours | Listing proven, deposit worked out | decks are on sale in our own scans; vendor price 10 g and our rates. To do: read the deposit in the Sell tab | 2026-12-25 |
@@ -31,7 +31,8 @@ proven facts only; for anything else, try one unit first.
 | Prices work to the copper, so 1 copper under the cheapest is cheaper | Proven | our posts at 3999, 1655, 5876 and 2326 copper sold at exactly that | 2026-12-25 |
 | A listing of trade goods can sell in parts | Proven | 144 of 200 Bear Bruscitti sold | 2026-12-25 |
 | Standing still for 5 minutes marks you away, and 30 minutes log you off | Reported | the game's wiki. Tools that press keys or move the character break Blizzard's terms, so the addon has none | 2026-12-25 |
-| A mail of the auction house lasts 30 days, so its days left tell when it was sent | Assumed | other versions of the game. To do: compare a sale mail with the time the auction left the list, both are recorded from 0.15.0 on | |
+| A mail with goods that ran out lasts 30 days from the end of the auction, so its days left tell when that was | Proven once | 217 Plaguebloom: the mail's time and the auction's end agree to 5 seconds. The sale mail of the same auction still had its full 30 days when first seen, an hour after the end, so it does not tell when the goods sold | 2026-12-25 |
+| Units sold from one auction are paid together after it ends, not one by one | Seen once | one mail for 475 of 692 Plaguebloom, about an hour after the end | 2026-12-25 |
 | The goblin auction houses are a market of their own | Proven | 0 to 2% of prices the same as ours, see the row on the price feed | 2026-12-21 |
 | An artisan Craftsman's Writ pays up to 6 g, once each | Reported | the hotfix note of 2026-12-08; no amount seen yet. To do: hand in one | 2026-12-22 |
 

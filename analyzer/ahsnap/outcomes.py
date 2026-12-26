@@ -11,7 +11,7 @@ import sqlite3
 from dataclasses import dataclass
 
 HOURS = {1: 2, 2: 8, 3: 24}      # by the duration code of a post
-MAIL_LIFE = 30 * 86400           # a mail of the auction house lasts 30 days; not yet checked in this client
+MAIL_LIFE = 30 * 86400           # of a mail with goods that ran out, from the end of the auction; a sale's mail comes up to an hour later
 SLACK = 3 * 3600                 # a mail may come this long after the auction ended
 BANDS = (("high", 70, 101), ("medium", 40, 70), ("low", 0, 40))
 

@@ -16,12 +16,27 @@ work can resume from any machine.
 - [x] More data: record what becomes of the player's own posts (0.15.0, entry below)
 - [ ] From about 60 settled posts per chance shown (`ahs.py outcomes`; the low ones come first, high ones take weeks): compare the sell chances with what sold, correct the formula if it is as gloomy as 32 earlier posts suggest
 - [ ] Waiting for the player: which outside source of data to add, if any (entry below)
-- [ ] After 12-26: three-day results of the high buys since 12-22
+- [x] After 12-26: results of the high buys since 12-22 (entry of 12-26; three-day results of the 24th follow on 12-28)
+- [ ] 12-28: the high buys of 12-24 and 12-25 after three days; is a holiday buy slow, or bad? Then New Year's Eve the same way
 - [ ] Waiting for the player, in the game: one Darkmoon deck from single cards (buy one Portals set, combine it, read the deposit, list the deck); what Smelt Dark Iron requires; "still up" against the Auctions tab, and the deposit against the Sell view; the date of January's Faire in the calendar; whether they have Cooking; what one artisan Craftsman's Writ pays
 - [ ] Waiting for the player: a phone alert that fails to send counts as told; the cure is in the service that sends it
 - [ ] Waiting for the player: whether to drop random-suffix and neutral-house rows of the price feed (the database grows by over 100 MB a day; this cannot be undone)
 - [ ] When the deck trade is proven: show it in the overview, up to about January 9 (from the last two days of December's Faire to the week after, decks fell 33 to 41%; one Faire only, and hotfixes fell in those days too)
 - [ ] Mid-January, after two ordinary weeks: compare the holidays with the days around them, fit the ratings again, repeat the test of the seven days, try the evening trades again
+
+## 2026-12-26: Christmas in the numbers
+
+Every hour from 12-16 to 12-25, 09:00 to 23:00, replayed with the live code; trades of 5 g and more, one per item in 12 hours, items named in a hotfix left out.
+
+- **Prices hardly moved:** the median item was 1% down on the 24th's evening and 2% on the 25th's. **Turnover fell:** units leaving the market were 24% and 21% under 12-17 to 12-23. So the usual prices need no correction, and all weights stay at 1.
+- **High buys**, sold within a day: 70% won until 12-22 17:00 (142 cases, mostly days the formula was made from), 67% from then to 12-23 (30), **28% on 12-24** (32). Medium 48, 36 and 24%, low 23, 17 and 10%. All fell together and kept their order.
+- **Slow rather than wrong, perhaps:** by 23:00 on the 25th 14 of the 34 high buys of the 24th stood at 6% or more over cost, 12 were over 5% under it. On the days before, 56 to 81% stood that high by the next evening.
+- **Listings** just under the cheapest, 24th and 25th: high sold 66 and 72% (78% expected), medium 41 and 41% (about 52%), low 22 and 15% (20%).
+- **Nothing refitted:** two days of Christmas should not move a formula. A buy on a holiday needs more than a day.
+- **Goods that fell stay down:** of 188 high and medium buys more than 5% under cost after two days, 21% were back over cost and cut two days later; their price had risen 6% in the middle case.
+- **The player's buys since 12-21** (16 of 4 g and more): 2 were rated high in their hour, 8 medium, 1 low, 5 had no rating.
+- **0.15.0 works in the game:** posts, the own list, and both mails were recorded. They proved the 2 hour deposit, its return for the units sold, the duration codes, and the age of a mail (`docs/GAME-FACTS.md`).
+- **Fixed:** the price "now" was the average of the scans in the last hour. Sulfuric Acid showed 1g 62s, between a feed price of 2g and the 1g 25s of the player's newer scan. It is the newest scan's now. In 16% of the hours with own scans the average was over 5% off.
 
 ## 2026-12-25 (morning): how to get more data, 0.15.0
 

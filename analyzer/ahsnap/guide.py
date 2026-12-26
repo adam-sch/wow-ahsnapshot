@@ -135,14 +135,17 @@ def _own(conn: sqlite3.Connection, key: str, since: int, until: int):
 
 
 def points(conn: sqlite3.Connection, key: str, at_ts: int, look_h: int) -> list[Point]:
-    """One point per clock hour: the feed's scan and the player's own scans of that hour, their median."""
+    """One point per clock hour: the feed's scan and the player's own scans of that hour, their median. For the last hour it
+    is the newest of them: prices can double within an hour, and an average of old and new was never asked by anybody."""
     since = at_ts - look_h * 3600
     found: dict[int, list[tuple]] = defaultdict(list)
     for ts, *row in (*_feed(conn, key, since, at_ts), *_own(conn, key, since, at_ts)):
-        found[ts // 3600].append(row)
-    out = []
+        found[ts // 3600].append((ts, *row))
+    out, last = [], max(found, default=0)
     for h, rows in sorted(found.items()):
-        low, mkt, qty, n, med = zip(*rows)
+        if h == last:
+            rows = [max(rows, key=lambda r: r[0])]
+        _, low, mkt, qty, n, med = zip(*rows)
         n, med = [x for x in n if x is not None], [x for x in med if x]
         out.append(Point(h * 3600, statistics.median(low), statistics.median(mkt), statistics.median(qty),
                          statistics.median(n) if n else None, statistics.median(med) if med else None))

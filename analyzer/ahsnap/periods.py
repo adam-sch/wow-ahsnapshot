@@ -43,7 +43,7 @@ PERIODS = (
     Period("Thanksgiving", date(2026, 11, 26), date(2026, 11, 29), "a long weekend."),
     Period("First raids", date(2026, 12, 9), date(2026, 12, 14), "three raids from December 9, 15:00 Pacific (Blizzard), to the first weekly reset."),
     Period("Winter Veil", date(2026, 12, 15), date(2027, 1, 2), "the game's own holiday (Blizzard)."),
-    Period("Christmas week", date(2026, 12, 21), date(2026, 12, 27), "schools are out, raids are fewer."),
+    Period("Christmas week", date(2026, 12, 21), date(2026, 12, 27), "schools are out, raids are fewer. On the 24th and 25th about a fifth less left the market; prices fell by 1 to 2%."),
     Period("New Year week", date(2026, 12, 28), date(2027, 1, 3), "schools are out, a long weekend at its end."),
     Period("Hardcore launch", date(2027, 2, 4), date(2027, 2, 10), "new Hardcore realms from February 4, 15:00 Pacific (Blizzard): players may leave for them."),
     # To add once Blizzard names the days: the raids and dungeons of spring 2027. The Darkmoon Faire moves a few
