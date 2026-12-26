@@ -125,6 +125,25 @@ def main() -> int:
     check([market.coin(c) for c in (993, 24480, 123456, 1500099, -347200, 0, None)] == ["9s 93c", "2g 44s 80c", "12g 34s", "150g", "-34g 72s", "0c", "-"], "prices as the game writes them")
     check("101" in stock(at(22, 15)) and stock(at(22, 15))["101"].action == "LIST", "and to be listed again once that has run out")
     conn.execute("DELETE FROM trades")
+    bought = f"4|{noon - 90000}|B|101|3000|24000000|"
+    store.import_trades(conn, [bought])
+    conn.execute("UPDATE items SET vendor = NULL WHERE key = '101'")
+    unknown = stock(at(22, 12, 10))["101"]
+    conn.execute("UPDATE items SET vendor = 2000 WHERE key = '101'")
+    free = stock(at(22, 12, 10))["101"]
+    check(0 < unknown.units <= free.units < 3000, f"vendor price unknown: only what sells for sure, {unknown.units} of {free.units}")
+    store.import_trades(conn, [f"5|{noon}|P|101|10|10000|1"])
+    more = stock(at(22, 12, 10))["101"]
+    check((free.price, more.price) == (9999, 10000) and free.units < 3000 and more.units == free.units - 10, "the cheapest is your own: the rest at the same price, less what is up")
+    store.import_trades(conn, [f"6|{noon}|P|101|{free.units}|10000|1"])
+    full = stock(at(22, 12, 10))["101"]
+    check((full.action, full.units, full.why) == ("UP", 0, "enough listed for now, at 1g"), "no more than one seller can sell")
+    conn.execute("DELETE FROM trades")
+    store.import_trades(conn, [bought, f"5|{noon}|P|101|{free.units}|13000|1"])
+    dear = stock(at(22, 12, 10))["101"]
+    check((dear.action, dear.units, dear.price) == ("LIST", free.units, 9999), "a listing far over the market does not count")
+    conn.execute("UPDATE items SET vendor = 0 WHERE key = '101'")
+    conn.execute("DELETE FROM trades")
     store.import_trades(conn, [f"1|{int(at(22, 10, 30).timestamp())}|B|100|{o.units}|{o.units * 10000}|"])
     after = opps.build(conn, at(22, 11, 10))
     check("100" not in {b.key for b in after.buys()} and "Moonberry" not in opps.new_alerts(conn, after) and f"[100] = {{ kind = \"evening\"" in opps.game_file(after).decode(),
@@ -146,7 +165,7 @@ def main() -> int:
     slow = int(at(18, 12).timestamp())
     store.import_trades(conn, [f"1|{slow}|B|101|30|600000|"])
     h = stock(at(22, 12, 10))["101"]
-    check(h.slow and "or sell: it has been under that for days" in h.why, "its price has not come for days: what selling brings now")
+    check(h.slow and "low for days, now worth" in h.why, "its price has not come for days: what it is worth now")
     conn.execute("DELETE FROM trades")
     conn.commit()
 

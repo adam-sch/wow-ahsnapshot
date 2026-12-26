@@ -56,6 +56,7 @@ EVENT_RETURN = 1.25                # least return at the last event's prices
 EVENT_BUY = (14, 3)                # days before it opens: first and last day to buy
 EVENT_LISTINGS = 10                # more listings of 2 hours than that are too much work
 EVENT_GAIN = 10_0000               # least expected gain of goods held for weeks
+DEAD = 1.2                         # times the cheapest price: a listing over that hardly sells
 NEAR = 0.97                        # of the price to wait for: close enough
 SLOW_DAYS = 2.5                    # held that long with the price never there: say what selling now brings
 
@@ -285,7 +286,11 @@ def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> H
     h.hours = guide.list_hours(vendor, max(h.price, h.target), h.cost, h.lost, 8 if slot or at.hour >= LEAVING_HOUR else 2)
     dear, h.hours = not h.hours, h.hours or 2
     fee = ledger.deposit(vendor, h.hours)
-    h.units = min(free, guide.list_units(guide.item_flow(conn, key, pts, at_ts), h.hours, fee, h.price * (1 - CUT) - (h.cost or 0) - h.lost))
+    flow, ask = guide.item_flow(conn, key, pts, at_ts), _asked(conn, key, at_ts) if own.listed else 0
+    share = guide.list_units(flow, h.hours, fee, h.price * (1 - CUT) - (h.cost or 0) - h.lost) if vendor is not None else max(1, guide.own_units(flow, h.hours))
+    if ask < DEAD * h.now:                           # what is up already is part of it; listings far over the market do not count
+        share -= h.listed
+    h.units = max(0, min(free, share))
     h.deposit = h.units * fee
     before = pts[-2].minp if len(pts) > 1 and pts[-1].ts - pts[-2].ts < 3 * 3600 else 0     # one hour alone can be a freak
     if free <= 0:
@@ -300,22 +305,32 @@ def hold(conn: sqlite3.Connection, key: str, at: datetime, opps: list[Opp]) -> H
         h.action = "LIST"
         if not slot:
             h.price = min(h.price, before - 1)
+        if ask == h.now and h.price == ask - 1:      # the cheapest is your own: more at the same price, not one copper less
+            h.price = ask
         h.why = "in time for its event" if slot else "the price is up"
+        if not h.units:
+            h.action, h.why = "UP", "enough listed for now" + (f", at {coin(ask)}" if ask else "")
     elif h.list_from and at_ts < h.list_from:
         h.why = f"list it from {_local(h.list_from):%a %b} {_local(h.list_from).day} {_local(h.list_from):%H:%M}"
     else:
         h.why = f"wait until the cheapest is {coin(h.target)}"
         if h.slow:
-            h.why += f", or sell: it has been under that for days, and brings {coin(free * h.now * (1 - CUT))} now"
+            h.why += f"; low for days, now worth {coin(free * h.now * (1 - CUT))}: sell only if you need the gold"
     return h
+
+
+def _asked(conn: sqlite3.Connection, key: str, at_ts: int) -> int:
+    """The price of the player's last post of an item, 0 when not known."""
+    row = conn.execute("SELECT amount FROM trades WHERE key = ? AND kind = 'P' AND ts <= ? ORDER BY ts DESC LIMIT 1", (key, at_ts)).fetchone()
+    return row[0] or 0 if row else 0
 
 
 def _up(conn: sqlite3.Connection, key: str, at_ts: int, now: int) -> str:
     """What to say of goods that are all listed: the price asked last, and the cheapest one now."""
-    ask = conn.execute("SELECT amount FROM trades WHERE key = ? AND kind = 'P' AND ts <= ? ORDER BY ts DESC LIMIT 1", (key, at_ts)).fetchone()
-    if not ask or not ask[0]:
+    ask = _asked(conn, key, at_ts)
+    if not ask:
         return "all listed"
-    return f"all listed, at {coin(ask[0])}; the cheapest is {coin(now)}" + (", so it will hardly sell" if ask[0] >= 1.2 * now else "")
+    return f"all listed, at {coin(ask)}; the cheapest is {coin(now)}" + (", so it will hardly sell" if ask >= DEAD * now else "")
 
 
 def worth(h: Holding) -> bool:

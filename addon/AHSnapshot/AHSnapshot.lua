@@ -46,7 +46,7 @@
 --   quick     = { [itemID] = { t, sell } },               -- dumped stacks bought, to be sold the same day
 --   panel     = { x, y },                                 -- where the overview was dragged to
 --   greeted   = { t, lines, rich },                       -- the last greetings, not to be repeated; 1,000 gold was seen
---   seenVersion = "0.15.0",                               -- its news was said
+--   seenVersion = "0.15.1",                               -- its news was said
 -- }
 -- PACKED (since 0.7.0): the table is stored as a few long strings, { "key=value;key=value;...", ... },
 -- because the game's Lua cannot load a file with more than 262,144 different values. It then starts
@@ -124,8 +124,8 @@
 local ADDON_NAME = ...
 
 -- Said at login. The .toc has it too, but the game may still hold the .toc from before the update after a /reload.
-local VERSION = "0.15.0"
-local NEWS = "it now notes what becomes of your auctions, to check its chances against real sales."   -- said once
+local VERSION = "0.15.1"
+local NEWS = "your own auctions no longer count as somebody cheaper; it notes what becomes of them."   -- said once
 
 local DB_VERSION         = 3
 local REPLICATE_COOLDOWN = 15 * 60 -- server allows one full scan per account per 15 minutes
@@ -1609,7 +1609,8 @@ local function AddLines(tooltip, itemID)
 
   local function Sell()
     local paid = own and tonumber(own.cost)
-    local ask, later = seen and max(1, ceil(seen) - 1), own and tonumber(own.from) and now < own.from
+    local mine = seen and Overview.Asks and Overview.Asks(itemID, seen)            -- don't undercut yourself
+    local ask, later = seen and (mine and seen or max(1, ceil(seen) - 1)), own and tonumber(own.from) and now < own.from
     local percent, word = nil, nil
     if guide then percent, word = Chance.Sell(itemID, ask) end
     if percent then
@@ -1808,6 +1809,12 @@ do
       end
     end
     return { units = units, prices = prices, all = all, count = count, first = first, today = today }
+  end
+
+  -- Whether one of your own auctions asks this price.
+  function Overview.Asks(itemID, price)
+    local ok, posts = pcall(Posts, GetServerTime())
+    return ok and posts.prices[itemID] and posts.prices[itemID][price] or false
   end
 
   -- The opportunities of the last scan, what sells today first: less what you hold already, and no more than you can pay.
@@ -2137,7 +2144,7 @@ do
     for _, auction in ipairs(posts.all) do
       local itemID, price = auction.id, auction.price
       local going, own, buy, guide = live.going[itemID], PlanPart("own")[itemID], PlanPart("buys")[itemID], GuideFor(itemID)
-      if going and going < price then
+      if going and going < price and not posts.prices[itemID][going] then      -- the cheaper one can be yours too
         if price >= DEAD * going and going >= NEAR * (guide and guide[2] or math.huge) and auction.units * going >= SMALL
           and (auction.ends or now) - now >= DEAD_LEFT then
           dead[#dead + 1] = auction

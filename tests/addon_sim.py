@@ -778,6 +778,9 @@ def find_checks(seed: int, base_names: dict, gear_price: dict, epoch: int) -> li
     lines = lua.eval("SIM.hover")(LEATHER).split("\n")
     checks.append(("tooltip: how sure a purchase and a listing are", len(sim.errors) == 0 and "Buy | high, up to 11s 25c" in lines
                    and any(re.fullmatch(r"Sell now \| \d+% at 10s 99c", x) for x in lines) and not any("at 14s" in x for x in lines)))
+    _, _, lua, sim = run(rated, dumped, setup="AHSnapshotDB.trades = AHSnapshotDB.trades or {}; table.insert(AHSnapshotDB.trades, (GetServerTime() - 600) .. '|' .. (GetServerTime() - 600) .. '|P|8170|5|1100|2')")
+    checks.append(("tooltip: your own listing is the cheapest, the next one asks the same", len(sim.errors) == 0
+                   and any(re.fullmatch(r"Sell now \| \d+% at 11s", x) for x in lua.eval("SIM.hover")(LEATHER).split("\n"))))
     checks.append(("overview: what is rated high to buy, what it costs and brings", "[Buy 650] Rugged Leather | 11s 25c\n  each, at most\n  high chance of a gain | meter 122\n  about 60g now\n  sell from 14s\n"
                    "  a test: within 3 days" in frame))
     sim.epoch = epoch + 7200
@@ -1023,6 +1026,8 @@ def overview_checks(epoch: int, seed: int, base_names: dict, gear_price: dict) -
                    "3 listed, first ends " in text and " | 1g 90s comes by mail" in text and sim.asked == 2 and len(sim.errors) == 0))
     checks.append(("before that, from your own posts", "2 listed, " in start(setup=recorded)[1]))
     checks.append(("a list the game has not sent whole: no count, it could include what sold", " listed, " not in start(setup=owned + recorded + "; SIM.partial = true")[1]))
+    checks.append(("a cheaper auction of your own is not somebody else's", "Others are cheaper" in text and "Others are cheaper" not in
+                   start(setup=owned + recorded + "; A(11370, 4, 3100, 0, 40000)")[1]))
     checks.append(("a price for the whole stack is read as one", "Rumsey Rum | yours" not in text and "Rumsey Rum | yours" not in
                    start(setup=owned + recorded + "; SIM.owned[1].buyoutAmount = 100000")[1]))
     ore = "AHSnapshotDB.trades[1] = '1|" + str(epoch - 9000) + "|P|11370|200|5000|3'; AHSnapshotDB.trades[2] = '2|" + str(epoch - 9000) + "|P|11370|9|30|3'"
